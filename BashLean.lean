@@ -5,6 +5,7 @@ import BashLean.OS.Env
 import BashLean.OS.Precondition
 import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
+import BashLean.Parser.Parser
 
 open Lean
 
