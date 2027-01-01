@@ -44,18 +44,79 @@ structure Policy where
   allowBashFunc : Bool := false
 deriving DecidableEq, Repr
 
-/-- Does `val` start with one of the trusted roots? -/
+/-- Split a string on a character, structurally on the character list. -/
+def splitCharAux (c : Char) : List Char → List Char → List String
+  | [], cur => [String.ofList cur.reverse]
+  | x :: xs, cur =>
+    if x = c then String.ofList cur.reverse :: splitCharAux c xs []
+    else splitCharAux c xs (x :: cur)
+
+/-- Split a string on every occurrence of `c` (empty fields kept). -/
+def splitChar (c : Char) (s : String) : List String :=
+  splitCharAux c s.toList []
+
+/-- Split on either of two separators (empty fields kept). -/
+def splitChars (c d : Char) (s : String) : List String :=
+  (splitChar c s).flatMap (splitChar d)
+
+/-- Components of a path. Repeated slashes and `.` do not change the path.
+A `..` is kept because removing it lexically is wrong across symlinks. -/
+def rootSegs (s : String) : List String :=
+  (splitChar '/' s).filter fun x => x ≠ "" && x ≠ "."
+
+def isAbsolute (s : String) : Bool := s.toList.head? == some '/'
+
+/-- Is `val` an absolute path at or below a trusted root? Roots match whole
+components and a path containing `..` is never trusted. -/
 def underRoot (roots : List String) (val : String) : Bool :=
-  roots.any fun r => val.startsWith r
+  isAbsolute val && !(rootSegs val).contains ".." &&
+    roots.any fun r => isAbsolute r && isPrefixOf (rootSegs r) (rootSegs val)
+
+/-- A trusted path extends some root by whole components, none of them `..`. -/
+theorem underRoot_sound {roots : List String} {val : String}
+    (h : underRoot roots val = true) :
+    isAbsolute val = true ∧ ".." ∉ rootSegs val ∧
+      ∃ r ∈ roots, isAbsolute r = true ∧ ∃ rest, rootSegs val = rootSegs r ++ rest := by
+  simp only [underRoot, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_true] at h
+  obtain ⟨⟨habs, hdots⟩, r, hr, hrabs, hpre⟩ := h
+  exact ⟨habs, by simpa using hdots, r, hr, hrabs, _, (isPrefixOf_drop _ _ hpre).symm⟩
+
+/-- The paths named by a hook variable. The loader splits `LD_PRELOAD` on
+colons and spaces and skips empty fields. `LD_LIBRARY_PATH` also accepts
+semicolons. An empty field of a search list is the current directory. -/
+def hookPaths (name val : String) : List String :=
+  if name = "LD_PRELOAD" then (splitChars ':' ' ' val).filter (· ≠ "")
+  else if name = "LD_LIBRARY_PATH" then splitChars ':' ';' val
+  else if ["LD_AUDIT", "GCONV_PATH", "LOCPATH"].contains name then splitChar ':' val
+  else [val]
+
+/-- Bash expands `BASH_ENV` and `ENV` before opening the file, and the loader
+expands `$ORIGIN`, `$LIB` and `$PLATFORM`. The value is then not the path. -/
+def expands (val : String) : Bool :=
+  val.toList.any fun c => c == '$' || c == '`'
+
+/-- Every path named by the value is trusted as written. -/
+def hookTrusted (p : Policy) (name val : String) : Bool :=
+  !expands val && (hookPaths name val).all (underRoot p.trustedRoots)
 
 /--
-A variable is *dirty* when it selects a startup hook with a non-empty value that
-is not under a trusted root, or when it is an exported `BASH_FUNC_*` and those
-are not allowed.
+A variable is *dirty* when it selects a startup hook with a non-empty value
+naming a path outside the trusted roots, or when it is an exported
+`BASH_FUNC_*` and those are not allowed.
 -/
 def hookDirty (p : Policy) (name val : String) : Bool :=
-  (hookVars.contains name && val ≠ "" && !underRoot p.trustedRoots val) ||
+  (hookVars.contains name && val ≠ "" && !hookTrusted p name val) ||
   (name.startsWith "BASH_FUNC_" && val ≠ "" && !p.allowBashFunc)
+
+/-- A clean hook names only trusted paths, in every field of a list. -/
+theorem hookDirty_false_paths {p : Policy} {name val : String}
+    (hook : name ∈ hookVars) (set : val ≠ "") (clean : hookDirty p name val = false) :
+    expands val = false ∧
+      ∀ path ∈ hookPaths name val, underRoot p.trustedRoots path = true := by
+  simp only [hookDirty, Bool.or_eq_false_iff] at clean
+  have ht : hookTrusted p name val = true := by
+    simpa [hook, set] using clean.1
+  simpa [hookTrusted] using ht
 
 /-- The list of dirty variable names of an environment. -/
 def dirtyVars (p : Policy) (env : Env) : List String :=
@@ -103,17 +164,6 @@ theorem dirtyVars_nil_iff (p : Policy) : ∀ (env : Env),
         exact hall kv (List.mem_cons.mpr (Or.inr hx))
       have hih := ih hrest
       simp [dirtyVars, hhead, hih]
-
-/-- Split a string on a character, structurally on the character list. -/
-def splitCharAux (c : Char) : List Char → List Char → List String
-  | [], cur => [String.ofList cur.reverse]
-  | x :: xs, cur =>
-    if x = c then String.ofList cur.reverse :: splitCharAux c xs []
-    else splitCharAux c xs (x :: cur)
-
-/-- Split a string on every occurrence of `c` (empty fields kept). -/
-def splitChar (c : Char) (s : String) : List String :=
-  splitCharAux c s.toList []
 
 /-- Split `PATH` on `:`. -/
 def pathDirs (env : Env) : List String :=
