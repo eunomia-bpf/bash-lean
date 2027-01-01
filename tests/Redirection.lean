@@ -388,6 +388,34 @@ def filled (n : Nat) : Result Unit × World :=
   guard ((← get).fdEntry 0 != none)
   guard ((← get).fdEntry 1 != none)
 
+-- Mixed wiring: the read end already is `0`, so only the write end
+-- is installed on `1` and closed; the read end stays open on `0`.
+#guard passes do
+  expect (.pipe false false) (.ok (0, 1))
+  call (.dup 1) (.okFd 2)
+  let (res, w) := runSteps (← get) (planStageWire 0 2)
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  guard ((← get).fdEntry 2 == none)
+  guard ((← get).fdEntry 0 != none)
+  guard ((← get).fdEntry 1 != none)
+  call (.write 1 [72, 105]) (.okNat 2)
+  call (.read 0 2) (.okBytes [72, 105])
+
+-- Mixed wiring: the write end already is `1`, so only the read end
+-- is installed on `0` and closed; the write end stays open on `1`.
+#guard passes do
+  expect (.pipe false false) (.ok (0, 1))
+  call (.dup 0) (.okFd 2)
+  let (res, w) := runSteps (← get) (planStageWire 2 1)
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  guard ((← get).fdEntry 2 == none)
+  guard ((← get).fdEntry 0 != none)
+  guard ((← get).fdEntry 1 != none)
+  call (.write 1 [72, 105]) (.okNat 2)
+  call (.read 0 2) (.okBytes [72, 105])
+
 -- Closing an already-closed descriptor succeeds and leaves the world
 -- unchanged, and closing an open descriptor leaves every other
 -- descriptor and the file contents untouched.
