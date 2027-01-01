@@ -48,10 +48,11 @@ inductive PipelinePrefix where
   | time (posixFormat endOptions : Bool)
   deriving Repr, DecidableEq
 
-structure PipelineF (cmd : Type) where
-  prefixes : List PipelinePrefix
-  first : Located cmd
-  rest : List (PipeOp × Located cmd)
+/-- Bash also accepts a standalone `time` or `!` at a list terminator. -/
+inductive PipelineF (cmd : Type) where
+  | commands (prefixes : List PipelinePrefix) (first : Located cmd)
+      (rest : List (PipeOp × Located cmd))
+  | prefixOnly (prefixes : OneOrMore PipelinePrefix)
 
 inductive LogicOp where
   | andThen | orElse
@@ -316,7 +317,8 @@ inductive CompoundF (cmd : Type) where
 inductive Command where
   | simple (parts : OneOrMore (SimplePartF Command))
   | compound (form : CompoundF Command) (redirs : List (RedirectionF Command))
-  | function (style : FunctionStyle) (name : ByteArray) (body : Located Command)
+  | function (style : FunctionStyle) (name : ByteArray) (body : Located (CompoundF Command))
+      (redirs : List (RedirectionF Command))
   | coproc (name : Option ByteArray) (body : Located Command)
 
 abbrev WordPart := WordPartF Command
