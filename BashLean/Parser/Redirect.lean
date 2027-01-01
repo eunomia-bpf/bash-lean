@@ -4,18 +4,35 @@ import BashLean.Parser.AnsiC
 namespace BashLean.Parser
 open BashLean.Syntax
 
+private def unquoteHereLine (raw : ByteArray) : ByteArray := Id.run do
+  let mut i := 0
+  let mut bytes := ByteArray.empty
+  for _ in [:raw.size] do
+    if h : i < raw.size then
+      if raw[i] == 92 && raw[i + 1]? == some 10 then
+        i := i + 2
+      else
+        let j := hereUnquoteAt raw i
+        bytes := bytes.push (raw[j]'(hereUnquoteAt_lt h))
+        i := j + 1
+    else break
+  return bytes
+
 private def unquote (ps : Parts) : P (ByteArray × Bool) := do
+  let outer := (← get).inBackquote
   let mut bytes := ByteArray.empty
   let mut quoted := false
   for part in ps do
     match part with
     | .literal b => bytes := bytes ++ b
     | .continuation => continue
-    | .singleQuoted b => quoted := true; bytes := bytes ++ b
+    | .singleQuoted b =>
+      quoted := true
+      bytes := bytes ++ (if outer then unquoteHereLine b else b)
     | .escaped b => quoted := true; bytes := bytes.push b
     | .ansiCQuoted spelling =>
       quoted := true
-      match decodeAnsiC spelling with
+      match decodeAnsiC (if outer then unquoteHereLine spelling else spelling) with
       | .ok b => bytes := bytes ++ b
       | .error why => unsupported why
     -- In the absence of a message catalog the localized spelling is unchanged.
@@ -49,6 +66,46 @@ def hereHeader (read : ReadParts) (stripTabs : Bool) : P HereDoc := do
   enqueueHereDoc ⟨stripTabs, w, delim, ⟨s.pos, 0⟩,
     if quoted then .literal ByteArray.empty else .expandable [], none⟩
 
+/-- Compare the complete logical line first. A quoted delimiter can
+itself start with a tab, in which case the exact spelling matters. -/
+def hereMatches (stripTabs : Bool) (line delimiter : ByteArray) : Bool :=
+  decide (line = delimiter) || (stripTabs && decide (trimHereTabs line = delimiter))
+
+/-- A continued `<<-` line can finish a delimiter with an indented
+suffix only when the preceding bytes are all indentation, or when
+the tabs are actually part of the delimiter. -/
+theorem hereMatches_joined (a b delimiter : ByteArray) :
+    hereMatches true (a ++ b) delimiter = true ↔
+      a ++ b = delimiter ∨
+      (if trimHereTabs a = ByteArray.empty then trimHereTabs b else trimHereTabs a ++ b) =
+        delimiter := by
+  by_cases h : trimHereTabs a = ByteArray.empty
+  · simp [hereMatches, trimHereTabs_append_empty b h, h]
+  · simp [hereMatches, trimHereTabs_append b h, h]
+
+/-- When the delimiter has no tabs, a tab at the start of the next
+segment permits a match exactly when the entire preceding segment is
+indentation and the remainder matches after stripping. -/
+theorem hereMatches_tab_suffix {a b d : ByteArray}
+    (tab : b[0]? = some 9) (clean : ∀ i : Nat, d[i]? ≠ some 9) :
+    hereMatches true (a ++ b) d = true ↔
+      trimHereTabs a = ByteArray.empty ∧ trimHereTabs b = d := by
+  have neq (xs : ByteArray) : xs ++ b ≠ d := by
+    intro e
+    have miss := clean xs.size
+    rw [← e] at miss
+    by_cases h : 0 < b.size
+    · rw [getElem?_pos (xs ++ b) xs.size (by simp [h]),
+        ByteArray.getElem_append_right (by omega)] at miss
+      rw [getElem?_pos b 0 h] at tab
+      exact miss (by simpa using tab)
+    · rw [getElem?_neg b 0 h] at tab
+      contradiction
+  rw [hereMatches_joined]
+  by_cases h : trimHereTabs a = ByteArray.empty
+  · simp [h, neq a]
+  · simp [h, neq a, neq (trimHereTabs a)]
+
 private def continued (line : ByteArray) : Bool := Id.run do
   let mut odd := false
   for i in [:line.size] do
@@ -59,27 +116,43 @@ private def continued (line : ByteArray) : Bool := Id.run do
 private def readDocument (read : ReadParts) (header : HereDoc) : P HereDoc := do
   let start ← position
   let expand := match header.body with | .expandable _ => true | _ => false
+  let outer := (← get).inBackquote
   let mut body := ByteArray.empty
   let mut term := none
   let mut lineStart := start
   let mut joined := ByteArray.empty
   for _ in [:(← remaining)] do
     if (← get).done then break
-    if header.stripTabs then discard <| takeWhile (· == '\t')
-    let line ← takeWhile (· != '\n')
-    if (← get).backtick && line == (header.delimiter.push 96) then
-      modify fun s => { s with pos := s.pos - 1 }
+    let raw ← takeWhile (· != '\n')
+    -- The outer backquote joins its own lines before the heredoc
+    -- processes escapes, even when the delimiter is quoted.
+    if outer && (← peek) == '\n' && continued raw then
+      advance
+      joined := joined ++ unquoteHereLine (raw.extract 0 (raw.size - 1))
+      continue
+    let line := joined ++ (if outer then unquoteHereLine raw else raw)
+    -- A closing backquote can immediately follow the terminator. Leave
+    -- its complete source spelling for the enclosing substitution.
+    let finish ← get
+    let width := if finish.escapedCloser then 2 else 1
+    let closer := { finish with pos := finish.pos - width }
+    if width ≤ raw.size && closer.atBacktick &&
+        !continued (raw.extract 0 (raw.size - width)) &&
+        hereMatches header.stripTabs line (header.delimiter.push 96) then
+      set closer
       term := some (← spanFrom lineStart)
       break
     let lf ← eat "\n"
     if lf && expand && continued line then
-      joined := joined ++ line.extract 0 (line.size - 1)
+      joined := line.extract 0 (line.size - 1)
       continue
-    if joined ++ line == header.delimiter then
+    -- Only the completed logical line can match. Tabs after nonempty
+    -- content are part of the line, even immediately after a join.
+    if hereMatches header.stripTabs line header.delimiter then
       term := some (← spanFrom lineStart)
       break
     if !expand then
-      body := body ++ line
+      body := body ++ (if header.stripTabs then trimHereTabs line else line)
       if lf then body := body.push 10
     joined := ByteArray.empty
     lineStart ← position

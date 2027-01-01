@@ -148,14 +148,19 @@ def bracedExpansion (read : ReadParts) (start : Nat) : P (Expansion Parts) := do
     return .braced indirect param op
 
 /-- Substitutions have their own heredoc queue and closing-token context. -/
-def nested (parse : ReadList) (tick : Bool) : P CommandList := do
+def nested (parse : ReadList) (tick : Bool) (escaped : Bool := false) : P CommandList := do
   let outer ← get
   let closer := if tick then "`" else ")"
-  modify fun s => { s with backtick := tick, inBackquote := tick || s.inBackquote, pending := #[] }
+  modify fun s => { s with
+    backtick := tick, escapedCloser := escaped,
+    inBackquote := tick || s.inBackquote, pending := #[] }
   let body ← parse [closer] false
+  if escaped then expect "\\"
   expect closer
   if !(← get).pending.isEmpty then unsupported "heredoc after substitution"
-  modify fun s => { s with backtick := outer.backtick, inBackquote := outer.inBackquote, pending := outer.pending }
+  modify fun s => { s with
+    backtick := outer.backtick, escapedCloser := outer.escapedCloser,
+    inBackquote := outer.inBackquote, pending := outer.pending }
   return body
 
 /-- A single closing parenthesis followed by a separator can instead
@@ -238,8 +243,37 @@ def stopWord (s : Cursor) (m : Mode) (stops : String) (depth : Nat) : Bool :=
       boundary s && !s.processStart) ||
     (m == .regex && depth == 0 && (blank s.char || "\n)".contains s.char))
 
+private def heredocMode (m : Mode) : Bool :=
+  m == .here || m == .hereStrip || m == .delimiter || m == .delimiterQuote
+
+/-- In a backquoted substitution one layer of backslash quoting
+precedes heredoc parsing, including with a quoted delimiter. -/
+def hereUnquoteAt (src : ByteArray) (pos : Nat) : Nat :=
+  if src[pos]? == some 92 then
+    match src[pos + 1]? with
+    | some 92 | some 36 | some 96 => pos + 1
+    | _ => pos
+  else pos
+
+theorem hereUnquoteAt_lt {src : ByteArray} {pos : Nat} (h : pos < src.size) :
+    hereUnquoteAt src pos < src.size := by
+  by_cases next : pos + 1 < src.size
+  · unfold hereUnquoteAt
+    split
+    · split <;> assumption
+    · exact h
+  · have last : src[pos + 1]? = none := getElem?_neg src (pos + 1) next
+    simp [hereUnquoteAt, last, h]
+
+private def unquoteHereByte : P Unit :=
+  modify fun s => { s with pos := hereUnquoteAt s.src s.pos }
+
 def escapedPart (m : Mode) : P WordPart := do
   advance
+  if heredocMode m && (← get).inBackquote then
+    -- The outer layer can join lines before the next inner byte.
+    modify (·.skipJoins false)
+    unquoteHereByte
   if (← get).done then syntaxError "trailing backslash"
   let c ← peek
   let quoted := m == .quoted || m == .delimiterQuote
@@ -252,13 +286,16 @@ def escapedPart (m : Mode) : P WordPart := do
 /-- Return none for ordinary bytes, including unmatched pattern brackets. -/
 def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     P (Option WordPart) := do
+  let here := heredocMode m
+  let rawStart ← position
+  if here && (← get).inBackquote then unquoteHereByte
   let s ← get
   let c := s.char
   let quoted := m == .quoted || m == .delimiterQuote || m == .here || m == .hereStrip
   if c == '\\' then
     -- In the older substitution form one layer of backslash quoting
     -- precedes the normal tokenization of the inner command.
-    if s.inBackquote && s.char 1 == '\\' && s.char 2 != '`' && s.pos + 2 < s.src.size then
+    if !here && s.inBackquote && s.char 1 == '\\' && s.char 2 != '`' && s.pos + 2 < s.src.size then
       advance
       -- Each of the two inner backslashes may itself be quoted.
       if s.char 2 == '\\' && s.char 3 == '\\' then advance
@@ -278,10 +315,15 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     let ps ← read .delimiterQuote "\""
     expect "\""
     return some (.localized ps)
+  -- A literal dollar or backtick decoded from the outer layer must
+  -- exclude its quoting backslash from the delimiter's payload.
+  if s.pos != rawStart && (m == .delimiter || m == .delimiterQuote) then
+    advance
+    return some (.literal (← bytesFrom s.pos))
   if c == '$' && m != .delimiter && m != .delimiterQuote then return some (← dollar parse read (!quoted))
   if c == '`' && m != .delimiter && m != .delimiterQuote then
     advance
-    return some (.command .backquote (← nested parse true))
+    return some (.command .backquote (← nested parse true (s.pos != rawStart)))
   if quoted then return none
   if c == '\'' then
     advance
@@ -331,6 +373,109 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     set s
   return none
 
+/-- First byte outside the run of tabs at `pos`. Scanning in the original
+buffer keeps the absolute positions of nested syntax. -/
+def hereTabEnd (src : ByteArray) (pos : Nat) : Nat :=
+  if h : pos < src.size then
+    if src[pos] == 9 then hereTabEnd src (pos + 1) else pos
+  else pos
+termination_by src.size - pos
+
+/-- The skipped interval contains exactly the leading tabs at this
+position, including when the interval ends at the input boundary. -/
+theorem hereTabEnd_iff {src : ByteArray} {pos stop : Nat} (h : pos ≤ src.size) :
+    hereTabEnd src pos = stop ↔
+      pos ≤ stop ∧ stop ≤ src.size ∧
+      (∀ i, pos ≤ i → i < stop → src[i]? = some 9) ∧ src[stop]? ≠ some 9 := by
+  unfold hereTabEnd
+  split
+  next hp =>
+    have get : src[pos]? = some src[pos] := getElem?_pos src pos hp
+    split
+    next tab =>
+      have hit : src[pos]? = some 9 := get.trans (congrArg some (eq_of_beq tab))
+      rw [hereTabEnd_iff (pos := pos + 1) (by omega)]
+      constructor
+      · rintro ⟨lo, hi, all, last⟩
+        refine ⟨by omega, hi, fun i h₁ h₂ => ?_, last⟩
+        by_cases eq : i = pos
+        · exact eq.symm ▸ hit
+        · exact all i (by omega) h₂
+      · rintro ⟨lo, hi, all, last⟩
+        have ne : pos ≠ stop := fun e => last (e ▸ hit)
+        exact ⟨by omega, hi, fun i h₁ => all i (by omega), last⟩
+    next tab =>
+      have miss : src[pos]? ≠ some 9 := by simpa [get] using tab
+      constructor
+      · rintro rfl
+        exact ⟨by omega, h, fun i h₁ h₂ => by omega, miss⟩
+      · rintro ⟨lo, _, all, _⟩
+        exact Nat.le_antisymm lo (Nat.le_of_not_lt fun lt => miss (all pos (by omega) lt))
+  next hp =>
+    have endPos : pos = src.size := by omega
+    subst pos
+    constructor
+    · rintro rfl
+      exact ⟨by omega, by omega, fun i h₁ h₂ => by omega, by simp⟩
+    · rintro ⟨lo, hi, _, _⟩
+      exact Nat.le_antisymm lo hi
+termination_by src.size - pos
+
+/-- Remove indentation from one logical heredoc line. -/
+def trimHereTabs (line : ByteArray) : ByteArray :=
+  line.extract (hereTabEnd line 0) line.size
+
+/-- Once a non-tab has been seen, joining another physical line
+preserves the entire suffix, even if it starts with tabs. -/
+theorem trimHereTabs_append {a : ByteArray} (b : ByteArray)
+    (h : trimHereTabs a ≠ ByteArray.empty) :
+    trimHereTabs (a ++ b) = trimHereTabs a ++ b := by
+  have lt : hereTabEnd a 0 < a.size := by
+    simpa [trimHereTabs, ByteArray.extract_eq_empty_iff] using h
+  have spec := (hereTabEnd_iff (src := a) (pos := 0) (by omega)).mp rfl
+  have before (i : Nat) (hi : i < a.size) : (a ++ b)[i]? = a[i]? := by
+    rw [getElem?_pos a i hi, getElem?_pos (a ++ b) i (by simp; omega),
+      ByteArray.getElem_append_left hi]
+  have endPos : hereTabEnd (a ++ b) 0 = hereTabEnd a 0 := by
+    apply (hereTabEnd_iff (by omega)).mpr
+    refine ⟨Nat.zero_le _, by simp; omega, fun i lo hi => ?_, ?_⟩
+    · rw [before i (by omega)]
+      exact spec.2.2.1 i lo hi
+    · rw [before _ lt]
+      exact spec.2.2.2
+  unfold trimHereTabs
+  rw [endPos, ByteArray.extract_eq_extract_append_extract a.size (by omega) (by simp),
+    ByteArray.extract_append_size_left, ByteArray.size_append,
+    ByteArray.extract_append_eq_right rfl rfl]
+
+/-- A prefix consisting solely of tabs is still indentation when joined. -/
+theorem trimHereTabs_append_empty {a : ByteArray} (b : ByteArray)
+    (h : trimHereTabs a = ByteArray.empty) :
+    trimHereTabs (a ++ b) = trimHereTabs b := by
+  have tabs : a.size ≤ hereTabEnd a 0 := by
+    simpa [trimHereTabs, ByteArray.extract_eq_empty_iff] using h
+  have left := (hereTabEnd_iff (src := a) (pos := 0) (by omega)).mp rfl
+  have right := (hereTabEnd_iff (src := b) (pos := 0) (by omega)).mp rfl
+  have after (i : Nat) : (a ++ b)[a.size + i]? = b[i]? := by
+    by_cases hi : i < b.size
+    · rw [getElem?_pos b i hi, getElem?_pos (a ++ b) _ (by simp [hi]),
+        ByteArray.getElem_append_right (by omega)]
+      simp
+    · rw [getElem?_neg b i hi, getElem?_neg (a ++ b) _ (by simp [hi])]
+  have endPos : hereTabEnd (a ++ b) 0 = a.size + hereTabEnd b 0 := by
+    apply (hereTabEnd_iff (by omega)).mpr
+    refine ⟨Nat.zero_le _, by simpa using right.2.1, fun i lo hi => ?_, ?_⟩
+    · by_cases lt : i < a.size
+      · rw [getElem?_pos (a ++ b) i (by simp; omega), ByteArray.getElem_append_left lt,
+          ← getElem?_pos a i lt]
+        exact left.2.2.1 i lo (by omega)
+      · rw [← Nat.add_sub_of_le (Nat.le_of_not_lt lt), after]
+        exact right.2.2.1 _ (Nat.zero_le _) (by omega)
+    · rw [after]
+      exact right.2.2.2
+  unfold trimHereTabs
+  rw [endPos, ByteArray.size_append, ByteArray.extract_append_size_add]
+
 /-- In a here-string an unquoted colon also introduces a tilde prefix.
 Keep the source position through continuations. A pattern arm ending
 in a parenthesis or bar is still inside the same word. -/
@@ -339,11 +484,7 @@ private def hereTilde? (m : Mode) : P (Option WordPart) := do
   let mut t := s.nextJoined
   let mut stem := ByteArray.empty
   for _ in [s.pos:s.src.size] do
-    -- Within backquotes two source backslashes may become the single
-    -- backslash of a continuation before the inner command is parsed.
-    if t.inBackquote && t.starts "\\\\\n" then
-      t := Cursor.skipContinuations { t with pos := t.pos + 3 }
-    else if nameChar t.char || ".+-".contains t.char then
+    if nameChar t.char || ".+-".contains t.char then
       stem := stem.push t.char.toNat.toUInt8
       t := t.nextJoined
     else break
@@ -386,7 +527,9 @@ private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
       readPartsIn parse fuel ctx mode (if guardBrace then ends.push '}' else ends)
     let mut ps : Array WordPart := #[]
     let mut start ← position
-    let initial := start
+    -- Continuations contribute no input to a logical heredoc line. Every
+    -- other part counts, including a parameter that may expand to nothing.
+    let mut leading := true
     let mut depth := 0
     for _ in [:(← remaining)] do
       let s ← get
@@ -397,10 +540,10 @@ private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
         tildeStart := false
         start ← position
         continue
-      if m == .hereStrip && s.char == '\t' && (s.pos == initial || s.src[s.pos - 1]? == some 10) then
+      if m == .hereStrip && leading && s.char == '\t' then
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
-        discard <| takeWhile (· == '\t')
-        start ← position
+        start := hereTabEnd s.src s.pos
+        set { s with pos := start }
         continue
       if (m == .arithmetic || m == .regex) && s.char == '(' then depth := depth + 1
       if (m == .arithmetic || m == .regex) && s.char == ')' then depth := depth - 1
@@ -413,9 +556,11 @@ private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
         tildeStart := match part with | .continuation => tildeStart | _ => false
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
         ps := ps.push part
+        leading := match part with | .continuation => leading | _ => false
         start ← position
       else
         tildeStart := afterColon && s.char == ':'
+        leading := s.char == '\n'
         advance
     if start < (← position) then ps := ps.push (.literal (← bytesFrom start))
     return ps.toList
