@@ -2,6 +2,7 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Transform
 
 /-!
 # Static word expansion
@@ -18,7 +19,9 @@ expand statically to byte strings without glob metacharacters, quoting
 characters, backslashes or substitution syntax, and the case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 `${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), and the
+for the bytewise maps and single-character glob matcher), the `@`
+transforms `${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@E}`,
+`${NAME@Q}` and `${NAME@A}` (see `BashLean.Semantics.Transform`), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), evaluated
@@ -431,7 +434,7 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | env, false, p, .substring offset length => expandSubstring env p offset length
-  | _, _, _, _ => none
+  | env, false, p, .transform op => expandTransform env p op
 termination_by _ _ _ op => sizeOf op + 1
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
