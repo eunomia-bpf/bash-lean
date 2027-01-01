@@ -362,6 +362,41 @@ def filled (n : Nat) : Result Unit × World :=
   call (.write 1 [72, 105]) (.okNat 2)
   call (.read 0 2) (.okBytes [72, 105])
 
+-- Closing an already-closed descriptor succeeds and leaves the world
+-- unchanged, and closing an open descriptor leaves every other
+-- descriptor and the file contents untouched.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  call (.close 0)
+  let before ← get
+  let (res, w) := runSteps before [.close 0]
+  match res with | .ok _ => pure () | _ => failure
+  guard (w == before)
+  call (.open "/g" rw) (.okFd 0)
+  call (.dup 0) (.okFd 1)
+  let (res2, w2) := runSteps (← get) [.close 0]
+  match res2 with | .ok _ => pure () | _ => failure
+  modify fun _ => w2
+  guard ((← get).fdEntry 0 == none)
+  guard ((← get).fdEntry 1 != none)
+
+-- An `open` step on a target that is already the returned descriptor
+-- leaves it open; on a different target it installs the file there
+-- and closes the temporary descriptor.
+#guard passes do
+  let (res, w) := runSteps {} [.open "self" rw [0]]
+  match res with | .ok _ => pure () | _ => failure
+  guard (w.fdEntry 0 != none)
+#guard passes do
+  let (res, w) := runSteps {} [.open "other" rw [3]]
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  guard ((← get).fdEntry 0 == none)
+  guard (w.fdEntry 3 != none)
+  call (.write 3 [65]) (.okNat 1)
+  call (.open "other" { access := .rdonly }) (.okFd 0)
+  call (.read 0 8) (.okBytes [65])
+
 -- Forking a pipeline stage shares the parent's descriptor table and
 -- open-file table.
 #guard passes do
