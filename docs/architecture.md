@@ -15,9 +15,9 @@ the Linux OS/`libc` execution environment.
    `LD_PRELOAD`/`BASH_ENV` world counterexamples.  See `docs/os-libc-model.md`.
 3. **Syntax (`BashLean/Syntax/`)** — structured POSIX 2024 and GNU Bash 5.2
    words, command lists, redirections and compound commands with byte spans.
-4. **Parser (`BashLean/Parser/`, planned)** — lexer and parser with property
-   tests and theorems.
-5. **Semantics (`BashLean/Semantics/`, planned)** — executable expansion,
+4. **Parser (`BashLean/Parser/`)** — incremental command parsing, word modes,
+   alias context, deferred heredocs and [syntax coverage](parser.md).
+5. **Semantics (`BashLean/Expand/`, `BashLean/Eval/`, planned)** — executable expansion,
    redirections, builtins, control flow, and external-command interface,
    exposed via `bashlean-eval`.
 6. **Proofs (`BashLean/Proofs/`, planned)** — effect soundness, precondition
@@ -42,11 +42,18 @@ audit.
 | `BashLean.OS.Precondition` | `LiveEnvSnapshot`, world `Ready`, `checkEnvPrecondition`, `evalOS`/`evalWorldOS` |
 | `BashLean.Syntax.Ast` | `Script`, `CommandList`, `Command`, `Word`, `Redirection` and `HereDoc` |
 | `BashLean.Syntax.Properties` | Source recovery, stage counts and ordered redirection projections |
+| `BashLean.Parser.Lexer` | Byte cursor, token boundaries, alias ranges and diagnostics |
+| `BashLean.Parser.AnsiC` | Byte escapes in dollar-single-quoted delimiters |
+| `BashLean.Parser.Words` | Word modes and structured substitutions |
+| `BashLean.Parser.Redirect` | Descriptor operators and queued heredoc bodies |
+| `BashLean.Parser.Command` | Simple commands, conditionals, compound forms and functions |
+| `BashLean.Parser.Parser` | Lists, pipelines, public entry points and source recovery |
 
 ## Syntax and source positions
 
-`Script` pairs the original bytes with a command list. All spans use zero-based
-byte offsets in that buffer, including commands inside substitutions. Each
+`Script` pairs source bytes with a command list. The buffer contains the
+original input unless aliases rewrite it. All spans use zero-based byte
+offsets in that buffer, including commands inside substitutions. Each
 top-level command span covers its own spelling. Leave leading and trailing
 trivia, pipeline prefixes and connecting operators between command spans.
 Heredoc headers, bodies and terminators have separate ranges so the parser

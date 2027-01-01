@@ -117,9 +117,16 @@ inductive ParamOp (w : Type) where
   | remove (side : Side) (longest : Bool) (pattern : w)
   | replace (mode : ReplaceMode) (pattern : w) (replacement : Option w)
   | changeCase (upper all : Bool) (pattern : Option w)
+  | toggleCase (all : Bool) (pattern : Option w)
   | transform (op : Transform)
 
+/-- Bash can read a balanced substitution that would fail if expanded. -/
+inductive SubstitutionError where
+  | name | operator | lengthSuffix | transformation | emptySubscript
+  deriving Repr, DecidableEq
+
 inductive Expansion (w : Type) where
+  | badSubstitution (reason : SubstitutionError) (spelling : Span)
   | bare (param : Parameter w)
   | braced (indirect : Bool) (param : Parameter w) (op : ParamOp w)
   | names (stem : ByteArray) (mode : AllElements)     -- ${!name*}

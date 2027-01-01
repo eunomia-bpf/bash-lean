@@ -1,0 +1,280 @@
+import BashLean.Parser.Parser
+
+/-! Regression excerpts from the GNU Bash, Oils and Smoosh suites.
+The tests inspect the tree and byte ranges without executing the input. -/
+
+open BashLean.Syntax BashLean.Parser
+
+namespace ParserTests
+
+def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool := Id.run do
+  let .parsed script rest := parseScript ctx src.toUTF8 | return false
+  let some fs := script.fragments? | return false
+  return rest.size == 0 && render fs == src.toUTF8 && test script
+
+-- Smoosh tests/shell/parse.emptyvar.test
+#guard parses "err=$($TEST_SHELL -c ': ${}' 2>&1 >/dev/null)\n[ \"$err\" ]\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩, _] := s.body.commands | return false
+  let .scalar ⟨_, [.command .dollarParen inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [dup, file] := cmd.value.immediateRedirections | return false
+  let .dup .output (.copy 1) := dup.op | return false
+  return dup.source == .number 2 && file.span.read? s.source == some ">/dev/null".toUTF8 &&
+    cmd.span.read? s.source == some "$TEST_SHELL -c ': ${}' 2>&1 >/dev/null".toUTF8
+
+-- GNU redir.tests, subshell redirect order inside a pipeline
+#guard parses "( ( echo hello 1>&3 ) 3>&1 ) >/dev/null 2>&1 | cat\n" fun s => Id.run do
+  let [(⟨.commands [] cmd [(.stdout, rhs)], []⟩, .newline)] := s.body.terminated | return false
+  let .compound (.subshell _) [file, dup] := cmd.value | return false
+  return file.span.read? s.source == some ">/dev/null".toUTF8 &&
+    dup.span.read? s.source == some "2>&1".toUTF8 && rhs.span.read? s.source == some "cat".toUTF8
+
+-- Adjoining operators preserve the order of descriptor side effects.
+#guard parses "x 2>&1>f; x >f 2>&1\n" fun s => Id.run do
+  let [a, b] := s.body.commands | return false
+  let [dup, file] := a.value.immediateRedirections | return false
+  let [file', dup'] := b.value.immediateRedirections | return false
+  let .dup .output (.copy 1) := dup.op | return false
+  let .file .write _ := file.op | return false
+  return dup.source == .number 2 && dup.span.read? s.source == some "2>&1".toUTF8 &&
+    file.span.read? s.source == some ">f".toUTF8 &&
+    file'.span.read? s.source == file.span.read? s.source &&
+    dup'.span.read? s.source == dup.span.read? s.source
+
+#guard parses "x {fd}<>in 3<&0- 2>&-4>>log &>>out <<<\"$v\"\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [rw, m, c, a, b, h] := cmd.value.immediateRedirections | return false
+  let [.file .readWrite _, .dup .input (.move 0), .dup .output .close, .file .append _,
+    .both true _, .hereString ⟨_, [.doubleQuoted [.parameter (.bare _)]]⟩] :=
+    [rw.op, m.op, c.op, a.op, b.op, h.op] | return false
+  return rw.source == .variable "fd".toUTF8 && m.source == .number 3 &&
+    c.source == .number 2 && a.source == .number 4
+
+-- Oils here-doc.test.sh, multiple descriptors and deferred bodies
+#guard parses "read_from_fd.py 0 3 <<EOF 3<<EOF3\nfd0\nEOF\nfd3\nEOF3\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [r₁, r₂] := cmd.value.immediateRedirections | return false
+  let [.hereDoc a, .hereDoc b] := [r₁.op, r₂.op] | return false
+  return r₂.source == .number 3 && a.expands && b.expands &&
+    a.bodySpan.read? s.source == some "fd0\n".toUTF8 &&
+    b.bodySpan.read? s.source == some "fd3\n".toUTF8 &&
+    (b.terminator.bind (·.read? s.source)) == some "EOF3\n".toUTF8
+
+#guard parses "cat <<'EOF'\"2\"\none\ntwo\nEOF2\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal b := doc.body | return false
+  return b == "one\ntwo\n".toUTF8 && doc.delimiter == "EOF2".toUTF8
+
+-- Oils here-doc.test.sh, nested documents. The inner header must refer
+-- to the resolved document even when replay skips the entire outer body.
+#guard Id.run do
+  let src := "cat <<- EOF\n\toutside\n\t$(cat <<- INSIDE\n\t\tinside\nINSIDE\n)\nEOF\n"
+  let .parsed s rest := parseNext {} (src ++ "next\n").toUTF8 | return false
+  let [cmd] := s.body.commands | return false
+  let [outer] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.literal before, .command .dollarParen sub, .literal after] :=
+    outer.body | return false
+  let [inner] := sub.commands | return false
+  let [doc] := hereDocs inner.value.immediateRedirections | return false
+  let .expandable [.literal inside] := doc.body | return false
+  return s.source == src.toUTF8 && rest == "next\n".toUTF8 &&
+    before == "outside\n".toUTF8 && after == "\n".toUTF8 && inside == "inside\n".toUTF8 &&
+    doc.bodySpan.read? s.source == some "\t\tinside\n".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "INSIDE\n".toUTF8
+
+-- Quote removal on the delimiter is needed during parsing, before any
+-- ordinary word expansion. Preserve the spelling separately from its bytes.
+#guard parses "cat <<-$'E\\x4e\\104'\n\t${v}\n\tEND\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal b := doc.body | return false
+  let [.ansiCQuoted raw] := doc.delimiterWord.parts | return false
+  return doc.stripTabs && b == "${v}\n".toUTF8 && raw == "E\\x4e\\104".toUTF8 &&
+    doc.delimiter == "END".toUTF8 &&
+    doc.delimiterWord.span.read? s.source == some "$'E\\x4e\\104'".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "\tEND\n".toUTF8
+
+#guard parses "cat <<$\"EOF\"\n$v\nEOF\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal body := doc.body | return false
+  return body == "$v\n".toUTF8 && doc.delimiter == "EOF".toUTF8
+
+#guard Id.run do
+  let .ok b := decodeAnsiC "\\u03bb\\cA\\t\\q\\xFF\\000more".toUTF8 | return false
+  return b == ("λ".toUTF8.push 1 ++ "\t\\q".toUTF8).push 255
+
+#guard parses "x >-" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [r] := cmd.value.immediateRedirections | return false
+  let .file .write ⟨_, [.literal path]⟩ := r.op | return false
+  return path == "-".toUTF8
+
+-- GNU exp.tests, two layers of backslash quoting
+#guard parses "recho `echo \\\\\\\\`\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.command .backquote inner] := w.parts | return false
+  let [⟨_, .simple ⟨_, [.word arg]⟩⟩] := inner.commands | return false
+  let [.escaped 92] := arg.parts | return false
+  return true
+
+-- Smoosh semantics.arith.var.space.test
+#guard parses "x=\"  8\"\ny=$((x + 1))\necho $x $y\n" fun s => Id.run do
+  let [_, ⟨_, .simple ⟨.assignment y, []⟩⟩, _] := s.body.commands | return false
+  let .scalar ⟨_, [.arithmetic .doubleParen [.literal b]]⟩ := y.value.value | return false
+  return b == "x + 1".toUTF8
+
+-- Oils array-basic.test.sh and extglob-match.test.sh
+#guard parses "empty=()\nargv.py \"${empty[@]}\"\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩, ⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands
+    | return false
+  let .array [] := a.value.value | return false
+  let [.doubleQuoted [.parameter (.braced false (.variable _ (some (.all .at))) .value)]] :=
+    w.parts | return false
+  return true
+
+#guard parses "[[ --verbose == --@(help|verbose) ]] && echo TRUE\n" fun s => Id.run do
+  let [⟨_, .compound (.conditional (.binary .matchDouble _ rhs)) []⟩, _] := s.body.commands
+    | return false
+  let [.literal _, .extglob .exactlyOne ⟨_, [_]⟩] := rhs.parts | return false
+  return true
+
+-- Oils quote.test.sh, including a special parameter split over lines.
+#guard parses "echo $\\\n? \"foo\\\n$\" '$\\\n?'\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word status, .word dq, .word sq]⟩⟩] := s.body.commands | return false
+  let [.parameter (.bare (.special .status))] := status.parts | return false
+  let [.doubleQuoted [.literal _, .continuation, .literal _]] := dq.parts | return false
+  let [.singleQuoted bytes] := sq.parts | return false
+  return status.span.read? s.source == some bytes && bytes == "$\\\n?".toUTF8
+
+#guard Id.run do
+  let src := "i\\\nf a &\\\n& b; th\\\nen ! c 2\\\n>\\\n&1 |\\\n& d; fi\n"
+  let .parsed s rest := parseNext {} (src ++ "more\n").toUTF8 | return false
+  let [⟨_, .compound (.ifThen ⟨branch, []⟩ none) []⟩] := s.body.commands | return false
+  let [(⟨_, [(.andThen, _)]⟩, .semicolon)] := branch.condition.terminated | return false
+  let [(⟨.commands [.negate] first [(.stdoutAndStderr, _)], []⟩, .semicolon)] :=
+    branch.body.terminated | return false
+  let [r] := first.value.immediateRedirections | return false
+  let .dup .output (.copy 1) := r.op | return false
+  return r.source == .number 2 && r.span.read? s.source == some "2\\\n>\\\n&1".toUTF8 &&
+    s.source == src.toUTF8 && rest == "more\n".toUTF8
+
+#guard parses "va\\\nr=1 echo ${v\\\nar}" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, [_, .word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced false (.variable name none) .value)] := w.parts | return false
+  return a.value.name == name && name == "var".toUTF8 &&
+    a.span.read? s.source == some "va\\\nr=1".toUTF8 &&
+    w.span.read? s.source == some "${v\\\nar}".toUTF8
+
+-- GNU case.tests, with fall-through, retesting and an omitted last terminator.
+#guard parses "case foo in a|b) : ;& foo*) : ;;& (*) : ;; z) :; esac\n" fun s => Id.run do
+  let [⟨_, .compound (.caseOf _ arms) []⟩] := s.body.commands | return false
+  let [(a, .fallThrough), (b, .retest), (c, .stop)] := arms.terminated | return false
+  let [.literal _, .star] := b.patterns.first.parts | return false
+  return a.patterns.rest.length == 1 && c.parenthesized && arms.final.isSome
+
+#guard parses "for i in a b; do while x; do until y; do :; done; done; done\n" fun s => Id.run do
+  let [⟨_, .compound (.iterate .forEach i (.explicitWords [a, b]) outer) []⟩] :=
+    s.body.commands | return false
+  let [⟨_, .compound (.loop .whileTrue _ inner) []⟩] := outer.commands | return false
+  let [⟨_, .compound (.loop .untilTrue _ body) []⟩] := inner.commands | return false
+  return i == "i".toUTF8 && a.span.read? s.source == some "a".toUTF8 &&
+    b.span.read? s.source == some "b".toUTF8 && body.commands.length == 1
+
+#guard parses "a=([2]=x y); for ((i=0;i<3;i++)); do ((n+=i)); done &\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment arr, []⟩⟩,
+    ⟨_, .compound (.arithmeticFor (some init) (some test) (some step) body) []⟩] :=
+    s.body.commands | return false
+  let .array [.keyed key .set _, .plain _] := arr.value.value | return false
+  let [⟨_, .compound (.arithmetic _) []⟩] := body.commands | return false
+  let [(_, .semicolon), (_, .background)] := s.body.terminated | return false
+  return [key, init, test, step].map (·.span.read? s.source) ==
+    ["2", "i=0", "i<3", "i++"].map (some ·.toUTF8)
+
+-- The non-ASCII comment and argument shift byte offsets relative to character counts.
+#guard parses "# π\necho λ \"$(printf '%s' λ)\"\n" fun s => Id.run do
+  let [⟨span, .simple ⟨_, [_, .word w]⟩⟩] := s.body.commands | return false
+  let [.doubleQuoted [.command .dollarParen inner]] := w.parts | return false
+  let [cmd] := inner.commands | return false
+  return span.start == 5 && w.span.start == 13 &&
+    cmd.span.read? s.source == some "printf '%s' λ".toUTF8
+
+-- GNU alias.tests, including a trailing blank and a cycle
+#guard Id.run do
+  let ctx : ParseCtx := { aliases := [("foo", "echo "), ("bar", "baz"), ("baz", "quux")] }
+  let .parsed s rest := parseNext ctx "foo bar\n\nunalias foo bar baz\n".toUTF8 | return false
+  return s.source == "echo  quux\n".toUTF8 && rest == "\nunalias foo bar baz\n".toUTF8
+
+#guard parses "qfoo\n" (fun s => s.body.commands.length == 1)
+  { aliases := [("qfoo", "qbar"), ("qbar", "qbaz"), ("qbaz", "quux"), ("quux", "qfoo")] }
+
+-- Smoosh builtin.alias.empty.test, after installation of the empty alias
+#guard Id.run do
+  let .parsed s rest := parseNext { aliases := [("empty", "")] } "empty\n".toUTF8 | return false
+  return s.body.commands.isEmpty && rest.size == 0
+
+-- Smoosh semantics.return.or.test, input boundary after a multiline function
+#guard Id.run do
+  let fn := "f() {\n  return 5 || echo fail passthrough\n}\n"
+  let .parsed s rest := parseNext {} (fn ++ "f\necho $?\n").toUTF8 | return false
+  let [⟨_, .function .nameParens _ ⟨_, .braceGroup body⟩ []⟩] := s.body.commands | return false
+  let [(⟨_, [(.orElse, _)]⟩, .newline)] := body.terminated | return false
+  return s.source == fn.toUTF8 && rest == "f\necho $?\n".toUTF8
+
+-- Oils func-parsing.test.sh and parse-errors.test.sh
+def issue (src : String) : Option Problem :=
+  match parseScript {} src.toUTF8 with
+  | .failed d => some d.kind
+  | .parsed .. => none
+
+#guard issue "foo() {" == some .incomplete
+#guard issue "foo(ls)" == some .error
+#guard issue "x >2>f" == some .error
+#guard issue "x >&>f" == some .error
+
+-- Oils parse-errors.test.sh and GNU cond.tests. Unselected branches
+-- can contain a substitution that would fail at expansion time.
+#guard parses "echo ${%}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.badSubstitution .name span)] := w.parts | return false
+  return span == w.span && span.read? s.source == some "${%}".toUTF8
+
+#guard parses "[[ -n $TDIR || $HOME -ef ${H*} ]]\n" fun s => Id.run do
+  let [⟨_, .compound (.conditional (.connect .orElse _ (.binary .sameFile _ rhs))) []⟩] :=
+    s.body.commands | return false
+  let [.parameter (.badSubstitution .operator span)] := rhs.parts | return false
+  return span.read? s.source == some "${H*}".toUTF8
+
+-- GNU more-exp.tests and new-exp.tests.
+#guard parses "recho ${#1xyz}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.badSubstitution .lengthSuffix span)] := w.parts | return false
+  return span == w.span
+
+#guard parses "echo ${c//${$(($#-1))}/x/}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced false _ (.replace .all [.parameter (.badSubstitution .name span)]
+    (some [.literal replacement])))] := w.parts | return false
+  return span.read? s.source == some "${$(($#-1))}".toUTF8 && replacement == "x/".toUTF8
+
+#guard parses "echo ${x~~} ${x@Q} ${#x} ${#-foo} ${!#:-x}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word a, .word b, .word c, .word d, .word e]⟩⟩] :=
+    s.body.commands | return false
+  let [.parameter (.braced false _ (.toggleCase true none))] := a.parts | return false
+  let [.parameter (.braced false _ (.transform .quoted))] := b.parts | return false
+  let [.parameter (.braced false _ .length)] := c.parts | return false
+  let [.parameter (.braced false (.special .count) (.defaulting .useDefault false _))] :=
+    d.parts | return false
+  let [.parameter (.braced true (.special .count) (.defaulting .useDefault true _))] :=
+    e.parts | return false
+  return true
+
+#guard issue "echo ${%\n" == some .incomplete
+#guard issue "echo ${%${x}\n" == some .incomplete
+#guard issue "echo ${%$(if)}\n" == some .error
+#guard Id.run do
+  let .failed d := parseScript { maxDepth := 2 } "echo ${%${%}}".toUTF8 | return false
+  return d.kind == .unsupported
+
+end ParserTests
