@@ -107,6 +107,61 @@ def hereBytes (src : String) : Option (List UInt8) := do
 #guard staticWord? [("V", "x")] (dfltWord .assignDefault false [.literal "dflt".toUTF8]) == none
 #guard staticWord? [] (dfltWord .errorIfUnset true [.literal "boom".toUTF8]) == none
 #guard staticWord? [("V", "x")] (dfltWord .errorIfUnset false [.literal "boom".toUTF8]) == none
+/-- A `${X:offset[:length]}` substring word. -/
+def subWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
+    (.substring offset length))]⟩
+
+/-- A literal operand for a substring word. -/
+def subLit (s : String) : List WordPart := [.literal s.toUTF8]
+
+-- Substring: indices count characters, from the end for negative offsets,
+-- clamped to the value; a negative length drops from the end of the full value.
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") none) == some "cdef".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "2"))) == some "cd".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "9"))) == some "cdef".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "0") (some (subLit "0"))) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "") none) == some "abcdef".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit " ") none) == some "abcdef".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "1+1") none) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "02") (some (subLit "2"))) == some "cd".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "-1"))) == some "cde".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "9") none) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "6") none) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "0"))) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "5") (some (subLit "1"))) == some "f".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "-2") none) == some "ef".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit " -2") (some (subLit " 1"))) == some "e".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit " -100") none) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit " -1"))) == some "cde".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "+2") (some (subLit "+1"))) == some "c".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "0") (some (subLit "-6"))) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "0") (some (subLit "-7"))) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "-9"))) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "-4"))) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "-5"))) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "3") (some (subLit ""))) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "1") (some (subLit ""))) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "") (some (subLit "2"))) == some "ab".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "99999999999999999999") none) == some []
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "1") (some (subLit "99999999999999999999"))) == some "bcdef".toUTF8.toList
+#guard staticWord? [] (subWord (subLit "1") none) == some []
+#guard staticWord? [("X", "")] (subWord (subLit "0") none) == some []
+-- Substring indices count characters, not bytes.
+#guard staticWord? [("X", "aλb")] (subWord (subLit "1") (some (subLit "1"))) == some "λ".toUTF8.toList
+-- Nested expansions supply the offset and length.
+#guard staticWord? [("X", "abcdef"), ("N", "2")] (subWord [.parameter (.bare (.variable "N".toUTF8 none))] none) == some "cdef".toUTF8.toList
+#guard staticWord? [("X", "abcdef"), ("N", "2")] (subWord [.parameter (.bare (.variable "N".toUTF8 none))] (some [.parameter (.bare (.variable "N".toUTF8 none))])) == some "cd".toUTF8.toList
+-- Dynamic or non-integer operands reject the word.
+#guard staticWord? [("X", "abcdef")] (subWord [.star] none) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2a") none) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2a") (some (subLit "1"))) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2") (some (subLit "1a"))) == none
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "-") none) == none
+#guard staticWord? [("X", "abcdef"), ("N", "two")] (subWord [.parameter (.bare (.variable "N".toUTF8 none))] none) == none
+#guard staticWord? [("X", "abcdef"), ("N", "2 ")] (subWord [.parameter (.bare (.variable "N".toUTF8 none))] none) == some "cdef".toUTF8.toList
+#guard staticWord? [("X", "abcdef")] (subWord (subLit "2 ") none) == some "cdef".toUTF8.toList
+
 -- Non-variable parameters and indirect expansions stay rejected.
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
     (.defaulting .useDefault true [.literal "dflt".toUTF8]))]⟩ == none
