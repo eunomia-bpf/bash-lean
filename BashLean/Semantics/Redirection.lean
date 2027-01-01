@@ -374,6 +374,34 @@ def runRedir (w : World) (env : Env) (r : Redirection) : Result Unit × World :=
     | none => (.unsupported "dynamic redirection operand", w)
     | some steps => runSteps w steps
 
+/-- A static word always reaches the delivery step for a resolved
+here-string target. This includes unquoted parameters and leaves
+descriptor allocation, capacity limits and errors to `deliverBody`. -/
+theorem runRedir_hereString {w : World} {env : Env} {s : Span} {source : FdSource}
+    {word : Word} {bytes : List UInt8} {dst : Fd}
+    (ht : targetFd? .input source = some dst)
+    (hs : staticWord? env word = some bytes) :
+    runRedir w env ⟨s, source, .hereString word⟩ = deliverBody w (bytes ++ [10]) dst := by
+  simp only [runRedir, hereStringBytes_of_static hs, ht]
+
+/-- For quote-safe operands the same parameter node can be wrapped in
+double quotes without changing the result or final world, even on failure. -/
+theorem runRedir_hereString_quote_param (w : World) (env : Env) (source : FdSource)
+    (r s r' t : Span) (xs ys : List WordPart) (e : Expansion (List WordPart))
+    (ok : quotedPartOk (.parameter e) = true) :
+    runRedir w env ⟨r, source, .hereString ⟨s, xs ++ .parameter e :: ys⟩⟩ =
+    runRedir w env ⟨r', source, .hereString ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩⟩ := by
+  simp only [runRedir, hereStringBytes_quote_param env s t xs ys e ok]
+
+/-- Quoting a plain scalar variable preserves the entire redirection. -/
+theorem runRedir_hereString_quote_bare (w : World) (env : Env) (source : FdSource)
+    (r s r' t : Span) (xs ys : List WordPart) (name : String) :
+    let p : WordPart := .parameter (.bare (.variable name.toUTF8 none))
+    runRedir w env ⟨r, source, .hereString ⟨s, xs ++ p :: ys⟩⟩ =
+    runRedir w env ⟨r', source, .hereString ⟨t, xs ++ .doubleQuoted [p] :: ys⟩⟩ :=
+  runRedir_hereString_quote_param w env source r s r' t xs ys
+    (.bare (.variable name.toUTF8 none)) rfl
+
 /-- Plan and run the redirections of one command, in source order,
 stopping at the first failing redirection. -/
 def runRedirs (w : World) (env : Env) (rs : List Redirection) :

@@ -394,6 +394,127 @@ def filled (n : Nat) : Result Unit × World :=
   let (res2, w2) := runRedirs before [] ((firstRedirs "cmd <<<$(pwd)").getD [])
   match res2 with | .ok _ => failure | _ => guard (w2 == before)
 
+-- Here-strings expand one scalar without field splitting or filename
+-- expansion. Read the descriptor to check delivery and the final EOF.
+def checkHere (src : String) (env : Env) (fd : Fd) (expected : String) : Test := do
+  let .parsed script _ := parseScript { extglob := true } src.toUTF8 | failure
+  let [⟨_, cmd⟩] := script.body.commands | failure
+  let [r] := cmd.immediateRedirections | failure
+  let .hereString _ := r.op | failure
+  let (.ok (), w) := runRedirs (← get) env [r] | failure
+  set w
+  call (.read fd 128) (.okBytes expected.toUTF8.toList)
+  call (.read fd 1) (.okBytes [])
+
+#guard passes do
+  let value := "a::b  c\t*\nz\n"
+  let env := [("X", value), ("IFS", ":")]
+  checkHere "cmd 7<<<$X" env 7 (value ++ "\n")
+  checkHere "cmd <<<pre${X}post" env 0 ("pre" ++ value ++ "post\n")
+  checkHere "cmd <<<${#X}" env 0 "12\n"
+  checkHere "cmd <<<$X" [("X", "")] 0 "\n"
+  checkHere "cmd <<<$X" [("OTHER", "set")] 0 "\n"
+
+#guard passes do
+  let env := [("X", "a b")]
+  checkHere "cmd <<<*?[!]]" env 0 "*?[!]]\n"
+  checkHere "cmd <<<{,$X,,{b,c}}" env 0 "{,a b,,{b,c}}\n"
+  checkHere "cmd <<<{01..-03..-02}" env 0 "{01..-03..-02}\n"
+  checkHere "cmd <<<@(|\"$X\"|)" env 0 "@(|a b|)\n"
+
+-- Only the unquoted source can introduce a tilde prefix. Neither a
+-- parameter value nor the expansion of HOME itself is scanned again.
+#guard passes do
+  let env := [("HOME", "a:~ b"), ("X", "x:"), ("PWD", "/p"), ("OLDPWD", "/q")]
+  checkHere "cmd 7<<<$X:~/dir" env 7 "x::a:~ b/dir\n"
+  checkHere "cmd <<<$X~" env 0 "x:~\n"
+  checkHere "cmd <<<~:~+:~-" env 0 "a:~ b:/p:/q\n"
+  checkHere "cmd <<<x:\\\n~\\\n/dir" env 0 "x:a:~ b/dir\n"
+  checkHere "cmd <<<x\\:~" env 0 "x:~\n"
+  checkHere "cmd <<<x\":\"~" env 0 "x:~\n"
+  checkHere "cmd <<<x:\"~\"" env 0 "x:~\n"
+  checkHere "cmd <<<:~$X" env 0 ":~x:\n"
+  checkHere "cmd <<<{~,x:~/b}" env 0 "{~,x:a:~ b/b}\n"
+  checkHere "cmd <<<~+:~-" [("X", "x")] 0 "~+:~-\n"
+
+-- Inspect the inner redirect without evaluating command substitution.
+#guard Id.run do
+  let src := "res=`cmd <<<x:~\\\\\n/dir`"
+  let .parsed s _ := parseScript {} src.toUTF8 | return false
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote sub]⟩ := a.value.value | return false
+  let [cmd] := sub.commands | return false
+  let [r] := cmd.value.immediateRedirections | return false
+  let .hereString w := r.op | return false
+  return hereStringBytes [("HOME", "/h")] w == some "x:/h/dir\n".toUTF8.toList
+
+-- Check the parsed operand independently of default branch selection.
+-- The ordinary parameter expander decides which operand to evaluate.
+def defaultParts (src : String) (posix : Bool) : Option (List WordPart) := do
+  let .parsed script _ := parseScript { posix, extglob := true } src.toUTF8 | none
+  let [⟨_, cmd⟩] := script.body.commands | none
+  let [r] := cmd.immediateRedirections | none
+  let .hereString w := r.op | none
+  let ps := match w.parts with | [.doubleQuoted q] => q | ps => ps
+  let [.parameter (.braced _ _ (.defaulting _ _ operand))] := ps | none
+  return operand
+
+#guard Id.run do
+  let src := "cmd <<<${U-a:~}"
+  let some [.literal a, .tilde stem] := defaultParts src false | return false
+  let some [.literal b] := defaultParts src true | return false
+  let some [.literal c] := defaultParts "cmd <<<\"${U-~}\"" false | return false
+  let some [.extglob ..] := defaultParts "cmd <<<${U-@(a|b)}" false | return false
+  return a == "a:".toUTF8 && stem.isEmpty && b == "a:~".toUTF8 && c == "~".toUTF8
+
+-- A failed pattern scan at the nesting limit is still a parser error.
+#guard Id.run do
+  let ctx : ParseCtx := { extglob := true, maxDepth := 2 }
+  let .failed d := parseScript ctx "cmd <<<${U-@(a|b)}".toUTF8 | return false
+  return d.kind == .unsupported && d.message == "nesting limit"
+
+-- The first unquoted closing brace ends the operand, even if a
+-- closing bracket follows it. An escaped brace stays in the operand.
+#guard passes do
+  let env := [("X", "a b"), ("HOME", "/h")]
+  checkHere "cmd <<<${X-[}]:~" env 0 "a b]:/h\n"
+  checkHere "cmd <<<${X-[\\}]}" env 0 "a b\n"
+  checkHere "cmd <<<${X-[${U-q}]}" env 0 "a b\n"
+  checkHere "cmd <<<\"${U-~/${X-[}]}}\"" env 0 "~/a b]}\n"
+  checkHere "cmd <<<\"${X-@([}])tail}\"" env 0 "a b])tail}\n"
+  checkHere "cmd <<<\"${X-@(a|${U-q})}\"" env 0 "a b\n"
+  checkHere "cmd <<<\"${U-~/[a]*?@(a|b)}\"" env 0 "~/[a]*?@(a|b)\n"
+  checkHere "cmd <<<${U-a:~}" env 0 "a:/h\n"
+  checkHere "cmd <<<${X-~unknown}" env 0 "a b\n"
+  checkHere "cmd <<<${U-'q'}" env 0 "q\n"
+
+-- A rejected quoted operand cannot be made safe by resolving a tilde.
+-- A command substitution outside a skipped operand is still dynamic.
+#guard passes do
+  let env := [("X", "a b"), ("HOME", "/h")]
+  for src in ["cmd <<<\"${U-'q'}\"", "cmd <<<\"${U-~/'$X'}\"", "cmd <<<${X-[}]$(printf q)}",
+      "cmd <<<\"${U-~/${X-@(})$(printf q)}}\"", "cmd <<<\"${U-~/${X-['}']}}\""] do
+    let .parsed script _ := parseScript { extglob := true } src.toUTF8 | failure
+    let [⟨_, cmd⟩] := script.body.commands | failure
+    let [r] := cmd.immediateRedirections | failure
+    let before ← get
+    let (.unsupported _, after) := runRedir before env r | failure
+    guard (before == after)
+
+-- The shell can consult a user database if HOME is unset.
+#guard passes do
+  let some [r] := firstRedirs "cmd <<<$X:~" | failure
+  let before ← get
+  let (.unsupported _, after) := runRedir before [("X", "x:")] r | failure
+  guard (before == after)
+
+-- Unsupported inner expansions must not turn into literal spelling.
+#guard passes do
+  let some [r] := firstRedirs "cmd <<<{left,$(pwd)}" | failure
+  let before ← get
+  let (.unsupported _, after) := runRedir before [] r | failure
+  guard (before == after)
+
 -- Here-strings deliver the expanded operand plus one newline, quoted
 -- parameters included, and a heredoc can follow a file redirection in
 -- source order without disturbing the file descriptor.

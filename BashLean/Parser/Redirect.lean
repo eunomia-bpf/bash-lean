@@ -152,7 +152,7 @@ def redirect? (read : ReadParts) : P (Option Redirection) := do
   let value ← if op == "<<" || op == "<<-" then
       RedirOpF.hereDoc <$> hereHeader read (op == "<<-")
     else do
-      let w ← word read
+      let w ← word read (if op == "<<<" then .hereString else .normal)
       match op with
       | ">" => pure (.file .write w)
       | "<" => pure (.file .read w)
