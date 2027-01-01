@@ -1,0 +1,96 @@
+import BashLean.Parser.Parser
+
+/-! Regression excerpts from the GNU Bash, Oils and Smoosh suites.
+The tests inspect the tree and byte ranges without executing the input. -/
+
+open BashLean.Syntax BashLean.Parser
+
+namespace ParserTests
+
+def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool := Id.run do
+  let .parsed script rest := parseScript ctx src.toUTF8 | return false
+  let some fs := script.fragments? | return false
+  return rest.size == 0 && render fs == src.toUTF8 && test script
+
+-- Smoosh tests/shell/parse.emptyvar.test
+#guard parses "err=$($TEST_SHELL -c ': ${}' 2>&1 >/dev/null)\n[ \"$err\" ]\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩, _] := s.body.commands | return false
+  let .scalar ⟨_, [.command .dollarParen inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [dup, file] := cmd.value.immediateRedirections | return false
+  let .dup .output (.copy 1) := dup.op | return false
+  return dup.source == .number 2 && file.span.read? s.source == some ">/dev/null".toUTF8 &&
+    cmd.span.read? s.source == some "$TEST_SHELL -c ': ${}' 2>&1 >/dev/null".toUTF8
+
+-- GNU redir.tests, subshell redirect order inside a pipeline
+#guard parses "( ( echo hello 1>&3 ) 3>&1 ) >/dev/null 2>&1 | cat\n" fun s => Id.run do
+  let [(⟨.commands [] cmd [(.stdout, rhs)], []⟩, .newline)] := s.body.terminated | return false
+  let .compound (.subshell _) [file, dup] := cmd.value | return false
+  return file.span.read? s.source == some ">/dev/null".toUTF8 &&
+    dup.span.read? s.source == some "2>&1".toUTF8 && rhs.span.read? s.source == some "cat".toUTF8
+
+-- Oils here-doc.test.sh, multiple descriptors and deferred bodies
+#guard parses "read_from_fd.py 0 3 <<EOF 3<<EOF3\nfd0\nEOF\nfd3\nEOF3\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [r₁, r₂] := cmd.value.immediateRedirections | return false
+  let [.hereDoc a, .hereDoc b] := [r₁.op, r₂.op] | return false
+  return r₂.source == .number 3 && a.expands && b.expands &&
+    a.bodySpan.read? s.source == some "fd0\n".toUTF8 &&
+    b.bodySpan.read? s.source == some "fd3\n".toUTF8 &&
+    (b.terminator.bind (·.read? s.source)) == some "EOF3\n".toUTF8
+
+#guard parses "cat <<'EOF'\"2\"\none\ntwo\nEOF2\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal b := doc.body | return false
+  return b == "one\ntwo\n".toUTF8 && doc.delimiter == "EOF2".toUTF8
+
+-- Smoosh semantics.arith.var.space.test
+#guard parses "x=\"  8\"\ny=$((x + 1))\necho $x $y\n" fun s => Id.run do
+  let [_, ⟨_, .simple ⟨.assignment y, []⟩⟩, _] := s.body.commands | return false
+  let .scalar ⟨_, [.arithmetic .doubleParen [.literal b]]⟩ := y.value.value | return false
+  return b == "x + 1".toUTF8
+
+-- Oils array-basic.test.sh and extglob-match.test.sh
+#guard parses "empty=()\nargv.py \"${empty[@]}\"\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩, ⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands
+    | return false
+  let .array [] := a.value.value | return false
+  let [.doubleQuoted [.parameter (.braced false (.variable _ (some (.all .at))) .value)]] :=
+    w.parts | return false
+  return true
+
+#guard parses "[[ --verbose == --@(help|verbose) ]] && echo TRUE\n" fun s => Id.run do
+  let [⟨_, .compound (.conditional (.binary .matchDouble _ rhs)) []⟩, _] := s.body.commands
+    | return false
+  let [.literal _, .extglob .exactlyOne ⟨_, [_]⟩] := rhs.parts | return false
+  return true
+
+-- GNU alias.tests, including a trailing blank and a cycle
+#guard Id.run do
+  let ctx : ParseCtx := { aliases := [("foo", "echo "), ("bar", "baz"), ("baz", "quux")] }
+  let .parsed s rest := parseNext ctx "foo bar\n\nunalias foo bar baz\n".toUTF8 | return false
+  return s.source == "echo  quux\n".toUTF8 && rest == "\nunalias foo bar baz\n".toUTF8
+
+#guard parses "qfoo\n" (fun s => s.body.commands.length == 1)
+  { aliases := [("qfoo", "qbar"), ("qbar", "qbaz"), ("qbaz", "quux"), ("quux", "qfoo")] }
+
+-- Smoosh semantics.return.or.test, input boundary after a multiline function
+#guard Id.run do
+  let fn := "f() {\n  return 5 || echo fail passthrough\n}\n"
+  let .parsed s rest := parseNext {} (fn ++ "f\necho $?\n").toUTF8 | return false
+  let [⟨_, .function .nameParens _ ⟨_, .braceGroup body⟩ []⟩] := s.body.commands | return false
+  let [(⟨_, [(.orElse, _)]⟩, .newline)] := body.terminated | return false
+  return s.source == fn.toUTF8 && rest == "f\necho $?\n".toUTF8
+
+-- Oils func-parsing.test.sh and parse-errors.test.sh
+def issue (src : String) : Option Problem :=
+  match parseScript {} src.toUTF8 with
+  | .failed d => some d.kind
+  | .parsed .. => none
+
+#guard issue "foo() {" == some .incomplete
+#guard issue "foo(ls)" == some .error
+#guard issue "echo ${%}\n" == some .unsupported
+
+end ParserTests
