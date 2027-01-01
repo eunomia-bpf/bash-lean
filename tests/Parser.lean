@@ -60,6 +60,77 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
     b.bodySpan.read? s.source == some "fd3\n".toUTF8 &&
     (b.terminator.bind (·.read? s.source)) == some "EOF3\n".toUTF8
 
+-- Equal delimiter bytes with distinct header spans and quoting. A descriptor
+-- duplication between the headers must not consume a body.
+private def pairedBodies (leftTag rightTag : String) (s : Script) : Bool := Id.run do
+  let [cmd] := s.body.commands | return false
+  let [left, middle, right] := cmd.value.immediateRedirections | return false
+  let .hereDoc a := left.op | return false
+  let .dup .output (.copy 1) := middle.op | return false
+  let .hereDoc b := right.op | return false
+  let .literal first := a.body | return false
+  let .expandable [.literal pre, .parameter (.bare (.variable name none)), .literal post] :=
+      b.body | return false
+  return left.source == .number 3 && middle.source == .number 2 && right.source == .number 4 &&
+    a.delimiter == "E".toUTF8 && b.delimiter == "E".toUTF8 &&
+    a.delimiterWord.span.read? s.source == some "'E'".toUTF8 &&
+    b.delimiterWord.span.read? s.source == some "E".toUTF8 &&
+    a.bodySpan.read? s.source == some (leftTag ++ ":$v\n").toUTF8 &&
+    b.bodySpan.read? s.source == some (rightTag ++ ":$v\n").toUTF8 &&
+    first == (leftTag ++ ":$v\n").toUTF8 && name == "v".toUTF8 &&
+    pre == (rightTag ++ ":").toUTF8 && post == "\n".toUTF8
+
+private def pairedHeaders :=
+  "{ read -r a <&3; read -r b <&4; printf '%s\\n' \"$a\" \"$b\"; } 3<<'E' 2>&1 4<<E\n"
+
+#guard parses (pairedHeaders ++ "first:$v\nE\nsecond:$v\nE\n") (pairedBodies "first" "second")
+#guard parses (pairedHeaders ++ "second:$v\nE\nfirst:$v\nE\n") fun s =>
+  pairedBodies "second" "first" s && !pairedBodies "first" "second" s
+
+-- The last document sets the boundary of the input unit. At EOF the
+-- second body may have no terminator.
+#guard Id.run do
+  let unterminated := pairedHeaders ++ "first:$v\nE\nsecond:$v\n"
+  let src := unterminated ++ "E\n"
+  let .parsed s rest := parseNext {} (src ++ "next\n").toUTF8 | return false
+  let .parsed eof suffix := parseNext {} unterminated.toUTF8 | return false
+  let [cmd] := eof.body.commands | return false
+  let [_, b] := hereDocs cmd.value.immediateRedirections | return false
+  return s.source == src.toUTF8 && rest == "next\n".toUTF8 && pairedBodies "first" "second" s &&
+    eof.source == unterminated.toUTF8 && suffix.isEmpty && b.terminator.isNone &&
+    b.bodySpan.stop == unterminated.toUTF8.size && pairedBodies "first" "second" eof
+
+-- Replay uses the header span even with an existing queue and a table in
+-- a different order. The first match wins even if a later entry conflicts.
+#guard parses (pairedHeaders ++ "first:$v\nE\nsecond:$v\nE\n") fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [a, b] := hereDocs cmd.value.immediateRedirections | return false
+  let c : Cursor :=
+    { ctx := {}, src := s.source, pos := b.bodySpan.start, replay := true,
+      documents := #[b, a], pending := #[b] }
+  let headers := [a, b].map fun d => { d with bodySpan := ⟨0, 0⟩ }
+  let .ok (resolved, next) := (headers.mapM enqueueHereDoc).run c | return false
+  let skip := drain fun _ _ => unsupported "unexpected body scan"
+  let .ok ((), done) := skip.run next | return false
+  let .ok ((), empty) := skip.run { c with pending := #[] } | return false
+  let .ok ((), reversed) := skip.run { c with pending := #[b, a] } | return false
+  let .error missing := (enqueueHereDoc a).run { c with documents := #[b] } | return false
+  let .error late := (headers.mapM enqueueHereDoc).run { c with documents := #[a] }
+    | return false
+  let clash := { b with delimiterWord := a.delimiterWord }
+  let .ok (first, _) := (headers.mapM enqueueHereDoc).run { c with documents := #[clash, a, b] }
+    | return false
+  let .ok (second, _) := (headers.mapM enqueueHereDoc).run { c with documents := #[a, clash, b] }
+    | return false
+  return resolved.map (·.bodySpan) == [a.bodySpan, b.bodySpan] &&
+    next.pending.toList.map (·.bodySpan) == [b.bodySpan, a.bodySpan, b.bodySpan] &&
+    done.pending.isEmpty && done.pos == s.source.size && empty.pos == c.pos && c.pos < done.pos &&
+    some reversed.pos == a.terminator.map Span.stop && reversed.pos < done.pos &&
+    missing.kind == .unsupported && late.kind == .unsupported && late.offset == c.pos &&
+    late.message == "unresolved heredoc header" && a.bodySpan != b.bodySpan &&
+    first.map (·.bodySpan) == [b.bodySpan, b.bodySpan] &&
+    second.map (·.bodySpan) == [a.bodySpan, b.bodySpan]
+
 #guard parses "cat <<'EOF'\"2\"\none\ntwo\nEOF2\n" fun s => Id.run do
   let [cmd] := s.body.commands | return false
   let [doc] := hereDocs cmd.value.immediateRedirections | return false

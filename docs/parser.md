@@ -18,6 +18,27 @@ resolves its own queue first. A quoted delimiter disables body expansion.
 Dollar-single-quoted delimiters use UTF-8 for Unicode escapes and preserve
 octal and hex byte values. Localized delimiters assume no message catalog.
 
+`hereHeader` uses `enqueueHereDoc` in both passes. On the first pass,
+`enqueueHereDocs_collect` proves that headers are appended to the existing
+queue in encounter order. In replay mode, `enqueueHereDocs_replay_iff`
+characterizes every successful sequence of these operations. The returned
+documents have the headers' delimiter-word spans in order. Each is the
+first table entry at its span, and the only cursor change is appending
+those documents to the queue. A missing span rules out success.
+
+When each requested span identifies an unambiguous document in the table,
+`enqueueHereDocs_replay` gives the corresponding sequence directly.
+Delimiter text may repeat and other scopes may contribute table entries.
+
+During replay, `drain_replay` proves that draining clears the queue and
+sets the cursor to the end of the last queued terminator, or to the end
+of that document's body if the terminator is absent. An empty queue
+preserves the position. `drain_after_replay` connects this boundary to
+the last document returned by a successful nonempty replay, even with
+preexisting pending entries. These results do not prove that the first
+pass builds a correct table, that arbitrary spans are in bounds, or that
+scanning a body produces the intended expansions.
+
 Backslash-newline can split a keyword, operator or name. The lexer joins the
 token for recognition while keeping its physical span. A balanced parameter
 expansion such as `${%}` can appear in a branch that never runs. The parser
