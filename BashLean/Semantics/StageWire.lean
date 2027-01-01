@@ -12,11 +12,11 @@ preserves the second pipe end while the first is being installed.
 
 This module proves the distinct case generically over `BashLean/OS` and
 `PosixFS`, reusing `runOp_dup2_replace` and `runOp_close_open`. Both
-pipe ends must be distinct from each other and from both targets: the
-read end may not be `0` or `1` (the write-end install would overwrite
-it before it is duplicated), and the write end may not be `0` or `1`
-(the read-end install would overwrite it first). The self cases, where
-an end already is its target, are the empty plans of
+pipe ends must be distinct from each other and from both targets. A
+write end on `0` would be overwritten by the read-end install. A read
+end on `1` would work, since it is moved to `0` first, but the theorem
+does not cover it. The self cases, where both ends already are their
+targets, are the empty plans of
 `planStageWire_self` and need no theorem. The mixed cases, where
 exactly one end already is its target, are covered by
 `runSteps_planStageWire_read_self` and

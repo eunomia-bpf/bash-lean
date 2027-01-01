@@ -359,62 +359,44 @@ def filled (n : Nat) : Result Unit × World :=
   modify fun _ => w
   call (.read 0 32) (.okBytes "hello\n".toUTF8.toList)
 
--- Pipeline wiring: a stage wired onto a fresh pipe sees the write end
--- through descriptor 1 and the read end through descriptor 0.
-#guard passes do
-  expect (.pipe false false) (.ok (0, 1))
-  call (.dup 0) (.okFd 2)
-  call (.dup 1) (.okFd 3)
-  let (res, w) := runSteps (← get) (planStageWire 2 3)
-  match res with | .ok _ => pure () | _ => failure
-  modify fun _ => w
+-- Pipeline wiring. Descriptors `0` and `1` hold a file wherever the plan must
+-- install a pipe end, so data reaches the pipe only if the plan replaces them.
+def wires (readFd writeFd : Fd) (closed : List Fd) : Test := do
+  let (res, w) := runSteps (← get) (planStageWire readFd writeFd)
+  guard (res == .ok ())
+  set w
+  guard (closed.all fun fd => w.fdEntry fd == none)
   call (.write 1 [72, 105]) (.okNat 2)
   call (.read 0 2) (.okBytes [72, 105])
 
--- Pipeline wiring with both ends above 1: the write end survives the
--- read-end install, both original ends are closed, and descriptor 1
--- shares the write end's description (a write through 1 is read
--- back through the write end itself, which is already closed, so a
--- second pipe pair checks the read end's identity instead).
+-- Both ends above `1`.
 #guard passes do
-  expect (.pipe false false) (.ok (0, 1))
-  call (.dup 0) (.okFd 2)
-  call (.dup 1) (.okFd 3)
-  let (res, w) := runSteps (← get) (planStageWire 2 3)
-  match res with | .ok _ => pure () | _ => failure
-  modify fun _ => w
-  guard ((← get).fdEntry 2 == none)
-  guard ((← get).fdEntry 3 == none)
-  guard ((← get).fdEntry 0 != none)
-  guard ((← get).fdEntry 1 != none)
+  call (.open "/f" rw) (.okFd 0)
+  call (.dup 0) (.okFd 1)
+  expect (.pipe false false) (.ok (2, 3))
+  wires 2 3 [2, 3]
 
--- Mixed wiring: the read end already is `0`, so only the write end
--- is installed on `1` and closed; the read end stays open on `0`.
+-- The read end on `1` is moved away before the write end is installed there.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  expect (.pipe false false) (.ok (1, 2))
+  wires 1 2 [2]
+
+-- The read end already is `0`.
 #guard passes do
   expect (.pipe false false) (.ok (0, 1))
   call (.dup 1) (.okFd 2)
-  let (res, w) := runSteps (← get) (planStageWire 0 2)
-  match res with | .ok _ => pure () | _ => failure
-  modify fun _ => w
-  guard ((← get).fdEntry 2 == none)
-  guard ((← get).fdEntry 0 != none)
-  guard ((← get).fdEntry 1 != none)
-  call (.write 1 [72, 105]) (.okNat 2)
-  call (.read 0 2) (.okBytes [72, 105])
+  call (.open "/f" rw) (.okFd 3)
+  call (.dup2 3 1) (.okFd 1)
+  wires 0 2 [2]
 
--- Mixed wiring: the write end already is `1`, so only the read end
--- is installed on `0` and closed; the write end stays open on `1`.
+-- The write end already is `1`.
 #guard passes do
   expect (.pipe false false) (.ok (0, 1))
   call (.dup 0) (.okFd 2)
-  let (res, w) := runSteps (← get) (planStageWire 2 1)
-  match res with | .ok _ => pure () | _ => failure
-  modify fun _ => w
-  guard ((← get).fdEntry 2 == none)
-  guard ((← get).fdEntry 0 != none)
-  guard ((← get).fdEntry 1 != none)
-  call (.write 1 [72, 105]) (.okNat 2)
-  call (.read 0 2) (.okBytes [72, 105])
+  call (.open "/f" rw) (.okFd 3)
+  call (.dup2 3 0) (.okFd 0)
+  wires 2 1 [2]
 
 -- Closing an already-closed descriptor succeeds and leaves the world
 -- unchanged, and closing an open descriptor leaves every other
