@@ -85,6 +85,7 @@ def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
 #guard staticWord? [("V", "x")] (dfltWord .useDefault true [.star]) == some "x".toUTF8.toList
 #guard staticWord? [] (dfltWord .useAlternate true [.star]) == some []
 -- Inside double quotes and heredocs, Bash keeps some quotes of the operand.
+-- It removes the others first, so `"$X"b` there reads the variable `Xb`.
 -- Those operands are rejected. The rest expand as they do unquoted.
 def hereBytes (src : String) : Option (List UInt8) := do
   let [r] ← firstRedirs src | none
@@ -93,12 +94,14 @@ def hereBytes (src : String) : Option (List UInt8) := do
   | .hereDoc doc => hereBodyBytes [("E", ""), ("X", "a b")] doc
   | _ => none
 
-#guard ["'q'", "'$X'", "\\a", "\\*", "\\'", "$'q'", "${V-'q'}"].all fun w =>
+#guard ["'q'", "'$X'", "\\a", "\\*", "\\'", "$'q'", "${V-'q'}",
+    "\"$X\"b", "$X\"b\"", "\"$X\"\"\"_", "a\"$\"X"].all fun w =>
   hereBytes ("cat <<<\"${E:-" ++ w ++ "}\"") == none &&
   hereBytes ("cat <<EOF\n${E:-" ++ w ++ "}\nEOF\n") == none &&
   (hereBytes ("cat <<<${E:-" ++ w ++ "}")).isSome
 #guard [("q", "q"), ("$X", "a b"), ("\"$X\"", "a b"), ("\"a'b\"", "a'b"), ("\\$X", "$X"),
-    ("\\\\", "\\"), ("\\}", "}"), ("${V-\"q\"}", "q")].all fun (w, out) =>
+    ("\\\\", "\\"), ("\\}", "}"), ("${V-\"q\"}", "q"),
+    ("\"$X\"-b", "a b-b"), ("\"${X}\"b", "a bb"), ("\"$\"", "$")].all fun (w, out) =>
   hereBytes ("cat <<<\"${E:-" ++ w ++ "}\"") == some out.toUTF8.toList &&
   hereBytes ("cat <<EOF\n${E:-" ++ w ++ "}\nEOF\n") == some (out ++ "\n").toUTF8.toList
 

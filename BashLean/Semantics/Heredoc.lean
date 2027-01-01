@@ -153,21 +153,25 @@ theorem hereStringBytes_home (env : Env) (s : Span) (xs ys : List WordPart)
     prepareHerePart, expandPart, Option.isSome_none, Option.isSome_some, resolveTildes,
     tildeValue, e, h, ↓reduceIte, Bool.false_eq_true]
 
-private theorem resolveTildes_ok (env : Env) (p : WordPart) :
-    quotedPartOk (resolveTildes env p) = quotedPartOk p := by
+/-- A part that passes the quote check has no tilde to resolve. -/
+private theorem resolveTildes_eq (env : Env) (p : WordPart) (ok : quotedPartOk p = true) :
+    resolveTildes env p = p := by
   have parts (ps : List WordPart)
-      (h : ∀ x ∈ ps, quotedPartOk (resolveTildes env x) = quotedPartOk x) :
-      quotedPartsOk (ps.map (resolveTildes env)) = quotedPartsOk ps := by
+      (h : ∀ x ∈ ps, quotedPartOk x = true → resolveTildes env x = x)
+      (ok : quotedPartsOk ps = true) : ps.map (resolveTildes env) = ps := by
     induction ps with
     | nil => rfl
     | cons a ps ih =>
-      rw [List.map_cons, quotedPartsOk, quotedPartsOk, h a (by simp),
-        ih (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+      rw [quotedPartsOk, Bool.and_eq_true] at ok
+      rw [List.map_cons, h a (by simp) ok.1,
+        ih (fun x hx => h x (List.mem_cons_of_mem _ hx)) ok.2]
   fun_induction resolveTildes env p with
-  | case1 stem => unfold tildeValue; repeat' first | rfl | split
-  | case2 _ _ _ _ ps ih => simpa only [quotedPartOk] using parts ps ih
-  | case3 ps ih => simpa only [quotedPartOk] using parts ps ih
-  | case4 => rfl
+  | case1 => simp [quotedPartOk] at ok
+  | case2 _ _ _ _ ps ih =>
+    rw [quotedPartOk, Bool.and_eq_true] at ok
+    rw [parts ps ih ok.1]
+  | case3 ps ih => rw [parts ps ih (by simpa only [quotedPartOk] using ok)]
+  | case4 => simp [quotedPartOk] at ok
   | case5 => rfl
 
 /-- Quoting the same parameter node preserves both bytes and failure
@@ -194,7 +198,7 @@ theorem hereStringBytes_quote_param (env : Env) (s t : Span)
     | cons a ps ih => simp only [List.cons_append, expandParts, ih]
   have prepared : quotedPartOk (prepareHerePart env (.parameter e)) = true := by
     unfold prepareHerePart
-    split <;> simp only [resolveTildes_ok, ok]
+    split <;> simp only [resolveTildes_eq env _ ok, ok]
   simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
     List.singleton_append, prep _ ok, go _ prepared]
 
