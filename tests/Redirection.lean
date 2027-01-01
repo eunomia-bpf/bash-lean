@@ -366,6 +366,109 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^[a-]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 #guard patExpand "cmd ${X^^[-a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 
+-- Substring: `${X:offset[:length]}`, parsed words through `patExpand`.
+#guard patExpand "cmd ${X:0}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X:1}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X:1:2}" == some "el".toUTF8.toList
+#guard patExpand "cmd ${X:1: -1}" == some "ell".toUTF8.toList
+#guard patExpand "cmd ${X:1:-1}" == some "ell".toUTF8.toList
+#guard patExpand "cmd ${X:1: -2}" == some "el".toUTF8.toList
+#guard patExpand "cmd ${X:1: -3}" == some "e".toUTF8.toList
+#guard patExpand "cmd ${X:1: -4}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1: -5}" == none
+#guard patExpand "cmd ${X:0: -1}" == some "hell".toUTF8.toList
+#guard patExpand "cmd ${X:0: -5}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:0: -6}" == none
+#guard patExpand "cmd ${X:2: -2}" == some "l".toUTF8.toList
+#guard patExpand "cmd ${X:2: -3}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X: -2}" == some "lo".toUTF8.toList
+#guard patExpand "cmd ${X: -5}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X: -6}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X: -2:1}" == some "l".toUTF8.toList
+#guard patExpand "cmd ${X: -2:2}" == some "lo".toUTF8.toList
+#guard patExpand "cmd ${X: -5:2}" == some "he".toUTF8.toList
+#guard patExpand "cmd ${X:99}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:5:1}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1:2 }" == some "el".toUTF8.toList
+#guard patExpand "cmd ${X: 1:2}" == some "el".toUTF8.toList
+#guard patExpand "cmd ${X: 1}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X:1 }" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X:1: }" == some ([] : List UInt8)
+#guard patExpand "cmd ${X: }" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X:1:}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1: +2}" == some "el".toUTF8.toList
+#guard patExpand "cmd ${X:1:0}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1:-0}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1:99999999999999999999}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X:99999999999999999999}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:010}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1:010}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X:1:01}" == some "e".toUTF8.toList
+#guard patExpand "cmd ${X:1:00}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1:08}" == none
+#guard patExpand "cmd ${X:1:09}" == none
+#guard patExpand "cmd ${X:1x}" == none
+#guard patExpand "cmd ${X:1:1x}" == none
+#guard patExpand "cmd ${X:}" == none
+#guard patExpand "cmd ${X:1:2:3}" == none
+#guard patExpand "cmd ${X:0-2}" == none
+#guard patExpand "cmd ${X:1: $Y}" == some ([] : List UInt8)
+#guard patExpand "cmd ${X:1:$Y}" [("X", "hello"), ("Y", "2")] == some "el".toUTF8.toList
+#guard patExpand "cmd ${X:$Y:2}" [("X", "hello")] == some "he".toUTF8.toList
+#guard patExpand "cmd ${X:1:2}" [("X", "héllo")] == some "él".toUTF8.toList
+#guard patExpand "cmd ${X:1: -1}" [("X", "héllo")] == some "éll".toUTF8.toList
+#guard patExpand "cmd ${X: -2}" [("X", "héllo")] == some "lo".toUTF8.toList
+#guard patExpand "cmd ${X: -5:2}" [("X", "héllo")] == some "hé".toUTF8.toList
+#guard patExpand "cmd ${X:0}" [] == some []
+#guard patExpand "cmd ${X:0}" [("X", "")] == some []
+-- Substring, hand-built words.
+#guard staticWord? [("X", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
+    (.substring [.literal "1".toUTF8] (some [.literal "2".toUTF8])))]⟩ == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
+    (.substring [] none))]⟩ == none
+-- Transforms: `${X@U}`, `${X@L}`, `${X@u}`, `${X@Q}`.
+#guard patExpand "cmd ${X@U}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X@L}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X@u}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X@U}" [("X", "aAbB1!x")] == some "AABB1!X".toUTF8.toList
+#guard patExpand "cmd ${X@L}" [("X", "aAbB1!x")] == some "aabb1!x".toUTF8.toList
+#guard patExpand "cmd ${X@u}" [("X", "aAbB1!x")] == some "AAbB1!x".toUTF8.toList
+#guard patExpand "cmd ${X@U}" [("X", "héllo")] == some "HÉLLO".toUTF8.toList
+#guard patExpand "cmd ${X@L}" [("X", "héllo")] == some "héllo".toUTF8.toList
+#guard patExpand "cmd ${X@u}" [("X", "héllo")] == some "Héllo".toUTF8.toList
+#guard patExpand "cmd ${X@u}" [("X", "1abc")] == some "1abc".toUTF8.toList
+#guard patExpand "cmd ${X@u}" [("X", " abc")] == some " abc".toUTF8.toList
+#guard patExpand "cmd ${X@u}" [("X", "éllo")] == some "Éllo".toUTF8.toList
+#guard patExpand "cmd ${X@U}" [("X", "ßeta")] == some "ßETA".toUTF8.toList
+#guard patExpand "cmd ${X@L}" [("X", "ßeta")] == some "ßeta".toUTF8.toList
+#guard patExpand "cmd ${X@U}" [("X", "Ÿes")] == some "ŸES".toUTF8.toList
+#guard patExpand "cmd ${X@L}" [("X", "Ÿes")] == some "Ÿes".toUTF8.toList  -- U+0178 outside the Latin-1 fragment
+#guard patExpand "cmd ${X@U}" [] == some []
+#guard patExpand "cmd ${X@Q}" [] == some []
+#guard patExpand "cmd ${X@Q}" [("X", "")] == some "''".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" == some "'hello'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "a b")] == some "'a b'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "o'brien")] == some "'o'\\''brien'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "'")] == some "\\'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "''")] == some [39, 92, 39, 39, 39, 92, 39, 39]
+#guard patExpand "cmd ${X@Q}" [("X", "'x")] == some [39, 92, 39, 39, 120, 39]
+#guard patExpand "cmd ${X@Q}" [("X", "x'")] == some [39, 120, 39, 92, 39, 39]
+#guard patExpand "cmd ${X@Q}" [("X", "héllo")] == some "'héllo'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "a\tb")] == some "$'a\\tb'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "a\nb")] == some "$'a\\nb'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "a\\b")] == some "'a\\b'".toUTF8.toList
+#guard patExpand "cmd ${X@Q}" [("X", "a$b")] == some "'a$b'".toUTF8.toList
+#guard patExpand "cmd ${X@E}" == none
+#guard patExpand "cmd ${X@A}" == none
+#guard patExpand "cmd ${X@P}" == none
+#guard patExpand "cmd ${X@a}" == none
+#guard patExpand "cmd ${X@K}" == none
+#guard patExpand "cmd ${X@k}" == none
+#guard staticWord? [("X", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
+    (.transform .upper))]⟩ == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
+    (.transform .escaped))]⟩ == none
+
 -- Replacement: glob, quoted, escaped, empty and dynamic operands stay rejected.
 #guard staticWord? [("X", "hello")] (replaceWord .first [.star] (some [.literal "L".toUTF8])) == none
 #guard staticWord? [("X", "hello")] (replaceWord .first [.literal "*".toUTF8]
