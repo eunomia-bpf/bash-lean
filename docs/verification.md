@@ -38,6 +38,26 @@ These comparisons exercise selected cases. The formal preservation and
 refinement theorems concern the Lean transition relations. Full shell
 execution comparisons with GNU Bash require the planned `bashlean-eval`.
 
+For successful `OS.step` pipe requests, `OS.pipe_allocation` identifies
+the two least unused descriptor numbers in the caller's original table.
+It gives the entire process, pipe and open-file tables. All previously
+open descriptor entries remain unchanged. A pipe at any key other than
+`nextIno` retains its buffer and both endpoint IDs. For arbitrary worlds
+the exact updates matter. A stale allocation counter can overwrite a
+pipe or an open-file description.
+
+`runSteps_planStageWire` installs distinct open sources on 0 and 1
+provided the write source is not 0. The read source may be 1. It is
+copied before 1 is reused. A source already at its target keeps its
+close-on-exec bit. Duplication clears that bit on the target.
+`wire_two_pipes` derives these conditions for the read end of the first
+of two consecutive successful pipe requests and the write end of the
+second. It identifies the resulting read-only and write-only
+descriptions, their nonblocking flags and the two empty queues.
+These statements cover descriptor setup in one process. Forking,
+closing unused ends in other processes and scheduling the pipeline
+require separate steps.
+
 ## 5. Here-string delivery
 
 `lake env lean tests/Redirection.lean` parses here-strings, applies the
