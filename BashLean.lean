@@ -10,6 +10,8 @@ import BashLean.OS.Refinement
 import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
+import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Redirection
 
 open Lean
 

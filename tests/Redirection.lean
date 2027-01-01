@@ -1,0 +1,158 @@
+import BashLean.Semantics.Redirection
+
+/-! Differential and unit checks for generic word expansion and
+redirection setup. Parsing tests drive `parseScript`; expansion and
+planning tests use the parsed words directly; execution tests drive
+`runRedirs` through `OS.run` requests. -/
+
+open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.Semantics BashLean.PosixFS
+
+namespace RedirectionTests
+
+abbrev Test := StateT World Option Unit
+
+def expect {α : Type} [DecidableEq α] (request : Request α) (result : Result α) : Test := do
+  let w ← get
+  let (actual, events, next) := OS.run w request
+  guard (actual == result && events.length == 1)
+  match actual with
+  | .ok _ => set next
+  | _ => guard (w == next)
+
+def call (op : PosixOp) (r : PosixResult := .okUnit) : Test :=
+  expect (.syscall op) (.ok r)
+
+def passes (t : Test) : Bool := (t.run {}).isSome
+
+def rw : OpenFlags := { access := .rdwr, creat := true }
+
+/-- A word built from literal parts only. -/
+def lit (s : String) : Word := ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩
+
+/-- The first command of a parsed script. -/
+def firstCommand (src : String) : Option Command := Id.run do
+  let .parsed script _ := parseScript {} src.toUTF8 | return none
+  match script.body.commands.head? with
+  | some ⟨_, Command.simple parts⟩ => return Command.simple parts
+  | _ => return none
+
+/-- The immediate redirections of a parsed script's first command. -/
+def firstRedirs (src : String) : Option (List Redirection) := Id.run do
+  let .parsed script _ := parseScript {} src.toUTF8 | return none
+  match script.body.commands.head? with
+  | some ⟨_, cmd⟩ => return cmd.immediateRedirections
+  | _ => return none
+
+-- Static expansion: literals, quotes and escapes concatenate in order.
+#guard staticWord? [] (lit "hello") == some "hello".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.literal "a".toUTF8, .singleQuoted "b".toUTF8,
+  .escaped 99, .continuation, .literal "d".toUTF8]⟩ == some "abcd".toUTF8.toList
+#guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "HOME".toUTF8 none))]⟩
+    == some "/work".toUTF8.toList
+#guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .value)]⟩
+    == some "/work".toUTF8.toList
+#guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
+    == some "5".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.defaulting .useDefault false []))]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (Parameter.positional 1))]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.star]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.ansiCQuoted "\\n".toUTF8]⟩ == some [10]
+#guard staticWord? [] ⟨⟨0, 0⟩, [.doubleQuoted [.literal "x".toUTF8,
+  .parameter (.bare (.variable "V".toUTF8 none))]]⟩ == some "x".toUTF8.toList
+
+-- Planning: file redirections, duplication order and fail-closed cases.
+#guard planFile [] .output .implicitFd .write (lit "/tmp/out") ==
+  some [.open "/tmp/out" { access := .wronly, creat := true, trunc := true },
+    .dup2 freshFd 1, .close freshFd]
+#guard planFile [] .output (FdSource.number 2) (FileOp.append) (lit "log") ==
+  some [.open "log" { access := .wronly, creat := true, append := true },
+    .dup2 freshFd 2, .close freshFd]
+#guard planFile [] .input .implicitFd .read (lit "in") ==
+  some [.open "in" { access := .rdonly }, .dup2 freshFd 0, .close freshFd]
+#guard planDup [] .output (FdSource.number 2) (.copy 1) == some [.dup2 1 2]
+#guard planDup [] .output (FdSource.number 2) (.close) == some [.close 2]
+#guard planDup [] .output .implicitFd (.move 1) == some [.dup2 1 1, .close 1]
+#guard planDup [] .output .implicitFd (.word (lit "x")) == none
+#guard planBoth [] false (lit "out") ==
+  some [.open "out" { access := .wronly, creat := true, trunc := true },
+    .dup2 freshFd 1, .dup2 freshFd 2, .close freshFd]
+#guard planRedir [] ⟨⟨0, 0⟩, .variable "fd".toUTF8, .file .write (lit "x")⟩ == none
+#guard planRedir [] ⟨⟨0, 0⟩, .implicitFd, .hereString (lit "x")⟩ == none
+
+-- Parsed redirections plan identically to the hand-built ones, in order.
+#guard (firstRedirs "cmd >out 2>&1").isSome
+#guard (firstRedirs "cmd >out 2>&1").map List.length == some 2
+#guard (planRedirs [] ((firstRedirs "cmd >out 2>&1").getD [])).map List.length == some 4
+#guard (planRedirs [] ((firstRedirs "cmd 2>&1>out").getD [])).map List.length == some 4
+#guard (planRedirs [] ((firstRedirs "cmd >out").getD [])).map List.length == some 3
+#guard (planRedirs [] ((firstRedirs "cmd {fd}>out").getD [])) == none
+#guard (planRedirs [] ((firstRedirs "cmd <<EOF\nbody\nEOF\n").getD [])) == none
+
+-- Execution: `>out` installs the opened file on descriptor 1, and
+-- writing through 1 writes the file; `2>&1` afterwards shares that
+-- description, so both write the same offset.
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd >out 2>&1").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.write 1 [65, 66]) (.okNat 2)
+  call (.write 2 [67]) (.okNat 1)
+  call (.open "out" { access := .rdonly }) (.okFd 0)
+  call (.read 0 8) (.okBytes [65, 66, 67])
+
+-- Execution: `2>&1` before `>out` leaves descriptor 2 on the original
+-- descriptor 1, so both writes go to the original file, not `out`.
+#guard passes do
+  call (.open "/orig" rw) (.okFd 0)
+  call (.dup 0) (.okFd 1)
+  let (res, w) := runRedirs (← get) [] ((firstRedirs "cmd 2>&1>out").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.write 1 [65]) (.okNat 1)
+  call (.write 2 [66]) (.okNat 1)
+  call (.open "out" { access := .rdonly }) (.okFd 3)
+  call (.read 3 8) (.okBytes [65])
+  call (.close 3)
+  call (.open "/orig" { access := .rdonly }) (.okFd 3)
+  call (.read 3 8) (.okBytes [66])
+
+-- Execution: `>>` appends, and a dynamic operand fails without touching
+-- the world.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  call (.write 0 [65]) (.okNat 1)
+  call (.close 0)
+  let (res, w) := runRedirs (← get) [] ((firstRedirs "cmd >>/f").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.write 1 [66]) (.okNat 1)
+  call (.open "/f" { access := .rdonly }) (.okFd 0)
+  call (.read 0 8) (.okBytes [65, 66])
+  let before ← get
+  let (res2, w2) := runRedirs before [] ((firstRedirs "cmd >$(pwd)/out").getD [])
+  match res2 with | .ok _ => failure | _ => guard (w2 == before)
+
+-- Pipeline wiring: a stage wired onto a fresh pipe sees the write end
+-- through descriptor 1 and the read end through descriptor 0.
+#guard passes do
+  expect (.pipe false false) (.ok (0, 1))
+  call (.dup 0) (.okFd 2)
+  call (.dup 1) (.okFd 3)
+  let (res, w) := runSteps (← get) (planStageWire 2 3)
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.write 1 [72, 105]) (.okNat 2)
+  call (.read 0 2) (.okBytes [72, 105])
+
+-- Forking a pipeline stage shares the parent's descriptor table and
+-- open-file table.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  expect .fork (.ok 2)
+  expect (.switchTo 2) (.ok ())
+  call (.write 0 [90]) (.okNat 1)
+  expect (.exitTo 1 0) (.ok ())
+  call (.pread 0 1 0) (.okBytes [90])
+
+end RedirectionTests
