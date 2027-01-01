@@ -47,6 +47,29 @@ def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option Strin
   | none => none
 
 mutual
+/-- Is a part inside double quotes or a heredoc body expanded by the same rules
+as outside? In `"${NAME-word}"`, Bash keeps single quotes in the operand, and
+keeps a backslash unless it precedes `$`, `` ` ``, `"`, `\\` or `}`. The parts
+do not record which quotes to keep, so such operands are rejected, even when the
+operand is not selected. -/
+def quotedPartOk : WordPart → Bool
+  | .escaped b => "$`\"\\}".toUTF8.toList.contains b
+  | .singleQuoted _ | .ansiCQuoted _ | .localized _ => false
+  | .doubleQuoted parts => quotedPartsOk parts
+  | .parameter (.braced _ _ (.defaulting _ _ operand)) => quotedPartsOk operand
+  | _ => true
+
+def quotedPartsOk : List WordPart → Bool
+  | [] => true
+  | p :: ps => quotedPartOk p && quotedPartsOk ps
+end
+
+/-- Expand parts inside double quotes or a heredoc body. -/
+def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
+    Option (List UInt8) :=
+  if quotedPartsOk parts then bytes else none
+
+mutual
 /-- Expand one statically determined word part. Dynamic parts return
 `none`. -/
 def expandPart (env : Env) : WordPart → Option (List UInt8)
@@ -58,8 +81,8 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
     match decodeAnsiC spelling with
     | .ok b => some b.toList
     | .error _ => none
-  | .doubleQuoted parts => expandParts env parts
-  | .localized parts => expandParts env parts
+  | .doubleQuoted parts => whenQuotedOk parts (expandParts env parts)
+  | .localized parts => whenQuotedOk parts (expandParts env parts)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | _ => none

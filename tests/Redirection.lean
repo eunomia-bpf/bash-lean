@@ -84,6 +84,24 @@ def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
 -- An unselected operand is not expanded, so dynamic parts in it are harmless.
 #guard staticWord? [("V", "x")] (dfltWord .useDefault true [.star]) == some "x".toUTF8.toList
 #guard staticWord? [] (dfltWord .useAlternate true [.star]) == some []
+-- Inside double quotes and heredocs, Bash keeps some quotes of the operand.
+-- Those operands are rejected. The rest expand as they do unquoted.
+def hereBytes (src : String) : Option (List UInt8) := do
+  let [r] ← firstRedirs src | none
+  match r.op with
+  | .hereString w => staticWord? [("E", ""), ("X", "a b")] w
+  | .hereDoc doc => hereBodyBytes [("E", ""), ("X", "a b")] doc
+  | _ => none
+
+#guard ["'q'", "'$X'", "\\a", "\\*", "\\'", "$'q'", "${V-'q'}"].all fun w =>
+  hereBytes ("cat <<<\"${E:-" ++ w ++ "}\"") == none &&
+  hereBytes ("cat <<EOF\n${E:-" ++ w ++ "}\nEOF\n") == none &&
+  (hereBytes ("cat <<<${E:-" ++ w ++ "}")).isSome
+#guard [("q", "q"), ("$X", "a b"), ("\"$X\"", "a b"), ("\"a'b\"", "a'b"), ("\\$X", "$X"),
+    ("\\\\", "\\"), ("\\}", "}"), ("${V-\"q\"}", "q")].all fun (w, out) =>
+  hereBytes ("cat <<<\"${E:-" ++ w ++ "}\"") == some out.toUTF8.toList &&
+  hereBytes ("cat <<EOF\n${E:-" ++ w ++ "}\nEOF\n") == some (out ++ "\n").toUTF8.toList
+
 -- Assigning and error operators have no pure expansion.
 #guard staticWord? [] (dfltWord .assignDefault true [.literal "dflt".toUTF8]) == none
 #guard staticWord? [("V", "x")] (dfltWord .assignDefault false [.literal "dflt".toUTF8]) == none
