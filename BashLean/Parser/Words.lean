@@ -63,8 +63,8 @@ def transform? : Char → Option Transform
   | 'K' => some .quotedPairs | 'k' => some .splitPairs
   | _ => none
 
-def parameterOp (read : ReadParts) : P (ParamOp Parts) := do
-  if (← peek) == '}' then return .value
+def parameterOp (read : ReadParts) : P (Except SubstitutionError (ParamOp Parts)) := do
+  if (← peek) == '}' then return .ok .value
   let colon ← eat ":"
   let c ← peek
   if "-+=?".contains c then
@@ -72,42 +72,59 @@ def parameterOp (read : ReadParts) : P (ParamOp Parts) := do
     let op := match c with
       | '-' => DefaultOp.useDefault | '+' => .useAlternate
       | '=' => .assignDefault | _ => .errorIfUnset
-    return .defaulting op colon (← read .operand "}")
+    return .ok (.defaulting op colon (← read .operand "}"))
   if colon then
     let offset ← read .arithmetic ":}"
     let len ← if ← eat ":" then some <$> read .arithmetic "}" else pure none
-    return .substring offset len
+    return .ok (.substring offset len)
   if c == '#' || c == '%' then
     advance
     let longest ← eat (String.singleton c)
-    return .remove (if c == '#' then .start else .finish) longest (← read .operand "}")
+    return .ok (.remove (if c == '#' then .start else .finish) longest (← read .operand "}"))
   if ← eat "/" then
     let mode ← if ← eat "/" then pure ReplaceMode.all
       else if ← eat "#" then pure (.anchored .start)
       else if ← eat "%" then pure (.anchored .finish) else pure .first
     let pat ← read .operand "/}"
     let repl ← if ← eat "/" then some <$> read .operand "}" else pure none
-    return .replace mode pat repl
-  if c == '^' || c == ',' then
+    return .ok (.replace mode pat repl)
+  if c == '^' || c == ',' || c == '~' then
     advance
     let all ← eat (String.singleton c)
     let pat ← read .operand "}"
-    return .changeCase (c == '^') all (if pat.isEmpty then none else some pat)
+    let pattern := if pat.isEmpty then none else some pat
+    if c == '~' then return .ok (.toggleCase all pattern)
+    return .ok (.changeCase (c == '^') all pattern)
   if ← eat "@" then
-    let some op := transform? (← peek) | unsupported "parameter transformation"
+    let some op := transform? (← peek) | return .error .transformation
+    if (← peek 1) != '}' then return .error .transformation
     advance
-    return .transform op
-  unsupported "parameter operator"
+    return .ok (.transform op)
+  return .error .operator
+
+/-- Only a definite parameter grammar violation is deferred. Scan the suffix
+in operand mode so quotes, substitutions and escaped braces still nest. A
+missing closing brace or a nested parser failure propagates normally. -/
+private def badSubstitution (read : ReadParts) (start : Nat) (why : SubstitutionError) :
+    P (Expansion Parts) := do
+  discard <| read .operand "}"
+  expect "}"
+  return .badSubstitution why (← spanFrom start)
 
 def bracedExpansion (read : ReadParts) : P (Expansion Parts) := do
+  let start := (← position) - 2
   let c ← peek
-  let ambiguous := "#-?!".contains (← peek 1) && (← peek 2) != '}'
+  let next ← peek 1
+  if c == '$' && "({[".contains next then return ← badSubstitution read start .name
+  let ambiguous := (if c == '#' then "#-?" else "-").contains next && (← peek 2) != '}'
   let pre := (c == '#' || c == '!') && !ambiguous &&
-    (nameStart (← peek 1) || (← peek 1).isDigit || (special? (← peek 1)).isSome)
+    (nameStart next || next.isDigit || (special? next).isSome)
   if pre then advance
-  let some param ← parameter read true | unsupported "parameter name"
+  let some param ← parameter read true | return ← badSubstitution read start .name
+  if let .variable _ (some (.index [])) := param then
+    return ← badSubstitution read start .emptySubscript
   if pre && c == '#' then
-    if (← peek) != '}' then unsupported "operator after parameter length"
+    if (← peek) != '}' then return ← badSubstitution read start .lengthSuffix
     advance
     return .braced false param .length
   let indirect := pre && c == '!'
@@ -119,9 +136,11 @@ def bracedExpansion (read : ReadParts) : P (Expansion Parts) := do
     | .variable name (some (.all m)) =>
       if ← eat "}" then return .indices name m
     | _ => pure ()
-  let op ← parameterOp read
-  expect "}"
-  return .braced indirect param op
+  match ← parameterOp read with
+  | .error why => badSubstitution read start why
+  | .ok op =>
+    expect "}"
+    return .braced indirect param op
 
 /-- Substitutions have their own heredoc queue and closing-token context. -/
 def nested (parse : ReadList) (tick : Bool) : P CommandList := do

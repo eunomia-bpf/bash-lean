@@ -104,6 +104,49 @@ def issue (src : String) : Option Problem :=
 
 #guard issue "foo() {" == some .incomplete
 #guard issue "foo(ls)" == some .error
-#guard issue "echo ${%}\n" == some .unsupported
+
+-- Oils parse-errors.test.sh and GNU cond.tests. Unselected branches
+-- can contain a substitution that would fail at expansion time.
+#guard parses "echo ${%}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.badSubstitution .name span)] := w.parts | return false
+  return span == w.span && span.read? s.source == some "${%}".toUTF8
+
+#guard parses "[[ -n $TDIR || $HOME -ef ${H*} ]]\n" fun s => Id.run do
+  let [⟨_, .compound (.conditional (.connect .orElse _ (.binary .sameFile _ rhs))) []⟩] :=
+    s.body.commands | return false
+  let [.parameter (.badSubstitution .operator span)] := rhs.parts | return false
+  return span.read? s.source == some "${H*}".toUTF8
+
+-- GNU more-exp.tests and new-exp.tests.
+#guard parses "recho ${#1xyz}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.badSubstitution .lengthSuffix span)] := w.parts | return false
+  return span == w.span
+
+#guard parses "echo ${c//${$(($#-1))}/x/}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced false _ (.replace .all [.parameter (.badSubstitution .name span)]
+    (some [.literal replacement])))] := w.parts | return false
+  return span.read? s.source == some "${$(($#-1))}".toUTF8 && replacement == "x/".toUTF8
+
+#guard parses "echo ${x~~} ${x@Q} ${#x} ${#-foo} ${!#:-x}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word a, .word b, .word c, .word d, .word e]⟩⟩] :=
+    s.body.commands | return false
+  let [.parameter (.braced false _ (.toggleCase true none))] := a.parts | return false
+  let [.parameter (.braced false _ (.transform .quoted))] := b.parts | return false
+  let [.parameter (.braced false _ .length)] := c.parts | return false
+  let [.parameter (.braced false (.special .count) (.defaulting .useDefault false _))] :=
+    d.parts | return false
+  let [.parameter (.braced true (.special .count) (.defaulting .useDefault true _))] :=
+    e.parts | return false
+  return true
+
+#guard issue "echo ${%\n" == some .incomplete
+#guard issue "echo ${%${x}\n" == some .incomplete
+#guard issue "echo ${%$(if)}\n" == some .error
+#guard Id.run do
+  let .failed d := parseScript { maxDepth := 2 } "echo ${%${%}}".toUTF8 | return false
+  return d.kind == .unsupported
 
 end ParserTests
