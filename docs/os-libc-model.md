@@ -1,7 +1,9 @@
-# OS, `libc` and `ld.so` model
+# Filesystem, process and startup semantics
 
-`BashLean/OS/` is Layer L0 of the architecture.  It models the Linux process
-world the shell runs in, without restricting the user's real environment.
+The shell issues typed requests to one Linux world. The default world has
+one process (PID 1), a root directory and an empty descriptor table. The
+caller supplies the environment, inherited descriptors and filesystem
+contents for a particular execution.
 
 ## Modules
 
@@ -17,15 +19,50 @@ world the shell runs in, without restricting the user's real environment.
 - `isPrefixOf`, `dropPrefix`, `resolveInMount` — mount boundaries; the result
   of `resolveInMount` is always under the mount point (`resolveInMount_prefix`).
 
-### `BashLean.OS.Vfs`
+### `BashLean.PosixFS`
 
-- `FileKind` (`file`, `dir`, `symlink`), `Mode`, `Inode`, `FileObj`, `World`
-  (`environ`, `fs`, `cwd`, ordered `fd` table, `nextFd`, `uid`).
-- `Request a` (`noop`, `mkdir`, `openFile`, `close`, `dup`, `readFd`,
-  `writeFd`, `stat`), `Event` (`openEvent`, `writeEvent`, `execEvent`,
-  `hookEvent`), `OS.run`, `OS.step`.
-- `OS.step` is functional (`OS.step_det`).
-- `Pipe`, `OpenFile`, `pipeRead?` for pipes, offsets and `CLOEXEC`.
+The [in-tree library](../BashLean/PosixFS.lean) adapts the MIT-licensed
+[lean-posixfs sources](https://github.com/LW-54/lean-posixfs/tree/fcdccd40a5987680d73f5110c04a484e76476869).
+[NOTICE](../NOTICE) contains the upstream license and SibylFS attribution.
+
+- `FSState` stores inodes, open-file descriptions, processes, locks and a clock.
+  Each process owns its credentials, groups, cwd, umask and descriptors.
+  Closing and duplicating descriptors affect references to shared offsets
+  and status flags. Close-on-exec belongs to each descriptor.
+- `evalOp` produces possible outcomes for a profile. `StepPosix` also covers
+  short I/O and directory order. Filesystem operations include path traversal,
+  metadata, links, extended attributes, advisory locks and rename exchange.
+- `Proofs.stepPosix_preserves_wf` preserves directory acyclicity, referential
+  integrity and lock consistency. `Proofs.stepPosix_err_preserves_state`
+  covers errors. The separate `CrashState` semantics distinguishes live and
+  durable inodes. `Conformance` states obligations for implementations and
+  proves trace inclusion given a forward simulation.
+
+### `BashLean.OS.Vfs`, `Pipes` and `Step`
+
+`World.fs` is the same `FSState` used by the filesystem proofs. The active
+process has an environment, image and argument vector. Suspended processes
+retain theirs in `inactive`. A fork copies descriptors and shares open-file
+descriptions. The scheduler selects a process with `switchTo`. An `exitTo`
+closes the exiting process's descriptors, drops its table and resumes a
+live process.
+
+`OS.run` returns a typed result, events and the next world. `OS.step` is
+its graph. Ordinary requests use `Request.syscall` and the first Linux
+outcome. Failed attempts carry the errno. Empty or unspecified outcomes
+return `unsupported`. Use the dedicated `fork` and `execve` requests for
+process creation and image loading.
+
+An anonymous pipe uses two open-file descriptions and a byte queue keyed
+by an unnamed inode. Reads consume bytes. An empty pipe with writers
+blocks or returns `EAGAIN` in nonblocking mode. The last writer closing
+allows EOF after the queue drains. Writes with no reader return `EPIPE`.
+Capacity is fixed at 65,536 bytes with a 4,096-byte atomic write limit.
+A blocked result leaves the world unchanged so a scheduler can retry it.
+
+The executable profile uses the lowest free descriptor starting at zero,
+including after close. A symlink target's trailing slash constrains the
+target directory even when more path components follow.
 
 ### `BashLean.OS.Env`
 
@@ -43,9 +80,25 @@ world the shell runs in, without restricting the user's real environment.
   non-empty `/`-separated components of a directory path.
 - `World.hasExec`, `World.pathLookup` — `PATH` searched left to right for an
   executable regular file.
-- `ImageIdentity`, `ExternalSemantics`, `Contracts` — external commands are
-  summarized by a contract keyed by image identity; unknown images return
-  `none` and admit arbitrary effects.  No per-command dispatch lives in Bash.
+
+### Image contracts and refinement
+
+`execve` resolves an executable regular file, applies the descriptor sweep
+and installs the supplied environment and arguments. `ImageIdentity` pairs
+an inode with its bytes at load time. A contract can inspect the new
+world and relate it to a finite event sequence, resulting world and optional
+exit status. `Contracts` maps identities to optional relations. A missing
+contract permits arbitrary effects. `ExecPrefix` includes failed loads,
+partial startup traces and prefixes admitted by the loaded image.
+
+- `OS.step_preserves_wf` lifts the filesystem invariant through every request,
+  including pipe allocation, fork and exit.
+- `OS.syscall_refines` relates ordinary results to `StepPosix` under explicit
+  non-pipe and non-process premises. `OS.fork_shares` preserves the shared
+  descriptions. `OS.execve_failed` preserves the world on load error.
+- `OS.execve_cloexec` lifts descriptor removal and retention for tables with
+  unique keys. `OS.startup_no_hijack` applies the captured precondition to
+  the **loaded** world and covers every initial segment of its startup events.
 
 ### `BashLean.OS.Precondition`
 
@@ -80,3 +133,28 @@ world the shell runs in, without restricting the user's real environment.
 Real environments are preserved: `PATH`, `HOME`, virtualenvs and toolchains
 are ordinary variables; only policy-relative dirty hooks or writable `PATH`
 directories fail the check, and nothing clears the environment.
+
+
+## Scope and execution
+
+Paths, arguments and environment values use Lean strings. File contents
+and pipe data are bytes. Arbitrary non-UTF-8 names, scheduler fairness,
+signal delivery, ELF decoding and loader internals remain outside this
+profile. Mount clamping is a separate path lemma. The startup policy checks
+string prefixes and the specified environment hooks. Its guarantee ends at
+startup and depends on snapshot fidelity. External effects have their own
+contract. Pipe metadata queries and advisory locks return `unsupported`.
+
+Run `lake env lean tests/OS.lean` after `lake build`. The standalone
+`posix-oracle` accepts tab-separated filesystem commands. For example,
+this sequence creates a file and reads back two bytes without moving
+the shared offset.
+
+```sh
+printf 'OPEN\t1\t/f\tcreat,rdwr\t420\nWRITE\t1\t0\t00ff\nPREAD\t1\t0\t2\t0\nQUIT\n' |
+  .lake/build/bin/posix-oracle
+```
+
+Use `OUTCOMES` before an operation to inspect choices without committing
+a change. The oracle exposes the underlying filesystem evaluator.
+Shell processes, pipes and image contracts use the typed OS interface.
