@@ -310,5 +310,94 @@ theorem runStep_open_targets {w after : World} {path : String} {flags : OpenFlag
       ∀ dst ∈ targets, after'.fdEntry dst = some ⟨entry.ofd, false⟩ := by
   obtain ⟨after', hrun, _, _, _, _, hfd, hd⟩ := installFd_targets hp hf hnot
   exact ⟨after', by rw [runStep, h]; exact hrun, hfd, hd⟩
+/-- A successful `deliverBody` whose pipe read end is distinct from its
+target installs the read end's open file description on `dst` with a
+cleared CLOEXEC bit and closes both original pipe ends. The write end
+is closed first; the read-end install then touches only `dst`, so the
+read end survives to be duplicated. The descriptor premises are taken
+in the world the successful write produced, which is the world the
+following steps run in; the pipe write itself is the pipe layer's
+fact, assumed here through `writeAll`. -/
+theorem deliverBody_distinct {w w0 w1 : World} {bytes : List UInt8}
+    {dst readFd writeFd : Fd} {p : ProcState} {rEntry wEntry : FdEntry}
+    (hpipe : w.makePipe false false = (.ok (readFd, writeFd), w0))
+    (hwrite : writeAll w0 writeFd bytes = (.ok (), w1))
+    (hp : w1.fs.procs.get w1.pid = some p)
+    (hr : p.fds.get readFd = some rEntry) (hw : p.fds.get writeFd = some wEntry)
+    (hrdst : readFd ≠ dst) (hrw : readFd ≠ writeFd) (hwdst : writeFd ≠ dst) :
+    ∃ after : World, deliverBody w bytes dst = (.ok (), after) ∧
+      after.pid = w1.pid ∧
+      after.fs.procs.get after.pid =
+        some { p with fds :=
+          (AssocMap.erase (AssocMap.set (AssocMap.erase p.fds writeFd) dst
+            ⟨rEntry.ofd, false⟩) readFd) } ∧
+      after.fdEntry dst = some ⟨rEntry.ofd, false⟩ ∧
+      after.fdEntry readFd = none ∧ after.fdEntry writeFd = none ∧
+      after.fs.openFiles = w1.fs.openFiles ∧ after.fs.inodes = w1.fs.inodes := by
+  have hcond : (readFd == dst) = false := by simp [hrdst]
+  -- Close the write end, after the successful write.
+  obtain ⟨w2, h2, hpid2, hprocs2, _hfd2, hof2, hin2⟩ := runOp_close_open hp hw
+  have hproc2 : w2.fs.procs.get w2.pid =
+      some { p with fds := AssocMap.erase p.fds writeFd } := by
+    rw [hpid2, hprocs2]; exact AssocMap.get_set_eq _ _ _
+  have hread2 : (AssocMap.erase p.fds writeFd).get readFd = some rEntry := by
+    rw [AssocMap.get_erase_ne _ hrw]; exact hr
+  -- Install the read end on `dst`; the read end is still there.
+  obtain ⟨w3, h3, _hfd3, hpid3, hprocs3, hof3, hin3⟩ :=
+    runOp_dup2_replace hproc2 hread2 hrdst
+  have hproc3 : w3.fs.procs.get w3.pid =
+      some { p with fds := (AssocMap.erase p.fds writeFd).set dst ⟨rEntry.ofd, false⟩ } := by
+    rw [hpid3, hprocs3]; exact AssocMap.get_set_eq _ _ _
+  have hread3 : ((AssocMap.erase p.fds writeFd).set dst ⟨rEntry.ofd, false⟩).get readFd =
+      some rEntry := by
+    rw [AssocMap.get_set_ne _ _ hrdst]; exact hread2
+  -- Close the original read end.
+  obtain ⟨w4, h4, hpid4, hprocs4, hfd4, hof4, hin4⟩ := runOp_close_open hproc3 hread3
+  have hproc4 : w4.fs.procs.get w4.pid =
+      some { p with fds :=
+        ((AssocMap.erase p.fds writeFd).set dst ⟨rEntry.ofd, false⟩).erase readFd } := by
+    rw [hpid4, hprocs4]; exact AssocMap.get_set_eq _ _ _
+  have hexec : deliverBody w bytes dst = (.ok (), w4) := by
+    rw [deliverBody_pipe hpipe]
+    simp [hcond, hwrite, h2, h3, h4, andThen]
+  refine ⟨w4, hexec, hpid4.trans (hpid3.trans hpid2), hproc4, ?_, hfd4, ?_,
+    hof4.trans (hof3.trans hof2), hin4.trans (hin3.trans hin2)⟩
+  · simp only [World.fdEntry, hproc4, Option.bind_some]
+    rw [AssocMap.get_erase_cases, ite_eq_right (Ne.symm hrdst)]
+    exact AssocMap.get_set_eq _ _ _
+  · simp only [World.fdEntry, hproc4, Option.bind_some]
+    rw [AssocMap.get_erase_cases, ite_eq_right (Ne.symm hrw),
+      AssocMap.get_set_ne _ _ hwdst, AssocMap.get_erase_eq]
+
+/-- A successful `deliverBody` whose pipe read end already is its
+target leaves the read end open on `dst` — the self-duplication is a
+no-op, CLOEXEC bit included — and closes only the write end. -/
+theorem deliverBody_self {w w0 w1 : World} {bytes : List UInt8}
+    {dst readFd writeFd : Fd} {p : ProcState} {rEntry wEntry : FdEntry}
+    (hpipe : w.makePipe false false = (.ok (readFd, writeFd), w0))
+    (hwrite : writeAll w0 writeFd bytes = (.ok (), w1))
+    (hp : w1.fs.procs.get w1.pid = some p)
+    (hr : p.fds.get readFd = some rEntry) (hw : p.fds.get writeFd = some wEntry)
+    (hdst : readFd = dst) (hrw : readFd ≠ writeFd) :
+    ∃ after : World, deliverBody w bytes dst = (.ok (), after) ∧
+      after.pid = w1.pid ∧
+      after.fs.procs.get after.pid = some { p with fds := AssocMap.erase p.fds writeFd } ∧
+      after.fdEntry dst = some rEntry ∧ after.fdEntry writeFd = none ∧
+      after.fs.openFiles = w1.fs.openFiles ∧ after.fs.inodes = w1.fs.inodes := by
+  subst hdst
+  have hcond : (readFd == readFd) = true := by simp
+  obtain ⟨w2, h2, hpid2, hprocs2, hfd2, hof2, hin2⟩ := runOp_close_open hp hw
+  have hproc2 : w2.fs.procs.get w2.pid =
+      some { p with fds := AssocMap.erase p.fds writeFd } := by
+    rw [hpid2, hprocs2]; exact AssocMap.get_set_eq _ _ _
+  have hread2 : (AssocMap.erase p.fds writeFd).get readFd = some rEntry := by
+    rw [AssocMap.get_erase_ne _ hrw]; exact hr
+  have hself : runOp w2 (.dup2 readFd readFd) = (.ok (), w2) :=
+    runOp_dup2_self hproc2 hread2
+  have hexec : deliverBody w bytes readFd = (.ok (), w2) := by
+    rw [deliverBody_pipe hpipe]
+    simp [hwrite, h2, hself, andThen]
+  refine ⟨w2, hexec, hpid2, hproc2, ?_, hfd2, hof2, hin2⟩
+  simp [World.fdEntry, hproc2, hread2]
 
 end BashLean.Semantics
