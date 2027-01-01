@@ -357,6 +357,25 @@ INDIRECT_CASES = [
     # ${!REF} with REF="X[0]" reads X[0], the array element (unset here
     # means empty); arrays are not modelled, so the Lean side rejects it.
     ("X[0]", None, "${!REF}", ""),
+    # Substring, case conversion and toggle through the indirect form.
+    ("X", "hello", "${!REF:1}", "ello"),
+    ("X", "hello", "${!REF:1:3}", "ell"),
+    ("X", "hello", "${!REF: -2}", "lo"),
+    ("X", "héllo", "${!REF:1:2}", "él"),
+    ("X", None, "${!REF:1}", ""),
+    ("X", "hello", "${!REF^^}", "HELLO"),
+    ("X", "hello", "${!REF^}", "Hello"),
+    ("X", "Hello", "${!REF,,}", "hello"),
+    ("X", "hello", "${!REF^^l}", "heLLo"),
+    ("X", "hello", "${!REF^h}", "Hello"),
+    ("X", "hello", "${!REF^^z}", "hello"),
+    ("X", None, "${!REF^^}", ""),
+    ("X", "HeLLo", "${!REF~~}", "hEllO"),
+    ("X", "HeLLo", "${!REF~}", "heLLo"),
+    ("X", "hello", "${!REF~~l}", "heLLo"),
+    ("X", "aAbB1!x", "${!REF~~}", "AaBb1!X"),
+    ("X", None, "${!REF~~}", ""),
+    ("X", "hello", "${!REF^*h}", "Hello"),
 ]
 
 

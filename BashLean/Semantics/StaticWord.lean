@@ -533,9 +533,8 @@ def resolveIndirect : Env → Parameter (List WordPart) → Option (Parameter (L
 /-- Expand an indirect braced parameter `${!NAME…}`: resolve `NAME`
 once and apply the operator to the resolved variable through the same
 expanders as the direct form, so the semantics is the generic one and
-not a second copy. The substring, case-conversion and transform
-operators are left to their own slices, as they are for direct forms
-in the parts of this fragment that still reject them. -/
+not a second copy. Every operator the direct form expands is handled
+here, including substring, case conversion and toggle. -/
 def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | env, p, .value =>
@@ -565,7 +564,18 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     match resolveIndirect env p with
     | some q => expandTransform env q t
     | none => none
-  | _, _, _ => none
+  | env, p, .substring offset length =>
+    match resolveIndirect env p with
+    | some q => expandSubstring env q offset length
+    | none => none
+  | env, p, .changeCase upper all pattern =>
+    match resolveIndirect env p with
+    | some q => expandChangeCase env q upper all pattern
+    | none => none
+  | env, p, .toggleCase all pattern =>
+    match resolveIndirect env p with
+    | some q => expandToggleCase env q all pattern
+    | none => none
 termination_by _ _ op => sizeOf op + 1
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds

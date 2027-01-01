@@ -215,11 +215,65 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.replace .first [.literal "l".toUTF8] none)) == some "helo".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.replace .first [.star] (some [.literal "L".toUTF8]))) == none
--- Indirect substring and case conversion stay rejected until their slices.
+-- Indirect substring, case conversion and toggle apply to the resolved
+-- variable, through the same expanders as the direct forms.
 #guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "1".toUTF8] none)) == some "ello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "1".toUTF8] (some [.literal "3".toUTF8])))
+    == some "ell".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "-2".toUTF8] none)) == some "lo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "héllo")]
+    (indirectWord (.substring [.literal "1".toUTF8] (some [.literal "2".toUTF8])))
+    == some "él".toUTF8.toList
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.substring [.literal "1".toUTF8] none)) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "0".toUTF8] (some [.literal "-6".toUTF8]))) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "x".toUTF8] none)) == none
+#guard staticWord? []
+    (indirectWord (.substring [.literal "1".toUTF8] none)) == none
+#guard staticWord? [("REF", "1X"), ("X", "hello")]
     (indirectWord (.substring [.literal "1".toUTF8] none)) == none
 #guard staticWord? [("REF", "X"), ("X", "hello")]
-    (indirectWord (.changeCase true false none)) == none
+    (indirectWord (.changeCase true false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true none)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "Hello")]
+    (indirectWord (.changeCase false true none)) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true (some [.literal "l".toUTF8])))
+    == some "heLLo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true false (some [.literal "h".toUTF8])))
+    == some "Hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true (some [.literal "z".toUTF8])))
+    == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.changeCase true true none)) == some []
+#guard staticWord? []
+    (indirectWord (.changeCase true true none)) == none
+#guard staticWord? [("REF", "X"), ("X", "HeLLo")]
+    (indirectWord (.toggleCase true none)) == some "hEllO".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "HeLLo")]
+    (indirectWord (.toggleCase false none)) == some "heLLo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.toggleCase true (some [.literal "l".toUTF8])))
+    == some "heLLo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "aAbB1!x")]
+    (indirectWord (.toggleCase true none)) == some "AaBb1!X".toUTF8.toList
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.toggleCase true none)) == some []
+#guard staticWord? []
+    (indirectWord (.toggleCase true none)) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true (some [.star]))) == some "HELLO".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true (some [.parameter (.bare (.variable "Y".toUTF8 none))])))
+    == none
 /-- A `${X:offset}` / `${X:offset:length}` word. -/
 def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
