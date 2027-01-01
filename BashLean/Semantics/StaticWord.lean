@@ -23,13 +23,15 @@ substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
-variables (ASCII values only; see `expandTransform`). Every other
-construct — command or process substitution, arithmetic, globs, tilde,
-brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
-and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
-exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
-`${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
+`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@E}`, `${NAME@Q}`,
+`${NAME@A}`, `${NAME@K}` and `${NAME@k}` on plain named variables (see
+`expandTransform`: the case transforms require ASCII values, the quoting
+transforms are bytewise, `@E` is the identity, and `@A` prefixes the
+quoting with `NAME=`). Every other construct — command or process
+substitution, arithmetic, globs, tilde, brace expansion, the assigning
+defaults `${NAME=word}` / `${NAME:=word}` and the aborting
+`${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
+expansion exists), the other transforms (`${NAME@P}`, `${NAME@a}`),
 positional and special parameters, subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
@@ -413,10 +415,11 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
           | none => none
 termination_by _ _ _ pattern => sizeOf pattern + 1
 
-/-- Whether every byte is ASCII. The `@U`/`@L`/`@u`/`@Q` transforms
+/-- Whether every byte is ASCII. The `@U`/`@L`/`@u` transforms
 depend on the locale for non-ASCII values, which `Env` does not
 determine, so non-ASCII values reject with `none`, as
-`caseSupported` does for case conversion. -/
+`caseSupported` does for case conversion. The quoting transforms are
+bytewise and do not consult this. -/
 def asciiBytes (bs : List UInt8) : Bool := bs.all (· < 128)
 
 /-- The three-digit octal digits of a byte value, most significant first. -/
@@ -455,14 +458,19 @@ def quoteBytes (bytes : List UInt8) : List UInt8 :=
   if bytes == [39] then [92, 39]
   else if bytes.all isPrintableByte then plainQuoted bytes else ansiQuoted bytes
 
-/-- Expand a transform `${NAME@…}`. Only plain named variables with an
-ASCII value are statically determined, with an unset variable treated
-as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
-only the first, no pattern); `@Q` re-quotes the value's bytes. The
-other transforms depend on the shell's prompt, quoting and
-word-splitting state, so they return `none`, as do non-ASCII values.
-An unset variable expands to empty for every transform, matching
-Bash, where only a set-but-empty value quotes as `''` under `@Q`. -/
+/-- Expand a transform `${NAME@…}`. Only plain named variables are
+statically determined, with an unset variable treated as empty for
+every transform, matching Bash, where only a set-but-empty value
+quotes as `''` under `@Q`, `@A`, `@K` and `@k`. `@U`, `@L` and `@u`
+reuse `applyCase` (every character, or only the first, no pattern)
+and require ASCII values, as locale-dependent conversion of a
+non-ASCII value is not determined by `Env`. `@E` is the identity:
+history expansion is not performed for parameter expansion, so the
+value passes through unchanged. `@Q`, `@K` and `@k` re-quote the
+value's bytes, and `@A` prefixes that quoting with `NAME=`, all
+bytewise, so non-ASCII values are admitted there. The remaining
+transforms depend on shell state `Env` does not carry — `@P` on the
+prompt, `@a` on the variable's attributes — and return `none`. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
   match varName? p with
@@ -472,12 +480,13 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
     | none => some []
     | some v =>
       let bs := v.toUTF8.toList
-      if !asciiBytes bs then none
-      else match t with
-        | .upper => some (applyCase true true none bs)
-        | .lower => some (applyCase false true none bs)
-        | .upperFirst => some (applyCase true false none bs)
-        | .quoted => some (quoteBytes bs)
+      match t with
+        | .upper => if asciiBytes bs then some (applyCase true true none bs) else none
+        | .lower => if asciiBytes bs then some (applyCase false true none bs) else none
+        | .upperFirst => if asciiBytes bs then some (applyCase true false none bs) else none
+        | .escaped => some bs
+        | .quoted | .quotedPairs | .splitPairs => some (quoteBytes bs)
+        | .assignment => some (n.toUTF8.toList ++ 61 :: quoteBytes bs)
         | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form

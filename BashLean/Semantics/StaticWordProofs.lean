@@ -384,4 +384,62 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
 
+/-- `${NAME@E}` is the identity: the value passes through unchanged,
+including non-ASCII bytes and substitution syntax, because history
+expansion is not performed for parameter expansion. -/
+theorem expandTransform_escaped {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) :
+    expandTransform env (.variable n.toUTF8 none) .escaped =
+      some v.toUTF8.toList := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+
+/-- `${NAME@E}` on an unset variable is empty. -/
+theorem expandTransform_escaped_unset {env : Env} {n : String}
+    (h : Env.lookup env n = none) :
+    expandTransform env (.variable n.toUTF8 none) .escaped = some [] := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+
+/-- `@Q`, `@K` and `@k` all quote the value's bytes, for ASCII and
+non-ASCII values alike. -/
+theorem expandTransform_quoting {env : Env} {n v : String} {t : Transform}
+    (h : Env.lookup env n = some v) (ht : t = .quoted ∨ t = .quotedPairs ∨ t = .splitPairs) :
+    expandTransform env (.variable n.toUTF8 none) t =
+      some (quoteBytes v.toUTF8.toList) := by
+  rcases ht with rfl | rfl | rfl <;>
+    simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+
+/-- `${NAME@A}` prefixes the quoting with `NAME=`. -/
+theorem expandTransform_assignment {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) :
+    expandTransform env (.variable n.toUTF8 none) .assignment =
+      some (n.toUTF8.toList ++ 61 :: quoteBytes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+
+/-- `@A`, `@K` and `@k` on an unset variable are empty, not the
+quoting of an empty value. -/
+theorem expandTransform_quoting_unset {env : Env} {n : String} {t : Transform}
+    (h : Env.lookup env n = none)
+    (ht : t = .assignment ∨ t = .quoted ∨ t = .quotedPairs ∨ t = .splitPairs) :
+    expandTransform env (.variable n.toUTF8 none) t = some [] := by
+  rcases ht with rfl | rfl | rfl | rfl <;>
+    simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+
+/-- `@P` depends on the prompt and `@a` on the variable's attributes,
+which `Env` does not carry, so both reject for a set variable (an
+unset variable is empty, as for every transform). -/
+theorem expandTransform_prompt_attributes_none {env : Env} {n v : String}
+    {t : Transform} (h : Env.lookup env n = some v)
+    (ht : t = .promptString ∨ t = .attributes) :
+    expandTransform env (.variable n.toUTF8 none) t = none := by
+  rcases ht with rfl | rfl <;>
+    simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+
+/-- A non-ASCII value still rejects under the case transforms. -/
+theorem expandTransform_case_nonascii_none {env : Env} {n v : String}
+    {t : Transform} (h : Env.lookup env n = some v) (hna : asciiBytes v.toUTF8.toList = false)
+    (ht : t = .upper ∨ t = .lower ∨ t = .upperFirst) :
+    expandTransform env (.variable n.toUTF8 none) t = none := by
+  rcases ht with rfl | rfl | rfl <;> simp [expandTransform, varName?, fromUTF8?_toByteArray, h, hna]
+    <;> exact hna
+
 end BashLean.Semantics
