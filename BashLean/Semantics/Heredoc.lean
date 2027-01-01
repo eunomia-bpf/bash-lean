@@ -27,7 +27,7 @@ open BashLean.Syntax BashLean.OS
 def hereBodyBytes (env : Env) (doc : HereDoc) : Option (List UInt8) :=
   match doc.body with
   | .literal b => some b.toList
-  | .expandable parts => expandParts env parts
+  | .expandable parts => whenQuotedOk parts (expandParts env parts)
 
 /-- A parameter outside quotes, whose expansion `IFS` splitting may
 change. -/
@@ -46,17 +46,19 @@ theorem hereBodyBytes_literal (env : Env) (b : ByteArray) :
       ⟨false, ⟨⟨0, 0⟩, []⟩, ByteArray.empty, ⟨0, 0⟩, .literal b, none⟩ =
       some b.toList := rfl
 
-theorem hereBodyBytes_expandable (env : Env) (parts : List WordPart) :
+theorem hereBodyBytes_expandable (env : Env) (parts : List WordPart)
+    (ok : quotedPartsOk parts = true) :
     hereBodyBytes env
       ⟨false, ⟨⟨0, 0⟩, []⟩, ByteArray.empty, ⟨0, 0⟩, .expandable parts, none⟩ =
-      expandParts env parts := rfl
+      expandParts env parts := by
+  simp [hereBodyBytes, whenQuotedOk, ok]
 
 /-- A dynamic body part rejects the whole heredoc. -/
 theorem hereBodyBytes_glob_none (env : Env) :
     hereBodyBytes env
       ⟨false, ⟨⟨0, 0⟩, []⟩, ByteArray.empty, ⟨0, 0⟩, .expandable [.star], none⟩ =
       none := by
-  simp [hereBodyBytes, expandParts, expandPart]
+  simp [hereBodyBytes, whenQuotedOk, expandParts, expandPart]
 
 theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =
@@ -76,6 +78,6 @@ theorem hereStringBytes_quotedParam (val : String) :
       some (val.toUTF8.toList ++ [10]) := by
   have hX : String.fromUTF8? "X".toByteArray = some "X" := by decide
   simp [hereStringBytes, expandParts, expandPart, expandParam, Env.lookup, hX,
-    unquotedParamPart]
+    unquotedParamPart, whenQuotedOk, quotedPartsOk, quotedPartOk]
 
 end BashLean.Semantics
