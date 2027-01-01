@@ -88,21 +88,29 @@ private def pairedHeaders :=
   pairedBodies "second" "first" s && !pairedBodies "first" "second" s
 
 -- Replay uses the header span even with an existing queue and a table in
--- a different order. Conflicting entries show why unambiguous spans matter.
+-- a different order. The first match wins even if a later entry conflicts.
 #guard parses (pairedHeaders ++ "first:$v\nE\nsecond:$v\nE\n") fun s => Id.run do
   let [cmd] := s.body.commands | return false
   let [a, b] := hereDocs cmd.value.immediateRedirections | return false
   let c : Cursor :=
-    { ctx := {}, src := s.source, replay := true, documents := #[b, a], pending := #[b] }
+    { ctx := {}, src := s.source, pos := b.bodySpan.start, replay := true,
+      documents := #[b, a], pending := #[b] }
   let headers := [a, b].map fun d => { d with bodySpan := ⟨0, 0⟩ }
   let .ok (resolved, next) := (headers.mapM enqueueHereDoc).run c | return false
   let .error missing := (enqueueHereDoc a).run { c with documents := #[b] } | return false
+  let .error late := (headers.mapM enqueueHereDoc).run { c with documents := #[a] }
+    | return false
   let clash := { b with delimiterWord := a.delimiterWord }
-  let .ok (first, _) := (enqueueHereDoc a).run { c with documents := #[clash, a] }
+  let .ok (first, _) := (headers.mapM enqueueHereDoc).run { c with documents := #[clash, a, b] }
+    | return false
+  let .ok (second, _) := (headers.mapM enqueueHereDoc).run { c with documents := #[a, clash, b] }
     | return false
   return resolved.map (·.bodySpan) == [a.bodySpan, b.bodySpan] &&
     next.pending.toList.map (·.bodySpan) == [b.bodySpan, a.bodySpan, b.bodySpan] &&
-    missing.kind == .unsupported && first.bodySpan == b.bodySpan && a.bodySpan != b.bodySpan
+    missing.kind == .unsupported && late.kind == .unsupported && late.offset == c.pos &&
+    late.message == "unresolved heredoc header" && a.bodySpan != b.bodySpan &&
+    first.map (·.bodySpan) == [b.bodySpan, b.bodySpan] &&
+    second.map (·.bodySpan) == [a.bodySpan, b.bodySpan]
 
 #guard parses "cat <<'EOF'\"2\"\none\ntwo\nEOF2\n" fun s => Id.run do
   let [cmd] := s.body.commands | return false

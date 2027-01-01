@@ -165,18 +165,33 @@ def redirect? (read : ReadParts) : P (Option Redirection) := do
       | _ => unsupported "redirection"
   return some ⟨← spanFrom s.pos, fd, value⟩
 
-private theorem enqueueHereDocs_cons {s : Cursor} {header doc : HereDoc}
-    {headers docs : List HereDoc}
-    (first : (enqueueHereDoc header).run s = .ok (doc, { s with pending := s.pending.push doc }))
-    (rest : (headers.mapM enqueueHereDoc).run { s with pending := s.pending.push doc } =
-      .ok (docs, { s with pending := s.pending.push doc ++ docs.toArray })) :
-    ((header :: headers).mapM enqueueHereDoc).run s =
-      .ok (doc :: docs, { s with pending := s.pending ++ (doc :: docs).toArray }) := by
-  rw [List.mapM_cons, StateT.run_bind, first]
-  change ((headers.mapM enqueueHereDoc >>= fun ds => pure (doc :: ds)).run
-    { s with pending := s.pending.push doc }) = _
-  rw [StateT.run_bind, rest, List.toArray_cons, ← Array.append_assoc, ← Array.push_eq_append]
-  rfl
+private theorem enqueueHereDocs_cons_iff {s t : Cursor} {header : HereDoc}
+    {headers docs : List HereDoc} :
+    ((header :: headers).mapM enqueueHereDoc).run s = .ok (docs, t) ↔
+      ∃ d ds, docs = d :: ds ∧
+        (if s.replay then s.documents.find? (·.delimiterWord.span == header.delimiterWord.span)
+         else some header) = some d ∧
+        (headers.mapM enqueueHereDoc).run { s with pending := s.pending.push d } = .ok (ds, t) := by
+  rw [List.mapM_cons, StateT.run_bind, StateT.run]
+  simp only [enqueueHereDoc]
+  generalize (if s.replay then s.documents.find? (·.delimiterWord.span == header.delimiterWord.span)
+    else some header) = found
+  cases found with
+  | none =>
+    simp
+    intro h
+    contradiction
+  | some d =>
+    change ((headers.mapM enqueueHereDoc >>= fun ds => pure (d :: ds)).run
+      { s with pending := s.pending.push d }) = _ ↔ _
+    rw [StateT.run_bind]
+    simp only [Option.some.injEq, and_left_comm (a := docs = _), exists_and_left, exists_eq_left']
+    cases (headers.mapM enqueueHereDoc).run { s with pending := s.pending.push d } with
+    | error => simp [bind, Except.bind]
+    | ok result =>
+      obtain ⟨ds, out⟩ := result
+      simp [bind, Except.bind, pure, StateT.pure, Except.pure, StateT.run, eq_comm]
+      simp only [and_left_comm (a := docs = _), exists_eq_left']
 
 /-- The first pass records the headers in encounter order, before any
 document body is read. -/
@@ -187,11 +202,56 @@ theorem enqueueHereDocs_collect {s : Cursor} (collect : s.replay = false)
   induction headers generalizing s with
   | nil => simp [StateT.run_pure]; rfl
   | cons header headers ih =>
-    have first : (enqueueHereDoc header).run s =
-        .ok (header, { s with pending := s.pending.push header }) := by
-      simp [StateT.run, enqueueHereDoc, collect]
-    have rest := ih (s := { s with pending := s.pending.push header }) collect
-    exact enqueueHereDocs_cons first rest
+    refine enqueueHereDocs_cons_iff.mpr ⟨header, headers, rfl, by simp [collect], ?_⟩
+    rw [List.toArray_cons, ← Array.append_assoc, ← Array.push_eq_append]
+    exact ih (s := { s with pending := s.pending.push header }) collect
+
+/-- Exact replay, including tables with conflicting entries. The output
+has the input header spans in order, each document is the first table entry
+at its span, and the queue gains exactly the returned documents. -/
+theorem enqueueHereDocs_replay_iff {s t : Cursor} {headers docs : List HereDoc}
+    (replay : s.replay = true) :
+    (headers.mapM enqueueHereDoc).run s = .ok (docs, t) ↔
+      headers.map (·.delimiterWord.span) = docs.map (·.delimiterWord.span) ∧
+      (∀ d ∈ docs, ∃ before after : Array HereDoc, s.documents = before.push d ++ after ∧
+        ∀ x ∈ before, x.delimiterWord.span ≠ d.delimiterWord.span) ∧
+      t = { s with pending := s.pending ++ docs.toArray } := by
+  induction headers generalizing docs s with
+  | nil =>
+    rw [List.mapM_nil, StateT.run_pure]
+    change Except.ok (ε := Diagnostic) ([], s) = _ ↔ _
+    cases docs <;> simp
+    exact eq_comm
+  | cons header headers ih =>
+    rw [enqueueHereDocs_cons_iff, ite_eq_left replay]
+    cases docs with
+    | nil => simp
+    | cons d docs =>
+      simp only [List.cons.injEq, and_assoc, exists_and_left, exists_eq_left']
+      simp only [List.map_cons, List.cons.injEq, List.forall_mem_cons]
+      have first :
+          s.documents.find? (·.delimiterWord.span == header.delimiterWord.span) = some d ↔
+          header.delimiterWord.span = d.delimiterWord.span ∧
+          ∃ before after : Array HereDoc, s.documents = before.push d ++ after ∧
+            ∀ x ∈ before, x.delimiterWord.span ≠ d.delimiterWord.span := by
+        rw [Array.find?_eq_some_iff_append]
+        by_cases same : header.delimiterWord.span = d.delimiterWord.span
+        · simp [same]
+        · simp [same, Ne.symm same]
+      have rest := ih (s := { s with pending := s.pending.push d }) (docs := docs) replay
+      rw [List.toArray_cons, ← Array.append_assoc, ← Array.push_eq_append]
+      rw [← and_assoc, and_and_and_comm, ← first, and_assoc]
+      rw [and_assoc, ← rest]
+
+private theorem find_unique_document {documents : Array HereDoc} {doc : HereDoc}
+    (present : doc ∈ documents)
+    (unique : ∀ d ∈ documents, d.delimiterWord.span = doc.delimiterWord.span → d = doc) :
+    documents.find? (·.delimiterWord.span == doc.delimiterWord.span) = some doc := by
+  cases h : documents.find? (·.delimiterWord.span == doc.delimiterWord.span) with
+  | none => exact absurd (by simp) (Array.find?_eq_none.mp h doc present)
+  | some d =>
+    have same := Array.find?_some h
+    exact congrArg some (unique d (Array.mem_of_find?_eq_some h) (eq_of_beq same))
 
 /-- A single replay step returns and queues the document identified by
 this header's span, leaving all other cursor fields unchanged. -/
@@ -200,14 +260,7 @@ theorem enqueueHereDoc_replay {s : Cursor} {header doc : HereDoc}
     (span : header.delimiterWord.span = doc.delimiterWord.span)
     (unique : ∀ d ∈ s.documents, d.delimiterWord.span = doc.delimiterWord.span → d = doc) :
     (enqueueHereDoc header).run s = .ok (doc, { s with pending := s.pending.push doc }) := by
-  simp only [StateT.run, enqueueHereDoc, replay, ↓reduceIte, span]
-  cases h : s.documents.find? (·.delimiterWord.span == doc.delimiterWord.span) with
-  | none => exact absurd (by simp) (Array.find?_eq_none.mp h doc present)
-  | some d =>
-    have same := Array.find?_some h
-    have hd := unique d (Array.mem_of_find?_eq_some h) (eq_of_beq same)
-    subst d
-    rfl
+  simp [StateT.run, enqueueHereDoc, replay, span, find_unique_document present unique]
 
 /-- Replaying headers from one scope returns the resolved documents in
 header order and appends them after any pending documents. Only header
@@ -220,20 +273,9 @@ theorem enqueueHereDocs_replay {s : Cursor} {headers docs : List HereDoc}
       other.delimiterWord.span = d.delimiterWord.span → other = d) :
     (headers.mapM enqueueHereDoc).run s =
       .ok (docs, { s with pending := s.pending ++ docs.toArray }) := by
-  induction headers generalizing docs s with
-  | nil =>
-    cases docs with
-    | nil => simp [StateT.run_pure]; rfl
-    | cons => simp at spans
-  | cons header headers ih =>
-    cases docs with
-    | nil => simp at spans
-    | cons doc docs =>
-      simp only [List.map_cons, List.cons.injEq] at spans
-      simp only [List.forall_mem_cons] at present unique
-      have first := enqueueHereDoc_replay replay present.1 spans.1 unique.1
-      have rest := ih (s := { s with pending := s.pending.push doc })
-        replay spans.2 present.2 unique.2
-      exact enqueueHereDocs_cons first rest
+  refine (enqueueHereDocs_replay_iff replay).mpr ⟨spans, ?_, rfl⟩
+  intro d hd
+  have found := find_unique_document (present d hd) (unique d hd)
+  simpa using (Array.find?_eq_some_iff_append.mp found).2
 
 end BashLean.Parser
