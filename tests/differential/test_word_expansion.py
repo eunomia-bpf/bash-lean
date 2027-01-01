@@ -373,5 +373,84 @@ class WordExpansionIndirect(unittest.TestCase):
                 self.assertEqual(bash_indirect(referrer, target, expr), expected)
 
 
+# (environment assignments, expression, expected expansion)
+# The Lean side is the ``transformWord`` ``#guard`` suite in
+# tests/Redirection.lean. Values are ASCII only: the Lean fragment
+# rejects non-ASCII values for the case and quoting transforms (the
+# result depends on the locale, which ``Env`` does not determine).
+# Assignments go through ``printf '%b'`` so backslash bytes reach Bash
+# exactly as written here.
+TRANSFORM_CASES = [
+    ({"X": "Hello World"}, "${X@U}", "HELLO WORLD"),
+    ({"X": "Hello World"}, "${X@L}", "hello world"),
+    ({"X": "hello World"}, "${X@u}", "Hello World"),
+    ({"X": "1abc"}, "${X@u}", "1abc"),
+    ({"X": "AbC"}, "${X@L}", "abc"),
+    ({}, "${X@U}", ""),
+    ({"X": ""}, "${X@U}", ""),
+    ({"X": "hello"}, "${X@Q}", "'hello'"),
+    ({"X": "it's"}, "${X@Q}", "'it'\\''s'"),
+    ({"X": ""}, "${X@Q}", "''"),
+    ({"X": 'a"b'}, "${X@Q}", "'a\"b'"),
+    ({"X": "a\\b"}, "${X@Q}", "'a\\b'"),
+    ({}, "${X@Q}", ""),
+    ({"X": "a\tb"}, "${X@Q}", "$'a\\tb'"),
+    ({"X": "a\x01b"}, "${X@Q}", "$'a\\001b'"),
+    ({"X": "a\x7fb"}, "${X@Q}", "$'a\\177b'"),
+    ({"X": "a\rb"}, "${X@Q}", "$'a\\rb'"),
+    ({"X": "a\x1bb"}, "${X@Q}", "$'a\\Eb'"),
+    ({"X": "a'b\x01c"}, "${X@Q}", "$'a\\'b\\001c'"),
+    ({"X": "a\\b\x01"}, "${X@Q}", "$'a\\\\b\\001'"),
+    ({"X": "hello"}, "${X@A}", "X='hello'"),
+    ({"X": "it's"}, "${X@A}", "X='it'\\''s'"),
+    ({"X": "a\tb"}, "${X@A}", "X=$'a\\tb'"),
+    ({"X": ""}, "${X@A}", "X=''"),
+    ({}, "${X@A}", ""),
+    ({"X": "a\\nb"}, "${X@E}", "a\nb"),
+    ({"X": "a\\tb"}, "${X@E}", "a\tb"),
+    ({"X": "a\\eb"}, "${X@E}", "a\x1bb"),
+    ({"X": "a\\\\b"}, "${X@E}", "a\\b"),
+    ({"X": "a\\qb"}, "${X@E}", "a\\qb"),
+    ({"X": "a\\1b"}, "${X@E}", "a\x01b"),
+    ({"X": "a\\12b"}, "${X@E}", "a\nb"),
+    ({"X": "a\\x41b"}, "${X@E}", "aAb"),
+    ({"X": "a\\x4"}, "${X@E}", "a\x04"),
+    ({"X": "a\\x"}, "${X@E}", "a\\x"),
+    ({"X": "a\\xg"}, "${X@E}", "a\\xg"),
+    ({"X": "a\\ b"}, "${X@E}", "a\\ b"),
+    ({"X": "a\\'b"}, "${X@E}", "a'b"),
+    ({"X": 'a\\"b'}, "${X@E}", 'a"b'),
+    ({"X": "a\\rb"}, "${X@E}", "a\rb"),
+    ({"X": "a\\"}, "${X@E}", "a\\"),
+    ({"X": "a'b"}, "${X@E}", "a'b"),
+    ({}, "${X@E}", ""),
+]
+
+
+def bash_transform(env, expr):
+    assignments = "".join(f"{k}=$(printf '%b' {v!r})\n" for k, v in env.items())
+    # Byte mode: ``text=True`` would translate ``\r`` and reject raw
+    # 0xff bytes, both of which @E/@Q can produce.
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "unset X\n" + assignments + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, check=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+    return proc.stdout.decode("latin-1")
+
+
+class WordExpansionTransforms(unittest.TestCase):
+    def test_transforms_match_lean_guards(self):
+        for env, expr, expected in TRANSFORM_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_transform(env, expr), expected)
+
+    def test_overflow_escapes_reject(self):
+        # An octal value >= 256 is an error in Bash (the expansion stops
+        # there) and ``none`` in the Lean fragment; 255 wraps as a byte.
+        self.assertEqual(bash_transform({"X": "a\\400b"}, "${X@E}"), "a")
+        self.assertEqual(bash_transform({"X": "a\\777b"}, "${X@E}"), "a\xffb")
+
+
 if __name__ == "__main__":
     unittest.main()

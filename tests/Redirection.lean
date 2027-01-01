@@ -175,11 +175,83 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.replace .first [.literal "l".toUTF8] none)) == some "helo".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.replace .first [.star] (some [.literal "L".toUTF8]))) == none
--- Indirect substring and case conversion stay rejected until their slices.
+-- Indirect substring and case conversion dispatch to the direct expanders.
 #guard staticWord? [("REF", "X"), ("X", "hello")]
-    (indirectWord (.substring [.literal "1".toUTF8] none)) == none
+    (indirectWord (.substring [.literal "1".toUTF8] none)) == some "ello".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
-    (indirectWord (.changeCase true false none)) == none
+    (indirectWord (.changeCase true false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.transform .upper)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.transform .quoted)) == some "'hello'".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.transform .promptString)) == none
+/-- A `${X@…}` transform word. -/
+def transformWord (op : Transform) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none) (.transform op))]⟩
+
+-- Transforms: @U/@L convert every ASCII letter; @u only the first.
+#guard staticWord? [("X", "Hello World")] (transformWord .upper) == some "HELLO WORLD".toUTF8.toList
+#guard staticWord? [("X", "Hello World")] (transformWord .lower) == some "hello world".toUTF8.toList
+#guard staticWord? [("X", "hello World")] (transformWord .upperFirst) == some "Hello World".toUTF8.toList
+#guard staticWord? [("X", "1abc")] (transformWord .upperFirst) == some "1abc".toUTF8.toList
+#guard staticWord? [("X", "AbC")] (transformWord .lower) == some "abc".toUTF8.toList
+#guard staticWord? [("X", "café")] (transformWord .upper) == none
+#guard staticWord? [("X", "CAFÉ")] (transformWord .lower) == none
+#guard staticWord? [] (transformWord .upper) == some []
+#guard staticWord? [("X", "")] (transformWord .upper) == some []
+-- @Q: printable ASCII is single-quoted, an embedded quote is `'\''`.
+#guard staticWord? [("X", "hello")] (transformWord .quoted) == some "'hello'".toUTF8.toList
+#guard staticWord? [("X", "it's")] (transformWord .quoted) == some "'it'\\''s'".toUTF8.toList
+#guard staticWord? [("X", "")] (transformWord .quoted) == some "''".toUTF8.toList
+#guard staticWord? [("X", "a\"b")] (transformWord .quoted) == some "'a\"b'".toUTF8.toList
+#guard staticWord? [("X", "a\\b")] (transformWord .quoted) == some "'a\\b'".toUTF8.toList
+#guard staticWord? [("X", "é")] (transformWord .quoted) == none
+#guard staticWord? [] (transformWord .quoted) == some []
+-- @Q: any non-printable byte switches the whole value to `$'…'`.
+#guard staticWord? [("X", "a\tb")] (transformWord .quoted) == some "$'a\\tb'".toUTF8.toList
+#guard staticWord? [("X", "a\x01b")] (transformWord .quoted) == some "$'a\\001b'".toUTF8.toList
+#guard staticWord? [("X", "a\x7fb")] (transformWord .quoted) == some "$'a\\177b'".toUTF8.toList
+#guard staticWord? [("X", "a\x01b")] (transformWord .quoted) == some "$'a\\001b'".toUTF8.toList
+#guard staticWord? [("X", "a\rb")] (transformWord .quoted) == some "$'a\\rb'".toUTF8.toList
+#guard staticWord? [("X", "a\x1bb")] (transformWord .quoted) == some "$'a\\Eb'".toUTF8.toList
+#guard staticWord? [("X", "a'b\x01c")] (transformWord .quoted) == some "$'a\\'b\\001c'".toUTF8.toList
+#guard staticWord? [("X", "a\\b\x01")] (transformWord .quoted) == some "$'a\\\\b\\001'".toUTF8.toList
+#guard staticWord? [("X", "a\xffb")] (transformWord .quoted) == none
+-- @A: `name=` plus the @Q quoting; unset is empty.
+#guard staticWord? [("X", "hello")] (transformWord .assignment) == some "X='hello'".toUTF8.toList
+#guard staticWord? [("X", "it's")] (transformWord .assignment) == some "X='it'\\''s'".toUTF8.toList
+#guard staticWord? [("X", "a\tb")] (transformWord .assignment) == some "X=$'a\\tb'".toUTF8.toList
+#guard staticWord? [("X", "")] (transformWord .assignment) == some "X=''".toUTF8.toList
+#guard staticWord? [("X", "é")] (transformWord .assignment) == none
+#guard staticWord? [] (transformWord .assignment) == some []
+-- @E: backslash escapes decode; an unknown escape keeps both bytes.
+#guard staticWord? [("X", "a\\nb")] (transformWord .escaped) == some "a\nb".toUTF8.toList
+#guard staticWord? [("X", "a\\tb")] (transformWord .escaped) == some "a\tb".toUTF8.toList
+#guard staticWord? [("X", "a\\eb")] (transformWord .escaped) == some "a\x1bb".toUTF8.toList
+#guard staticWord? [("X", "a\\\\b")] (transformWord .escaped) == some "a\\b".toUTF8.toList
+#guard staticWord? [("X", "a\\qb")] (transformWord .escaped) == some "a\\qb".toUTF8.toList
+#guard staticWord? [("X", "a\\1b")] (transformWord .escaped) == some "a\x01b".toUTF8.toList
+#guard staticWord? [("X", "a\\12b")] (transformWord .escaped) == some "a\nb".toUTF8.toList
+#guard staticWord? [("X", "a\\x41b")] (transformWord .escaped) == some "aAb".toUTF8.toList
+#guard staticWord? [("X", "a\\x4")] (transformWord .escaped) == some "a\x04".toUTF8.toList
+#guard staticWord? [("X", "a\\x")] (transformWord .escaped) == some "a\\x".toUTF8.toList
+#guard staticWord? [("X", "a\\xg")] (transformWord .escaped) == some "a\\xg".toUTF8.toList
+#guard staticWord? [("X", "a\\400b")] (transformWord .escaped) == none
+#guard staticWord? [("X", "a\\ b")] (transformWord .escaped) == some "a\\ b".toUTF8.toList
+#guard staticWord? [("X", "a\\'b")] (transformWord .escaped) == some "a'b".toUTF8.toList
+#guard staticWord? [("X", "a\\\"b")] (transformWord .escaped) == some "a\"b".toUTF8.toList
+#guard staticWord? [("X", "a\\rb")] (transformWord .escaped) == some "a\rb".toUTF8.toList
+#guard staticWord? [("X", "a\\")] (transformWord .escaped) == some "a\\".toUTF8.toList
+#guard staticWord? [("X", "a'b")] (transformWord .escaped) == some "a'b".toUTF8.toList
+#guard staticWord? [] (transformWord .escaped) == some []
+-- Runtime-state transforms stay rejected, as do non-variable parameters.
+#guard staticWord? [("X", "hello")] (transformWord .promptString) == none
+#guard staticWord? [("X", "hello")] (transformWord .attributes) == none
+#guard staticWord? [("X", "hello")] (transformWord .quotedPairs) == none
+#guard staticWord? [("X", "hello")] (transformWord .splitPairs) == none
+#guard staticWord? [("X", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.positional 1) (.transform .quoted))]⟩ == none
+#guard staticWord? [("X", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 (some (.index [.literal "0".toUTF8]))) (.transform .quoted))]⟩ == none
 /-- A `${X:offset}` / `${X:offset:length}` word. -/
 def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)

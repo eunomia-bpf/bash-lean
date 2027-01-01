@@ -21,7 +21,9 @@ operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
+slicing), the parameter transforms `${NAME@U}`, `${NAME@L}`,
+`${NAME@u}`, `${NAME@E}`, `${NAME@Q}` and `${NAME@A}`, and indirect
+expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), evaluated
 against an `Env` (the ordered `environ` list). Every other construct —
 command or process substitution, arithmetic, globs, tilde, brace
@@ -411,6 +413,157 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
           | none => none
 termination_by _ _ _ pattern => sizeOf pattern + 1
 
+/-- The three-digit octal spelling of a byte, for `$'…'` quoting. -/
+def octal3 (b : UInt8) : List UInt8 :=
+  let n := b.toNat
+  [(48 + n / 64 : Nat).toUInt8, (48 + (n / 8) % 8 : Nat).toUInt8,
+    (48 + n % 8 : Nat).toUInt8]
+
+/-- Whether every byte is printable ASCII (32–126), the range Bash
+quotes with plain single quotes. -/
+def printableAscii (bs : List UInt8) : Bool := bs.all (fun b => 32 ≤ b.toNat && b.toNat ≤ 126)
+
+/-- Quote one byte inside `$'…'`: the named escapes Bash uses, `\'` and
+`\\`, and three-digit octal for every other byte below 32 or above
+126. -/
+def ansiCQuoteByte : UInt8 → List UInt8
+  | 7 => [92, 97] | 8 => [92, 98] | 27 => [92, 69] | 12 => [92, 102]
+  | 10 => [92, 110] | 13 => [92, 114] | 9 => [92, 116] | 11 => [92, 118]
+  | 39 => [92, 39] | 92 => [92, 92]
+  | b => if 32 ≤ b.toNat && b.toNat ≤ 126 then [b] else 92 :: octal3 b
+
+/-- Quote one byte inside plain single quotes: an embedded quote is
+closed, escaped and reopened (`'\''`); every other printable byte is
+literal. -/
+def singleQuoteByte : UInt8 → List UInt8
+  | 39 => [39, 92, 39, 39]
+  | b => [b]
+
+/-- Whether every byte is ASCII. `Env` does not determine the locale,
+and Bash quotes non-ASCII bytes differently by locale (literal in a
+UTF-8 locale, octal-escaped in the C locale), so `@Q` / `@A` accept
+ASCII values only and reject the rest rather than guess. -/
+def asciiBytes (bs : List UInt8) : Bool := bs.all (· < 128)
+
+/-- `${NAME@Q}`: Bash shell quoting of an ASCII value. Printable
+ASCII is single-quoted; any other byte switches the whole value to
+`$'…'` ANSI-C quoting. The empty value is `''`. -/
+def quoteValue (bs : List UInt8) : List UInt8 :=
+  if printableAscii bs then 39 :: bs.flatMap singleQuoteByte ++ [39]
+  else [36, 39] ++ bs.flatMap ansiCQuoteByte ++ [39]
+
+/-- Digit value of an octal or hex digit byte, if it is one. -/
+def digitValue (b : UInt8) : Option Nat :=
+  if 48 ≤ b.toNat ∧ b.toNat ≤ 57 then some (b.toNat - 48)
+  else if 97 ≤ b.toNat ∧ b.toNat ≤ 102 then some (b.toNat - 87)
+  else if 65 ≤ b.toNat ∧ b.toNat ≤ 70 then some (b.toNat - 55)
+  else none
+
+/-- Decode the backslash escapes of an `${NAME@E}` value, as in `$'…'`:
+named escapes (`\a \b \E \f \n \r \t \v`), up to three octal digits,
+`\xHH` with up to two hex digits, and `\'`, `\\`, `\"` dropping the
+backslash. An out-of-range value (≥ 256) is an error and rejects the
+whole expansion; an escape that is none of these keeps both bytes. -/
+def escapeValue : List UInt8 → Option (List UInt8)
+  | [] => some []
+  | [92] => some [92]
+  | 92 :: 97 :: bs => (7 :: ·) <$> escapeValue bs
+  | 92 :: 98 :: bs => (8 :: ·) <$> escapeValue bs
+  | 92 :: 101 :: bs => (27 :: ·) <$> escapeValue bs
+  | 92 :: 69 :: bs => (27 :: ·) <$> escapeValue bs
+  | 92 :: 102 :: bs => (12 :: ·) <$> escapeValue bs
+  | 92 :: 110 :: bs => (10 :: ·) <$> escapeValue bs
+  | 92 :: 114 :: bs => (13 :: ·) <$> escapeValue bs
+  | 92 :: 116 :: bs => (9 :: ·) <$> escapeValue bs
+  | 92 :: 118 :: bs => (11 :: ·) <$> escapeValue bs
+  | 92 :: 39 :: bs => (39 :: ·) <$> escapeValue bs
+  | 92 :: 92 :: bs => (92 :: ·) <$> escapeValue bs
+  | 92 :: 34 :: bs => (34 :: ·) <$> escapeValue bs
+  | 92 :: 120 :: [] => some [92, 120]
+  | 92 :: 120 :: c :: cs =>
+    match digitValue c with
+    | none => (92 :: 120 :: ·) <$> escapeValue (c :: cs)
+    | some d1 =>
+      match cs with
+      | [] => some [d1.toUInt8]
+      | e :: es =>
+        match digitValue e with
+        | none => (d1.toUInt8 :: ·) <$> escapeValue (e :: es)
+        | some d2 =>
+          if d1 * 16 + d2 < 256
+            then (Nat.toUInt8 (d1 * 16 + d2) :: ·) <$> escapeValue es
+            else none
+  | 92 :: c :: bs =>
+    if 48 ≤ c.toNat ∧ c.toNat ≤ 55 then
+      match bs with
+      | [] => some [(c.toNat - 48).toUInt8]
+      | d :: ds =>
+        if 48 ≤ d.toNat ∧ d.toNat ≤ 55 then
+          let v2 := (c.toNat - 48) * 8 + (d.toNat - 48)
+          match ds with
+          | [] => some [v2.toUInt8]
+          | e :: es =>
+            if 48 ≤ e.toNat ∧ e.toNat ≤ 55 then
+              let v3 := v2 * 8 + (e.toNat - 48)
+              if v3 < 256 then (v3.toUInt8 :: ·) <$> escapeValue es else none
+            else (v2.toUInt8 :: ·) <$> escapeValue (e :: es)
+        else ((c.toNat - 48).toUInt8 :: ·) <$> escapeValue (d :: ds)
+    else (92 :: c :: ·) <$> escapeValue bs
+  | b :: bs => (b :: ·) <$> escapeValue bs
+termination_by bs => bs.length
+decreasing_by
+  all_goals simp only [List.length_cons]
+  all_goals omega
+
+/-- Expand a `${NAME@…}` transform. `@U` / `@L` reuse the pattern-free
+case maps, gated by the same ASCII restriction as the case operators;
+`@u` converts only the first character. `@E` processes backslash
+escapes; `@Q` shell-quotes the value; `@A` is `name=` followed by the
+`@Q` quoting. Unset variables expand to empty for every transform.
+Prompt expansion, attribute flags and array/word splitting depend on
+runtime state this fragment does not model, so they stay rejected. -/
+def expandTransform : Env → Parameter (List WordPart) → Transform →
+    Option (List UInt8)
+  | env, p, .upper =>
+    match lookupVar p env with
+    | none => none
+    | some none => some []
+    | some (some v) => if caseSupported none v.toUTF8.toList
+                       then some (upperChar v.toUTF8.toList) else none
+  | env, p, .lower =>
+    match lookupVar p env with
+    | none => none
+    | some none => some []
+    | some (some v) => if caseSupported none v.toUTF8.toList
+                       then some (lowerChar v.toUTF8.toList) else none
+  | env, p, .upperFirst =>
+    match lookupVar p env with
+    | none => none
+    | some none => some []
+    | some (some v) => if caseSupported none v.toUTF8.toList
+                       then some (applyCase true false none v.toUTF8.toList) else none
+  | env, p, .escaped =>
+    match lookupVar p env with
+    | none => none
+    | some none => some []
+    | some (some v) => escapeValue v.toUTF8.toList
+  | env, p, .quoted =>
+    match lookupVar p env with
+    | none => none
+    | some none => some []
+    | some (some v) => if asciiBytes v.toUTF8.toList
+                       then some (quoteValue v.toUTF8.toList) else none
+  | env, p, .assignment =>
+    match varName? p with
+    | none => none
+    | some n =>
+      match Env.lookup env n with
+      | none => some []
+      | some v => if asciiBytes v.toUTF8.toList
+                  then some (n.toUTF8.toList ++ 61 :: quoteValue v.toUTF8.toList)
+                  else none
+  | _, _, _ => none
+
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
 default forms handled by `expandDefaulting`, the literal pattern
@@ -432,7 +585,7 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | env, false, p, .substring offset length => expandSubstring env p offset length
-  | _, _, _, _ => none
+  | env, false, p, .transform op => expandTransform env p op
 termination_by _ _ _ op => sizeOf op + 2
 
 /-- Is `s` a plain variable name: a letter or `_` followed by letters,
@@ -465,8 +618,8 @@ def resolveIndirect : Env → Parameter (List WordPart) → Option (Parameter (L
 once and apply the operator to the resolved variable through the same
 expanders as the direct form, so the semantics is the generic one and
 not a second copy. The substring, case-conversion and transform
-operators are left to their own slices, as they are for direct forms
-in the parts of this fragment that still reject them. -/
+operators dispatch to their direct expanders; a form the direct
+expander rejects stays rejected here too. -/
 def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | env, p, .value =>
@@ -492,7 +645,22 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     match resolveIndirect env p with
     | some q => expandReplace env q mode pattern replacement
     | none => none
-  | _, _, _ => none
+  | env, p, .substring offset length =>
+    match resolveIndirect env p with
+    | some q => expandSubstring env q offset length
+    | none => none
+  | env, p, .changeCase upper all pattern =>
+    match resolveIndirect env p with
+    | some q => expandChangeCase env q upper all pattern
+    | none => none
+  | env, p, .toggleCase all pattern =>
+    match resolveIndirect env p with
+    | some q => expandToggleCase env q all pattern
+    | none => none
+  | env, p, .transform op =>
+    match resolveIndirect env p with
+    | some q => expandTransform env q op
+    | none => none
 termination_by _ _ op => sizeOf op + 1
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds

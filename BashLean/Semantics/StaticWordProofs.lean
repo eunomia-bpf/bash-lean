@@ -384,4 +384,94 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
 
+theorem octal3_zero : octal3 0 = [48, 48, 48] := rfl
+theorem octal3_one : octal3 1 = [48, 48, 49] := rfl
+theorem octal3_127 : octal3 127 = [49, 55, 55] := rfl
+theorem octal3_255 : octal3 255 = [51, 55, 55] := rfl
+theorem ansiCQuoteByte_named :
+    ansiCQuoteByte 7 = [92, 97] ∧ ansiCQuoteByte 9 = [92, 116] ∧
+    ansiCQuoteByte 27 = [92, 69] ∧ ansiCQuoteByte 39 = [92, 39] ∧
+    ansiCQuoteByte 92 = [92, 92] := ⟨rfl, rfl, rfl, rfl, rfl⟩
+theorem printableAscii_nil : printableAscii [] = true := rfl
+theorem quoteValue_nil : quoteValue [] = [39, 39] := rfl
+theorem quoteValue_printable {bs : List UInt8} (h : printableAscii bs = true) :
+    quoteValue bs = 39 :: bs.flatMap singleQuoteByte ++ [39] := by
+  unfold quoteValue; rw [h]; simp only [ite_true]
+theorem quoteValue_nonprintable {bs : List UInt8} (h : printableAscii bs = false) :
+    quoteValue bs = [36, 39] ++ bs.flatMap ansiCQuoteByte ++ [39] := by
+  unfold quoteValue
+  rw [h]
+  rfl
+theorem singleQuoteByte_quote : singleQuoteByte 39 = [39, 92, 39, 39] := rfl
+theorem singleQuoteByte_other (b : UInt8) (h : b ≠ 39) : singleQuoteByte b = [b] := by
+  unfold singleQuoteByte
+  split
+  · exact absurd rfl h
+  · rfl
+theorem escapeValue_nil : escapeValue [] = some [] := escapeValue.eq_1
+theorem escapeValue_trailing : escapeValue [92] = some [92] := escapeValue.eq_2
+theorem escapeValue_n (bs : List UInt8) :
+    escapeValue (92 :: 110 :: bs) = (10 :: ·) <$> escapeValue bs := escapeValue.eq_8 bs
+theorem escapeValue_unknown (b : UInt8) (h : b ≠ 97 ∧ b ≠ 98 ∧ b ≠ 101 ∧ b ≠ 69 ∧ b ≠ 102 ∧
+    b ≠ 110 ∧ b ≠ 114 ∧ b ≠ 116 ∧ b ≠ 118 ∧ b ≠ 39 ∧ b ≠ 92 ∧ b ≠ 34 ∧ b ≠ 120 ∧
+    ¬ (48 ≤ b.toNat ∧ b.toNat ≤ 55)) :
+    escapeValue (92 :: b :: []) = some [92, b] := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
+  rw [escapeValue.eq_17 b h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
+    (fun he _ => h13 he) (fun _ _ _ => by simp)]
+  simp [h14, escapeValue.eq_1]
+
+theorem expandTransform_unset {env : Env} {n : String}
+    (h : Env.lookup env n = none) :
+    expandTransform env (.variable n.toUTF8 none) .upper = some [] ∧
+    expandTransform env (.variable n.toUTF8 none) .lower = some [] ∧
+    expandTransform env (.variable n.toUTF8 none) .upperFirst = some [] ∧
+    expandTransform env (.variable n.toUTF8 none) .escaped = some [] ∧
+    expandTransform env (.variable n.toUTF8 none) .quoted = some [] ∧
+    expandTransform env (.variable n.toUTF8 none) .assignment = some [] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h]
+theorem expandTransform_upper {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) (hv : caseSupported none v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .upper = some (upperChar v.toUTF8.toList) := by
+  simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h, hv, String.toUTF8]
+theorem expandTransform_lower {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) (hv : caseSupported none v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .lower = some (lowerChar v.toUTF8.toList) := by
+  simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h, hv, String.toUTF8]
+theorem expandTransform_upperFirst {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) (hv : caseSupported none v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .upperFirst =
+      some (applyCase true false none v.toUTF8.toList) := by
+  simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h, hv, String.toUTF8]
+theorem expandTransform_upper_nonascii {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) (hv : caseSupported none v.toByteArray.toList = false) :
+    expandTransform env (.variable n.toUTF8 none) .upper = none := by
+  simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h, hv, String.toUTF8]
+theorem expandTransform_escaped {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) :
+    expandTransform env (.variable n.toUTF8 none) .escaped = escapeValue v.toUTF8.toList := by
+  simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h]
+theorem expandTransform_quoted {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) (hv : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .quoted = some (quoteValue v.toUTF8.toList) := by
+  simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h, hv, String.toUTF8]
+theorem expandTransform_quoted_nonascii {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) (hv : asciiBytes v.toByteArray.toList = false) :
+    expandTransform env (.variable n.toUTF8 none) .quoted = none := by
+  simp [expandTransform, lookupVar, varName?, fromUTF8?_toByteArray, h, hv, String.toUTF8]
+theorem expandTransform_assignment {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) (hv : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .assignment =
+      some (n.toUTF8.toList ++ 61 :: quoteValue v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, h, hv]
+theorem expandTransform_positional (env : Env) (op : Transform) :
+    expandTransform env (.positional 1) op = none := by
+  cases op <;> rfl
+theorem expandTransform_runtime (env : Env) (p : Parameter (List WordPart)) :
+    expandTransform env p .promptString = none ∧
+    expandTransform env p .attributes = none ∧
+    expandTransform env p .quotedPairs = none ∧
+    expandTransform env p .splitPairs = none := ⟨rfl, rfl, rfl, rfl⟩
+
 end BashLean.Semantics
