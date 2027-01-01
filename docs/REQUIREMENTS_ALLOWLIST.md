@@ -80,7 +80,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ### V-041 — Core Vision: Verified Bash, C Utilities & Python Semantics Without Sandbox (`2026-12-31T07:27:33Z`, `full-verbatim`)
 
-> 因为我们还是不知道对应的用户态程序是怎么表达的，我想说的是对于 bash 和几个常用工具，包括 C 语言的语义做证明，也包括 Python。这样别人，比如说 agent 在提交一段 Python 代码的时候，我就可以知道这个应用能干嘛，一个 bash 的时候我也能知道这个应用能干嘛，那我他妈的就完全不需要 sandbox 了。 
+> 因为我们还是不知道对应的用户态程序是怎么表达的，我想说的是对于 bash 和几个常用工具，包括 C 语言的语义做证明，也包括 Python。这样别人，比如说 workload 在提交一段 Python 代码的时候，我就可以知道这个应用能干嘛，一个 bash 的时候我也能知道这个应用能干嘛，那我他妈的就完全不需要 sandbox 了。 
 
 ### V-042 — Start Report & Implementation (`2026-12-31T07:30:23Z`, `full-verbatim`)
 
@@ -96,11 +96,11 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ### V-046 — Initial Naming & Killer Demo (`2026-12-31T07:36:59Z`, `full-verbatim`)
 
-> verish 你看看? 然后你看看 killer 的 demo 是啥?
+> proofbox 你看看? 然后你看看 killer 的 demo 是啥?
 
 ### V-047 — Scope Boundaries (No ActPlane, Self-Written C Tools Only, Real Trace Benchmark, OSS Standards) (`2026-12-31T07:39:17Z`, `full-verbatim`)
 
-> ActPlane 兜底黑盒 不考虑; klean 证 C 工具自己写的才考虑; demo 要做一个完整的 benchmark 并且回放不少真实 agent trace 对吧? 具体仓库怎么做? 以开源项目要求?
+> ActPlane 兜底黑盒 不考虑; klean 证 C 工具自己写的才考虑; demo 要做一个完整的 benchmark 并且回放不少真实 workload trace 对吧? 具体仓库怎么做? 以开源项目要求?
 
 ### V-048 — Non-Flat Layout & Mature OSS Governance + docs/ (`2026-12-31T07:41:56Z`, `full-verbatim`)
 
@@ -124,11 +124,11 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ### V-056 — Beyond Strict Subsets (`2026-12-31T21:11:08Z`, `full-verbatim`)
 
-> 严格子集 Bash / Python 解析器（对 eval/exec/ctypes/dunder 等动态特性 fail-closed）、策略加载、Lean verish-check 桥接；不止吧？
+> 严格子集 Bash / Python 解析器（对 eval/exec/ctypes/dunder 等动态特性 fail-closed）、策略加载、Lean proofbox-check 桥接；不止吧？
 
 ### V-057 — End-to-End Real Workload Traces (`2026-12-31T21:13:13Z`, `full-verbatim`)
 
-> 是啊，我们端到端必须拿真实的许多 agent 轨迹
+> 是啊，我们端到端必须拿真实的许多 workload 轨迹
 
 ### V-058 — Immediate Real Trace Acquisition (`2026-12-31T21:13:33Z`, `full-verbatim`)
 
@@ -162,7 +162,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 > 你对旁边这个 Linux 的要求你也得记住，包括所有东西都要。我说得每句话都要有明确的记录。
 
-> 然后呢，我们核心是不是一个经过形式化验证的 bash 语言？这个东西是不是可以泛化，而不是只局限于这个，然后 agent 只是上面的一个用力。
+> 然后呢，我们核心是不是一个经过形式化验证的 bash 语言？这个东西是不是可以泛化，而不是只局限于这个，然后 workload 只是上面的一个用力。
 
 ### V-071 — Prove libc & OS Environment Boundaries Instead of Restricting Functionality (`2026-12-31T22:58:21Z`, `full-verbatim`)
 
