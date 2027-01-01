@@ -63,29 +63,27 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 
 -- Planning: file redirections, duplication order and fail-closed cases.
 #guard planFile [] .output .implicitFd .write (lit "/tmp/out") ==
-  some [.open "/tmp/out" { access := .wronly, creat := true, trunc := true },
-    .dup2 freshFd 1, .close freshFd]
+  some [.open "/tmp/out" { access := .wronly, creat := true, trunc := true } [1]]
 #guard planFile [] .output (FdSource.number 2) (FileOp.append) (lit "log") ==
-  some [.open "log" { access := .wronly, creat := true, append := true },
-    .dup2 freshFd 2, .close freshFd]
+  some [.open "log" { access := .wronly, creat := true, append := true } [2]]
 #guard planFile [] .input .implicitFd .read (lit "in") ==
-  some [.open "in" { access := .rdonly }, .dup2 freshFd 0, .close freshFd]
+  some [.open "in" { access := .rdonly } [0]]
 #guard planDup [] .output (FdSource.number 2) (.copy 1) == some [.dup2 1 2]
 #guard planDup [] .output (FdSource.number 2) (.close) == some [.close 2]
-#guard planDup [] .output .implicitFd (.move 1) == some [.dup2 1 1, .close 1]
+#guard planDup [] .output .implicitFd (.move 1) == some []
+#guard planDup [] .output (FdSource.number 2) (.move 1) == some [.dup2 1 2, .close 1]
 #guard planDup [] .output .implicitFd (.word (lit "x")) == none
 #guard planBoth [] false (lit "out") ==
-  some [.open "out" { access := .wronly, creat := true, trunc := true },
-    .dup2 freshFd 1, .dup2 freshFd 2, .close freshFd]
+  some [.open "out" { access := .wronly, creat := true, trunc := true } [1, 2]]
 #guard planRedir [] ⟨⟨0, 0⟩, .variable "fd".toUTF8, .file .write (lit "x")⟩ == none
 #guard planRedir [] ⟨⟨0, 0⟩, .implicitFd, .hereString (lit "x")⟩ == none
 
 -- Parsed redirections plan identically to the hand-built ones, in order.
 #guard (firstRedirs "cmd >out 2>&1").isSome
 #guard (firstRedirs "cmd >out 2>&1").map List.length == some 2
-#guard (planRedirs [] ((firstRedirs "cmd >out 2>&1").getD [])).map List.length == some 4
-#guard (planRedirs [] ((firstRedirs "cmd 2>&1>out").getD [])).map List.length == some 4
-#guard (planRedirs [] ((firstRedirs "cmd >out").getD [])).map List.length == some 3
+#guard (planRedirs [] ((firstRedirs "cmd >out 2>&1").getD [])).map List.length == some 2
+#guard (planRedirs [] ((firstRedirs "cmd 2>&1>out").getD [])).map List.length == some 2
+#guard (planRedirs [] ((firstRedirs "cmd >out").getD [])).map List.length == some 1
 #guard (planRedirs [] ((firstRedirs "cmd {fd}>out").getD [])) == none
 #guard (planRedirs [] ((firstRedirs "cmd <<EOF\nbody\nEOF\n").getD [])) == none
 
@@ -116,6 +114,47 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
   call (.close 3)
   call (.open "/orig" { access := .rdonly }) (.okFd 3)
   call (.read 3 8) (.okBytes [66])
+
+/-- Names of the files open on descriptors 0 to 3 after redirecting a
+process that starts with `tty` on 0 to 2 except for the `closed` ones. -/
+def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (List String) := do
+  let open' (path : String) : Test := call (.open path rw) (.okFd 0)
+  let setup : Test := do
+    open' "in"; call (.close 0)
+    open' "tty"; call (.dup 0) (.okFd 1); call (.dup 0) (.okFd 2)
+    closed.forM fun fd => call (.close fd)
+  let (_, start) ← setup.run {}
+  let (.ok (), w) := runRedirs start env (← firstRedirs src) | none
+  pure <| [0, 1, 2, 3].map fun fd => match w.fdEntry fd with
+    | none => "-"
+    | some entry => (["tty", "in", "out"].find? fun path =>
+        match w.syscall (.stat path), w.syscall (.fstat fd) with
+        | (.ok a, _), (.ok b, _) => a == b
+        | _, _ => false).getD s!"ofd {entry.ofd}"
+
+-- Descriptor tables observed with GNU Bash 5.2.37, where `-` is closed.
+#guard files "cmd <in" == some ["in", "tty", "tty", "-"]
+#guard files "cmd >out <in" == some ["in", "out", "tty", "-"]
+#guard files "cmd <>in" == some ["in", "tty", "tty", "-"]
+#guard files "cmd >out 2>&0" == some ["tty", "out", "tty", "-"]
+#guard files "cmd >out 0>&1" == some ["out", "out", "tty", "-"]
+#guard files "cmd >out <&-" == some ["-", "out", "tty", "-"]
+#guard files "cmd >&- >out" == some ["tty", "out", "tty", "-"]
+#guard files "cmd >out" [0] == some ["-", "out", "tty", "-"]
+#guard files "cmd &>out" [1] == some ["tty", "out", "out", "-"]
+#guard files "cmd &>out" [2] == some ["tty", "out", "out", "-"]
+#guard files "cmd &>out" [0, 1, 2] == some ["-", "out", "out", "-"]
+#guard files "cmd 1>&1-" == some ["tty", "tty", "tty", "-"]
+#guard files "cmd 2>&1-" == some ["tty", "-", "tty", "-"]
+#guard files "cmd 5>&-" == some ["tty", "tty", "tty", "-"]
+#guard files "cmd 5>&5" == some ["tty", "tty", "tty", "-"]
+#guard files "cmd 5>&6" == none
+
+-- An unquoted parameter may split into several words or none.
+#guard files "cmd >$X" [] [("X", "a b")] == none
+#guard files "cmd >$X" == none
+#guard files "cmd >${#X}" == none
+#guard files "cmd >\"$X\"" [] [("X", "out")] == some ["tty", "out", "tty", "-"]
 
 -- Execution: `>>` appends, and a dynamic operand fails without touching
 -- the world.
