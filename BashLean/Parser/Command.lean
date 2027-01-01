@@ -46,7 +46,7 @@ def assignment? (read : ReadParts) (head : Bool) : P (Option SimplePart) := do
 def simple (read : ReadParts) : P Command := do
   let mut parts := #[]
   let mut head := true
-  let mut declaration := false
+  let mut assignmentArgs := false
   let mut endPos ← position
   for _ in [:(← remaining) + 1] do
     spaces
@@ -55,12 +55,12 @@ def simple (read : ReadParts) : P Command := do
       parts := parts.push (.redirection r)
     else
       if (← get).done || (← get).operator.isSome then break
-      let binding ← if head || declaration then assignment? read head else pure none
+      let binding ← if head || assignmentArgs then assignment? read head else pure none
       if let some part := binding then parts := parts.push part
       else
         if head then
-          -- Declaration builtins allow compound assignments in argument position.
-          declaration := ["declare", "typeset", "local", "readonly", "export"].contains (← token)
+          -- Bash assignment builtins allow parentheses in assignment arguments.
+          assignmentArgs := ["declare", "typeset", "local", "readonly", "export", "let"].contains (← token)
         parts := parts.push (.word (← word read))
         head := false
     endPos ← position

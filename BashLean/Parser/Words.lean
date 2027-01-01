@@ -233,7 +233,10 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
   if c == '\\' then
     -- In the older substitution form one layer of backslash quoting
     -- precedes the normal tokenization of the inner command.
-    if s.inBackquote && s.char 1 == '\\' && s.char 2 != '`' && s.pos + 2 < s.src.size then advance
+    if s.inBackquote && s.char 1 == '\\' && s.char 2 != '`' && s.pos + 2 < s.src.size then
+      advance
+      -- Each of the two inner backslashes may itself be quoted.
+      if s.char 2 == '\\' && s.char 3 == '\\' then advance
     return some (← escapedPart m)
   if m == .delimiter && c == '$' && s.char 1 == '(' then
     advance 2

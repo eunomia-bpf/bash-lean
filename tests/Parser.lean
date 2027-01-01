@@ -45,6 +45,14 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
   let .literal b := doc.body | return false
   return b == "one\ntwo\n".toUTF8 && doc.delimiter == "EOF2".toUTF8
 
+-- GNU exp.tests, two layers of backslash quoting
+#guard parses "recho `echo \\\\\\\\`\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.command .backquote inner] := w.parts | return false
+  let [⟨_, .simple ⟨_, [.word arg]⟩⟩] := inner.commands | return false
+  let [.escaped 92] := arg.parts | return false
+  return true
+
 -- Smoosh semantics.arith.var.space.test
 #guard parses "x=\"  8\"\ny=$((x + 1))\necho $x $y\n" fun s => Id.run do
   let [_, ⟨_, .simple ⟨.assignment y, []⟩⟩, _] := s.body.commands | return false
