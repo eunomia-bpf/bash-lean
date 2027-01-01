@@ -312,6 +312,64 @@ def bash_substring(value, offset, length):
     return proc.stdout
 
 
+# (state of REF and of the variable it names, expression, expected expansion)
+# ``None`` means unset. The Lean side of this table is the ``indWord`` /
+# ``indSubstrWord`` ``#guard`` suite in tests/Redirection.lean. Bash errors
+# (unset reference, non-name value) are asserted separately below.
+INDIRECT_CASES = [
+    ({"REF": "X", "X": "hello"}, "${!REF}", "hello"),
+    ({"REF": "X"}, "${!REF}", ""),
+    ({"REF": "X", "X": ""}, "${!REF}", ""),
+    ({"REF": "X", "X": "hello"}, "${!REF#he}", "llo"),
+    ({"REF": "X", "X": "hello"}, "${!REF%lo}", "hel"),
+    ({"REF": "X", "X": "hello"}, "${!REF/l/L}", "heLlo"),
+    ({"REF": "X", "X": "hello"}, "${!REF:-dflt}", "hello"),
+    ({"REF": "X"}, "${!REF:-dflt}", "dflt"),
+    ({"REF": "X", "X": ""}, "${!REF:-dflt}", "dflt"),
+    ({"REF": "X", "X": ""}, "${!REF-dflt}", ""),
+    ({"REF": "X", "X": "hello"}, "${!REF:+alt}", "alt"),
+    ({"REF": "X"}, "${!REF:+alt}", ""),
+    ({"REF": "X", "X": "hello"}, "${!REF:1:3}", "ell"),
+    ({"REF": "X", "X": "hello"}, "${!REF: -2}", "lo"),
+    ({"REF": "X", "X": "hello"}, "${!REF:0: -1}", "hell"),
+    ({"REF": "X"}, "${!REF:1}", ""),
+    ({"REF": "_x1", "_x1": "under"}, "${!REF}", "under"),
+]
+
+
+def bash_indirect(env, expr):
+    prefix = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True)
+    return proc.stdout
+
+
+class WordExpansionIndirect(unittest.TestCase):
+    def test_indirect_matches_lean_guards(self):
+        for env, expr, expected in INDIRECT_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_indirect(env, expr), expected)
+
+    def test_invalid_indirect_expansion_errors(self):
+        # An unset reference, an empty value, and a value that is not a
+        # plain variable name are errors in Bash; the Lean fragment fails
+        # closed with ``none`` instead of approximating.
+        for env, expr in [
+                ({}, "${!REF}"),
+                ({"REF": ""}, "${!REF}"),
+                ({"REF": "9LIVES"}, "${!REF}"),
+                ({"REF": "not a name!"}, "${!REF}")]:
+            with self.subTest(env=env, expr=expr):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     "".join(f"{k}={v!r}\n" for k, v in env.items())
+                     + f"printf '%s' \"{expr}\"\n"],
+                    capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0)
+
+
 class WordExpansionSubstring(unittest.TestCase):
     def test_substring_matches_lean_guards(self):
         for value, offset, length, expected in SUBSTRING_CASES:

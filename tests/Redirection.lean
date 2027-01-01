@@ -209,20 +209,73 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound "1.5") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2x"))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "0x2"))) == none
-#guard staticWord? [("X", "hello")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
-    == some "hello".toUTF8.toList
-#guard staticWord? [("X", "hello"), ("Y", "2")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
-    == some "llo".toUTF8.toList
-#guard staticWord? [("X", "hello")] (substrWord [.parameter (.braced false (.variable "Y".toUTF8 none)
-    (.defaulting .useDefault true [.literal "2".toUTF8]))] none) == some "llo".toUTF8.toList
-#guard staticWord? [("X", "hello")] (substrWord [.doubleQuoted [.literal " 1 ".toUTF8]] none)
-    == some "ello".toUTF8.toList
-#guard staticWord? [("X", "hello")] (substrWord [.star] none) == none
-#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "X".toUTF8 none)
-    (.substring (bound "1") none))]⟩ == none
-#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
-    (.substring (bound "1") none))]⟩ == none
 
+/-- An `${!REF…}` indirect word: `REF`'s value names the variable the
+operator applies to. -/
+def indWord (op : ParamOp (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "REF".toUTF8 none) op)]⟩
+
+/-- A `${!REF:offset[:length]}` word. -/
+def indSubstrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
+  indWord (.substring offset length)
+
+-- Indirect: the value of REF names the variable being expanded.
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord .value) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indWord .value) == some []
+#guard staticWord? [("REF", "X"), ("X", "")] (indWord .value) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord .length) == some "5".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indWord .length) == some "0".toUTF8.toList
+#guard staticWord? [("REF", "REF"), ("REF", "X"), ("X", "hello")] (indWord .value) == some "REF".toUTF8.toList
+#guard staticWord? [("REF", "_x1"), ("_x1", "under")] (indWord .value) == some "under".toUTF8.toList
+-- Indirect: unset reference, non-name values and subscripts fail closed.
+#guard staticWord? [("X", "hello")] (indWord .value) == none
+#guard staticWord? [("REF", ""), ("X", "hello")] (indWord .value) == none
+#guard staticWord? [("REF", "9LIVES"), ("X", "hello")] (indWord .value) == none
+#guard staticWord? [("REF", "not a name!"), ("X", "hello")] (indWord .value) == none
+#guard staticWord? [("REF", "X[1]"), ("X", "hello")] (indWord .value) == none
+#guard staticWord? [("REF", "X")] ⟨⟨0, 0⟩, [.parameter (.braced true
+    (.variable "REF".toUTF8 (some (.index [.literal "1".toUTF8]))) .value)]⟩ == none
+#guard staticWord? [("REF", "X")] ⟨⟨0, 0⟩, [.parameter (.braced true
+    (.variable "REF".toUTF8 (some (.all .at))) .value)]⟩ == none
+#guard staticWord? [("REF", "X"), ("X", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced true
+    (.positional 1) .value)]⟩ == none
+-- Indirect defaulting applies to the resolved variable.
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.defaulting .useDefault true [.literal "dflt".toUTF8]))
+    == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indWord (.defaulting .useDefault true [.literal "dflt".toUTF8]))
+    == some "dflt".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "")] (indWord (.defaulting .useDefault true [.literal "dflt".toUTF8]))
+    == some "dflt".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "")] (indWord (.defaulting .useDefault false [.literal "dflt".toUTF8]))
+    == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.defaulting .useAlternate true [.literal "alt".toUTF8]))
+    == some "alt".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indWord (.defaulting .useAlternate true [.literal "alt".toUTF8]))
+    == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.defaulting .assignDefault true [.literal "dflt".toUTF8])) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.defaulting .errorIfUnset true [.literal "boom".toUTF8])) == none
+#guard staticWord? [("X", "hello")] (indWord (.defaulting .useDefault true [.literal "dflt".toUTF8])) == none
+-- Indirect removal and replacement apply to the resolved variable.
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.remove .start false [.literal "he".toUTF8]))
+    == some "llo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.remove .finish false [.literal "lo".toUTF8]))
+    == some "hel".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indWord (.remove .start false [.literal "he".toUTF8])) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.replace .first [.literal "l".toUTF8] (some [.literal "L".toUTF8])))
+    == some "heLlo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.replace .all [.literal "l".toUTF8] (some [.literal "L".toUTF8])))
+    == some "heLLo".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indWord (.replace .first [.literal "l".toUTF8] (some [.literal "L".toUTF8]))) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indWord (.replace .first [.literal "*".toUTF8] (some [.literal "L".toUTF8]))) == none
+-- Indirect substring applies to the resolved variable.
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indSubstrWord (bound "1") (some (bound "3")))
+    == some "ell".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indSubstrWord (bound " -2 ") none)
+    == some "lo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indSubstrWord (bound "0") (some (bound " -1 ")))
+    == some "hell".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indSubstrWord (bound "1") none) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indSubstrWord (bound "1") (some (bound " -5 "))) == none
 /-- A `${X#pat}` / `${X##pat}` / `${X%pat}` / `${X%%pat}` word. -/
 def removeWord (side : Side) (longest : Bool) (pat : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
@@ -245,6 +298,32 @@ def lastWord (src : String) : Option Word := Id.run do
 
 def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt8) :=
   (lastWord src).bind (staticWord? env)
+
+-- Indirect, parsed.
+#guard patExpand "cmd ${!REF}" [("REF", "X"), ("X", "hello")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${!REF}" [("REF", "X")] == some []
+#guard patExpand "cmd ${!REF}" [] == none
+#guard patExpand "cmd ${!REF#he}" [("REF", "X"), ("X", "hello")] == some "llo".toUTF8.toList
+#guard patExpand "cmd ${!REF%lo}" [("REF", "X"), ("X", "hello")] == some "hel".toUTF8.toList
+#guard patExpand "cmd ${!REF:-dflt}" [("REF", "X")] == some "dflt".toUTF8.toList
+#guard patExpand "cmd ${!REF:+alt}" [("REF", "X"), ("X", "hello")] == some "alt".toUTF8.toList
+#guard patExpand "cmd ${!REF:1:3}" [("REF", "X"), ("X", "hello")] == some "ell".toUTF8.toList
+#guard patExpand "cmd ${!REF/l/L}" [("REF", "X"), ("X", "hello")] == some "heLlo".toUTF8.toList
+#guard patExpand "cmd ${!REF[1]}" [("REF", "X"), ("X", "hello")] == none
+#guard staticWord? [("X", "hello")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
+    == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("Y", "2")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
+    == some "llo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord [.parameter (.braced false (.variable "Y".toUTF8 none)
+    (.defaulting .useDefault true [.literal "2".toUTF8]))] none) == some "llo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord [.doubleQuoted [.literal " 1 ".toUTF8]] none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord [.star] none) == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "X".toUTF8 none)
+    (.substring (bound "1") none))]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
+    (.substring (bound "1") none))]⟩ == none
+
 
 -- Pattern removal: shortest and longest literal prefix / suffix.
 #guard staticWord? [("X", "hello")] (removeWord .start false [.literal "h".toUTF8]) == some "ello".toUTF8.toList
