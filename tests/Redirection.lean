@@ -363,6 +363,39 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 #guard patExpand "cmd ${!REF#h}" [("REF", "X"), ("X", "hello")] == some "ello".toUTF8.toList
 #guard patExpand "cmd ${!REF:-dflt}" [("REF", "X")] == some "dflt".toUTF8.toList
 
+-- Prefix name lists: `${!prefix*}` joins the matching names in
+-- lexicographic order with the first character of `IFS`.
+/-- A `${!stem*}` / `${!stem@}` word. -/
+def namesWord (stem : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.names stem.toUTF8 mode)]⟩
+
+#guard staticWord? [("BA", "1"), ("BB", "2"), ("A", "3")] (namesWord "B" .star)
+    == some "BA BB".toUTF8.toList
+#guard staticWord? [("B2", "1"), ("B10", "2"), ("B1", "3")] (namesWord "B" .star)
+    == some "B1 B10 B2".toUTF8.toList
+#guard staticWord? [("BA", "1"), ("BB", "2"), ("BA", "3")] (namesWord "B" .star)
+    == some "BA BB".toUTF8.toList
+#guard staticWord? [("BA", "1"), ("BB", "2")] (namesWord "C" .star) == some []
+#guard staticWord? [("BA", "1")] (namesWord "BA" .star) == some "BA".toUTF8.toList
+#guard staticWord? [] (namesWord "B" .star) == some []
+#guard staticWord? [("IFS", ","), ("BA", "1"), ("BB", "2")] (namesWord "B" .star)
+    == some "BA,BB".toUTF8.toList
+#guard staticWord? [("IFS", ":,"), ("BA", "1"), ("BB", "2")] (namesWord "B" .star)
+    == some "BA:BB".toUTF8.toList
+#guard staticWord? [("IFS", ""), ("BA", "1"), ("BB", "2")] (namesWord "B" .star)
+    == some "BABB".toUTF8.toList
+#guard staticWord? [("BA", "1")] (namesWord "1B" .star) == none
+#guard staticWord? [("BA", "1")] (namesWord "B-" .star) == none
+#guard staticWord? [("BA", "1")] (namesWord "" .star) == some []
+#guard staticWord? [("BA", "1"), ("BB", "2")] (namesWord "B" .at) == none
+-- Parsed forms agree with the hand-built words.
+#guard patExpand "cmd ${!B*}" [("BA", "1"), ("BB", "2"), ("A", "3")] == some "BA BB".toUTF8.toList
+#guard patExpand "cmd ${!B*}" [("IFS", ","), ("BA", "1"), ("BB", "2")] == some "BA,BB".toUTF8.toList
+#guard patExpand "cmd ${!B*}" [("IFS", ""), ("BA", "1"), ("BB", "2")] == some "BABB".toUTF8.toList
+#guard patExpand "cmd ${!B*}" [] == some []
+#guard patExpand "cmd ${!Z*}" [("BA", "1")] == some []
+#guard patExpand "cmd ${!B@}" [("BA", "1"), ("BB", "2")] == none
+#guard patExpand "cmd ${!BA[@]}" [("BA", "1")] == none
 
 -- Pattern removal: shortest and longest literal prefix / suffix.
 #guard staticWord? [("X", "hello")] (removeWord .start false [.literal "h".toUTF8]) == some "ello".toUTF8.toList

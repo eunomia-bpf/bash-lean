@@ -384,4 +384,59 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
 
+/-- `${!prefix*}` on an empty environment matches nothing. -/
+theorem expandNames_empty_env (stemStr : String) (h : validPrefix stemStr = true) :
+    expandPrefixNames [] stemStr = some [] := by
+  by_cases he : stemStr.isEmpty = true
+  · simp [expandPrefixNames, he]
+  · simp [expandPrefixNames, prefixNames, sortNames, joinNames, he, h]
+
+/-- An empty prefix matches nothing. -/
+theorem expandPrefixNames_empty (env : Env) :
+    expandPrefixNames env "" = some [] := by
+  simp [expandPrefixNames]
+
+/-- A prefix starting with a digit is a bad substitution. -/
+theorem expandPrefixNames_digit (env : Env) :
+    expandPrefixNames env "1A" = none := by
+  simp [expandPrefixNames, validPrefix]
+
+/-- A prefix with a non-name character rejects the word. -/
+theorem expandPrefixNames_bad_char (env : Env) :
+    expandPrefixNames env "A-B" = none := by
+  simp [expandPrefixNames, validPrefix]
+
+/-- The `@` form expands to one word per name, not a joined string. -/
+theorem expandNames_at_none (env : Env) (stem : ByteArray) :
+    expandNames env stem .at = none := by
+  rfl
+
+/-- A prefix with a single matching name expands to that name. -/
+theorem expandPrefixNames_single :
+    expandPrefixNames [("BA", "1")] "BA" = some "BA".toUTF8.toList := by
+  decide +kernel
+
+/-- Two names sharing a prefix join with a space when `IFS` is unset. -/
+theorem expandPrefixNames_join_space :
+    expandPrefixNames [("BA", "1"), ("BB", "2")] "B" = some "BA BB".toUTF8.toList := by
+  decide +kernel
+
+/-- The separator is the first character of a set `IFS`. -/
+theorem expandPrefixNames_join_ifs :
+    expandPrefixNames [("IFS", ",;"), ("BA", "1"), ("BB", "2")] "B" =
+      some "BA,BB".toUTF8.toList := by
+  decide +kernel
+
+/-- An empty `IFS` joins names with no separator. -/
+theorem expandPrefixNames_join_empty_ifs :
+    expandPrefixNames [("IFS", ""), ("BA", "1"), ("BB", "2")] "B" =
+      some "BABB".toUTF8.toList := by
+  decide +kernel
+
+/-- Duplicate keys in `Env` list a name once. -/
+theorem expandPrefixNames_dedup :
+    expandPrefixNames [("BA", "1"), ("BB", "2"), ("BA", "3")] "B" =
+      some "BA BB".toUTF8.toList := by
+  decide +kernel
+
 end BashLean.Semantics

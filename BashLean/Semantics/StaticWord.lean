@@ -22,7 +22,8 @@ for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), and the transforms
+variable to expand (see `resolveIndirect`), the joined prefix name
+lists `${!prefix*}` (see `expandNames`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
 variables (ASCII values only; see `expandTransform`). Every other
 construct — command or process substitution, arithmetic, globs, tilde,
@@ -30,10 +31,11 @@ brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
 `${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+positional and special parameters, subscripts, the per-word prefix
+lists `${!prefix@}` and the array indices `${!name[@]}` — is rejected
+with `none` rather than approximated. This is the boundary at which the
+redirection and pipeline layer below takes over: a redirect operand is
+only acted on when its expansion is statically determined.
 -/
 
 namespace BashLean.Semantics
@@ -177,6 +179,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .localized parts => whenQuotedOk parts (expandParts env parts)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
+  | .parameter (.names stem mode) => expandNames env stem mode
   | _ => none
 termination_by p => sizeOf p
 
@@ -480,6 +483,85 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .quoted => some (quoteBytes bs)
         | _ => none
 
+/-- Does `chars` begin with `prefix`? Character-list comparison, so
+concrete cases reduce. -/
+def hasCharPrefix : List Char → List Char → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | c :: cs, d :: ds => c == d && hasCharPrefix cs ds
+
+/-- The names of set variables whose names begin with `stemStr`, each
+once. `Env` may hold duplicate keys; Bash keeps one variable per name,
+so the first occurrence wins. -/
+def prefixNames : Env → String → List String
+  | [], _ => []
+  | (k, _) :: rest, stemStr =>
+    let restNames := prefixNames rest stemStr
+    if hasCharPrefix stemStr.toList k.toList && !restNames.contains k then k :: restNames
+    else restNames
+termination_by env _ => env.length
+
+/-- Is `a` lexicographically before `b`, comparing character lists? -/
+def nameLt : List Char → List Char → Bool
+  | [], _ :: _ => true
+  | [], [] => false
+  | _ :: _, [] => false
+  | c :: cs, d :: ds => if c < d then true else if d < c then false else nameLt cs ds
+
+/-- Sort names lexicographically, as Bash lists prefix matches. -/
+def sortNames : List String → List String
+  | [] => []
+  | x :: xs =>
+    let rest := sortNames xs
+    (rest.takeWhile (fun y => nameLt y.toList x.toList)) ++ x ::
+      rest.dropWhile (fun y => nameLt y.toList x.toList)
+termination_by names => names.length
+
+/-- Join names with the separator byte, without a trailing separator. -/
+def joinNames : List UInt8 → List String → List UInt8
+  | _, [] => []
+  | _sep, [n] => n.toUTF8.toList
+  | sep, n :: ns => n.toUTF8.toList ++ sep ++ joinNames sep ns
+
+/-- The separator for `${!prefix*}`: the first character of `IFS` when
+set and nonempty, a space when `IFS` is unset, and no separator when
+`IFS` is empty. -/
+def namesSeparator : Env → List UInt8
+  | env => match Env.lookup env "IFS" with
+    | none => [32]
+    | some v => match v.toList with
+      | c :: _ => String.ofList [c] |>.toUTF8.toList
+      | [] => []
+
+/-- Is `prefix` a valid variable-name prefix: nonempty, starting with a
+letter or `_`, and otherwise letters, digits or `_`? -/
+def validPrefix (stemStr : String) : Bool :=
+  match stemStr.toList with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all (fun d => d.isAlpha || d.isDigit || d == '_')
+  | [] => false
+
+/-- Expand `${!prefix*}` from a decoded prefix. An empty prefix matches
+nothing. -/
+def expandPrefixNames (env : Env) (stemStr : String) : Option (List UInt8) :=
+  if stemStr.isEmpty then some []
+  else if validPrefix stemStr then
+    some (joinNames (namesSeparator env) (sortNames (prefixNames env stemStr)))
+  else none
+
+/-- Expand `${!prefix*}`: the names of set variables beginning with
+`prefix`, sorted lexicographically and joined with the first character
+of `IFS` (a space when unset, nothing when empty). The prefix must
+decode as a valid name start followed by name characters, as Bash
+reports a bad substitution for a digit or non-ASCII start; an empty
+prefix matches nothing. The `@` form expands to one word per name
+rather than a joined string, and `${!name[@]}` needs array state `Env`
+does not model, so both stay rejected. -/
+def expandNames : Env → ByteArray → AllElements → Option (List UInt8)
+  | env, stem, .star =>
+    match String.fromUTF8? stem with
+    | some stemStr => expandPrefixNames env stemStr
+    | none => none
+  | _, _, .at => none
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
 default forms handled by `expandDefaulting`, the literal pattern

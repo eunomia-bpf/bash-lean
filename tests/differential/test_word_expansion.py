@@ -379,6 +379,48 @@ class WordExpansionIndirect(unittest.TestCase):
                 self.assertEqual(bash_indirect(referrer, target, expr), expected)
 
 
+# (env assignments, expression, expected expansion) for `${!prefix*}`.
+# The Lean side is the `namesWord` / parsed `${!B*}` `#guard` suite in
+# tests/Redirection.lean. Bash lists matching names in lexicographic
+# order and joins them with the first character of IFS (a space when
+# IFS is unset, nothing when it is empty). The `@` form expands to one
+# word per name, so it is not a single string here.
+# Names use a `Z` prefix: Bash sets its own `BASH*` variables on
+# startup, so a `B` prefix can never be observed cleanly in a live
+# shell. The Lean guards use `B`/`BA`/`BB`; the behaviour pinned here
+# is the same ordering and joining.
+NAMES_CASES = [
+    ({"ZZA": "1", "ZZB": "2", "A": "3"}, "${!ZZ*}", "ZZA ZZB"),
+    ({"Z2": "1", "Z10": "2", "Z1": "3"}, "${!Z*}", "Z1 Z10 Z2"),
+    ({"ZZA": "1", "ZZB": "2"}, "${!QZ*}", ""),
+    ({"ZZA": "1"}, "${!ZZA*}", "ZZA"),
+    ({"IFS": ",", "ZZA": "1", "ZZB": "2"}, "${!ZZ*}", "ZZA,ZZB"),
+    ({"IFS": ":,", "ZZA": "1", "ZZB": "2"}, "${!ZZ*}", "ZZA:ZZB"),
+    ({"IFS": "", "ZZA": "1", "ZZB": "2"}, "${!ZZ*}", "ZZAZZB"),
+    ({}, "${!ZZ*}", ""),
+]
+
+
+def bash_names(env, expr):
+    prefix = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    return None if proc.returncode != 0 else proc.stdout
+
+
+class WordExpansionNames(unittest.TestCase):
+    def test_names_match_lean_guards(self):
+        for env, expr, expected in NAMES_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_names(env, expr), expected)
+
+    def test_bad_prefix_is_error(self):
+        self.assertIsNone(bash_names({"BA": "1"}, "${!1B*}"))
+
+
 if __name__ == "__main__":
     unittest.main()
 
