@@ -114,7 +114,7 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 
 -- Parsed word operands plan by their expansion, quoted numbers included.
 #guard (firstRedirs "cmd >&\"2\"").map (planRedirs [] ·) == some (some [.dup2 2 1])
-#guard (firstRedirs "cmd >&\"2-\"").map (planRedirs [] ·) == some (some [.dup2 2 1, .close 2])
+#guard (firstRedirs "cmd >&\"2\"-").map (planRedirs [] ·) == some (some [.dup2 2 1, .close 2])
 #guard (firstRedirs "cmd >&\"-\"").map (planRedirs [] ·) == some (some [.close 1])
 #guard (firstRedirs "cmd >&file").map (planRedirs [] ·) ==
   some (some [.open "file" { access := .wronly, creat := true, trunc := true } [1, 2]])
@@ -179,7 +179,7 @@ def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (Li
   let (.ok (), w) := runRedirs start env (← firstRedirs src) | none
   pure <| [0, 1, 2, 3].map fun fd => match w.fdEntry fd with
     | none => "-"
-    | some entry => (["tty", "in", "out", "file"].find? fun path =>
+    | some entry => (["tty", "in", "out", "file", "2-"].find? fun path =>
         match w.syscall (.stat path), w.syscall (.fstat fd) with
         | (.ok a, _), (.ok b, _) => a == b
         | _, _ => false).getD s!"ofd {entry.ofd}"
@@ -210,15 +210,24 @@ def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (Li
 
 -- Execution: word operands follow the same descriptor rules as numeric
 -- ones. `>&"2"` puts descriptor 1 on descriptor 2's description, `>&file`
--- puts both 1 and 2 on one shared description, and `>&"2-"` moves 2 onto
--- 1 and closes 2. Setup leaves `tty` on 0 to 2.
+-- puts both 1 and 2 on one shared description, and `>&"2"-` moves 2 onto
+-- 1 and closes 2. A quoted dash belongs to the file name. Setup leaves
+-- `tty` on 0 to 2.
 #guard files "cmd >&\"2\"" == some ["tty", "tty", "tty", "-"]
 #guard files "cmd >&\"1\"" == some ["tty", "tty", "tty", "-"]
-#guard files "cmd >&\"2-\"" == some ["tty", "tty", "-", "-"]
+#guard files "cmd >&\"2\"-" == some ["tty", "tty", "-", "-"]
+#guard files "cmd >&\"$N\"-" [] [("N", "2")] == some ["tty", "tty", "-", "-"]
+#guard files "cmd >&\"2-\"" == some ["tty", "2-", "2-", "-"]
+#guard files "cmd >&\"$N\"" [] [("N", "2-")] == some ["tty", "2-", "2-", "-"]
+#guard files "cmd >&2\\-" == none
+#guard files "cmd <&\"0-\"" == none
+#guard files "cmd 1>&file" == some ["tty", "file", "file", "-"]
+#guard files "cmd 2>&file" == none
 #guard files "cmd >&\"-\"" == some ["tty", "-", "tty", "-"]
 #guard files "cmd >&file" == some ["tty", "file", "file", "-"]
 #guard files "cmd 3>&\"2\"" == some ["tty", "tty", "tty", "tty"]
-#guard files "cmd 3>&\"2-\"" == some ["tty", "tty", "-", "tty"]
+#guard files "cmd 3>&\"2\"-" == some ["tty", "tty", "-", "tty"]
+#guard files "cmd 3>&\"2-\"" == none
 #guard files "cmd 3>&\"f\"" == none
 #guard files "cmd <&\"1\"" == some ["tty", "tty", "tty", "-"]
 #guard files "cmd <&\"f\"" == none

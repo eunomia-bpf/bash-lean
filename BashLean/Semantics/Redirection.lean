@@ -96,31 +96,42 @@ def digitsValue? (s : String) : Option Nat :=
       | some n => if 48 ≤ c.toNat ∧ c.toNat ≤ 57 then some (n * 10 + c.toNat - 48) else none
       | none => none) (some 0)
 
-/-- Plan a `DupTarget.word` operand: the word is expanded in the static
-fragment, and the result is read as Bash reads it — a decimal number
-duplicates that descriptor onto the target, `n-` duplicates `n` onto the
-target and closes `n`, `-` closes the target, and any other string names
-a file. A file is accepted only for an implicit output source, where it
-is installed on both `1` and `2`; an explicit source or the input
-direction makes a non-numeric operand an ambiguous redirect. Unquoted
-parameters stay rejected: their expansion may split or vanish. -/
+/-- How the last character of a duplication operand is written. Bash takes a
+final `-` for the move form before it expands the word, so the dash counts
+only outside quotes. After a backslash the redirection fails. -/
+inductive FinalDash where
+  | bare | escaped | absent
+deriving DecidableEq
+
+def finalDash (w : Word) : FinalDash :=
+  match w.parts.getLast? with
+  | some (.literal b) => if b.toList.getLast? = some 45 then .bare else .absent
+  | some (.escaped 45) => .escaped
+  | _ => .absent
+
+/-- Plan a `DupTarget.word` operand, expanded in the static fragment. `-`
+closes the target, and a number followed by a bare `-` is moved onto it.
+Otherwise a number is duplicated, and any other string names a file, which
+is allowed only for output to `1` and is installed on both `1` and `2`.
+Unquoted parameters stay rejected: their expansion may split or vanish. -/
 def dupWord? (env : Env) (dir : Direction) (source : FdSource)
     (w : Word) : Option (List RedirStep) := do
   if w.parts.any unquotedParam then none
   else
     let dst ← targetFd? dir source
     let s ← staticString? env w
-    match digitsValue? s with
-    | some src => pure (if src = dst then [] else [.dup2 src dst])
-    | none =>
-      if s = "-" then pure [.close dst]
-      else if s.endsWith "-" then
+    if s = "-" then pure [.close dst]
+    else match finalDash w with
+      | .escaped => none
+      | .bare =>
         match digitsValue? (String.ofList s.toList.dropLast) with
         | some src => pure (if src = dst then [] else [.dup2 src dst, .close src])
         | none => none
-      else if dir = .output then
-        if source = .implicitFd then pure [.open s (fileFlags .write) [1, 2]] else none
-      else none
+      | .absent =>
+        match digitsValue? s with
+        | some src => pure (if src = dst then [] else [.dup2 src dst])
+        | none =>
+          if dir = .output ∧ dst = 1 then pure [.open s (fileFlags .write) [1, 2]] else none
 
 /-- Plan a descriptor duplication. Copying or moving a descriptor onto
 itself does nothing, even when it is closed. A word target is planned by
@@ -134,80 +145,44 @@ def planDup (env : Env) (dir : Direction) (source : FdSource)
   | .close => pure [.close dst]
   | .word w => dupWord? env dir source w
 
-theorem dupWord?_number {env : Env} {dir : Direction} {source : FdSource}
-    {w : Word} {s : String} {src dst : Fd}
+theorem dupWord?_close {env : Env} {dir : Direction} {source : FdSource}
+    {w : Word} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
     (ht : targetFd? dir source = some dst)
-    (hs : staticString? env w = some s)
-    (hnum : digitsValue? s = some src) (hne : src ≠ dst) :
-    dupWord? env dir source w = some [.dup2 src dst] := by
-  simp [dupWord?, hparts, ht, hs, hnum, hne]
+    (hs : staticString? env w = some "-") :
+    dupWord? env dir source w = some [.close dst] := by
+  simp [dupWord?, hparts, ht, hs]
 
 theorem dupWord?_move {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
     (ht : targetFd? dir source = some dst)
-    (hs : staticString? env w = some s)
-    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
-    (hend : s.endsWith "-" = true)
+    (hs : staticString? env w = some s) (hclose : s ≠ "-")
+    (hdash : finalDash w = .bare)
     (hmove : digitsValue? (String.ofList s.toList.dropLast) = some src) (hne : src ≠ dst) :
     dupWord? env dir source w = some [.dup2 src dst, .close src] := by
-  simp [dupWord?, hparts, ht, hs, hnum, hclose, hend, hmove, hne]
+  simp [dupWord?, hparts, ht, hs, hclose, hdash, hmove, hne]
 
-theorem dupWord?_close {env : Env} {dir : Direction} {source : FdSource}
-    {w : Word} {dst : Fd}
+theorem dupWord?_number {env : Env} {dir : Direction} {source : FdSource}
+    {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
     (ht : targetFd? dir source = some dst)
-    (hs : staticString? env w = some "-")
-    (hnum : digitsValue? "-" = none) :
-    dupWord? env dir source w = some [.close dst] := by
-  simp [dupWord?, hparts, ht, hs, hnum]
+    (hs : staticString? env w = some s) (hclose : s ≠ "-")
+    (hdash : finalDash w = .absent)
+    (hnum : digitsValue? s = some src) (hne : src ≠ dst) :
+    dupWord? env dir source w = some [.dup2 src dst] := by
+  simp [dupWord?, hparts, ht, hs, hclose, hdash, hnum, hne]
 
+/-- Every other word is a file, and only for output to descriptor `1`. -/
 theorem dupWord?_file {env : Env} {dir : Direction} {source : FdSource}
-    {w : Word} {s : String}
-    (hparts : w.parts.any unquotedParam = false)
-    (hs : staticString? env w = some s)
-    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
-    (hend : s.endsWith "-" = false)
-    (hdir : dir = .output) (hsrc : source = .implicitFd) :
-    dupWord? env dir source w = some [.open s (fileFlags .write) [1, 2]] := by
-  simp [dupWord?, hparts, hs, hnum, hclose, hend, hdir, hsrc, targetFd?, defaultFd]
-
-theorem dupWord?_file_explicit_none {env : Env} {source : FdSource}
     {w : Word} {s : String} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
-    (ht : targetFd? .output source = some dst)
-    (hs : staticString? env w = some s)
-    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
-    (hend : s.endsWith "-" = false)
-    (hsrc : source ≠ .implicitFd) :
-    dupWord? env .output source w = none := by
-  simp [dupWord?, hparts, ht, hs, hnum, hclose, hend, hsrc]
-
-theorem dupWord?_file_input_none {env : Env} {w : Word} {s : String} {dst : Fd}
-    (hparts : w.parts.any unquotedParam = false)
-    (ht : targetFd? .input .implicitFd = some dst)
-    (hs : staticString? env w = some s)
-    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
-    (hend : s.endsWith "-" = false) :
-    dupWord? env .input .implicitFd w = none := by
-  simp [dupWord?, hparts, ht, hs, hnum, hclose, hend]
-
-theorem planDup_word_number {env : Env} {w : Word} {s : String} {src : Fd}
-    (hparts : w.parts.any unquotedParam = false)
-    (hs : staticString? env w = some s)
-    (hnum : digitsValue? s = some src) (hne : src ≠ (1 : Fd)) :
-    planDup env .output .implicitFd (.word w) = some [.dup2 src 1] := by
-  simp [planDup, dupWord?, hparts, hs, hnum, hne, targetFd?, defaultFd]
-
-theorem planDup_word_file {env : Env} {w : Word} {path : String}
-    (hparts : w.parts.any unquotedParam = false)
-    (hs : staticString? env w = some path)
-    (hnum : digitsValue? path = none) (hclose : path ≠ "-")
-    (hend : path.endsWith "-" = false) :
-    planDup env .output .implicitFd (.word w) =
-      some [.open path (fileFlags .write) [1, 2]] := by
-  simp [planDup, dupWord?, hparts, hs, hnum, hclose, hend, targetFd?, defaultFd]
+    (ht : targetFd? dir source = some dst)
+    (hs : staticString? env w = some s) (hclose : s ≠ "-")
+    (hdash : finalDash w = .absent) (hnum : digitsValue? s = none) :
+    dupWord? env dir source w =
+      if dir = .output ∧ dst = 1 then some [.open s (fileFlags .write) [1, 2]] else none := by
+  simp [dupWord?, hparts, ht, hs, hclose, hdash, hnum]
 
 /-- Plan a `&>` / `&>>` redirection: install the file on both `1` and `2`,
 so the two descriptors share one open file description and one offset. -/
