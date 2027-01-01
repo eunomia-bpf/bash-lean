@@ -105,6 +105,48 @@ def hereBytes (src : String) : Option (List UInt8) := do
   hereBytes ("cat <<<\"${E:-" ++ w ++ "}\"") == some out.toUTF8.toList &&
   hereBytes ("cat <<EOF\n${E:-" ++ w ++ "}\nEOF\n") == some (out ++ "\n").toUTF8.toList
 
+/-- A `${X…}` case conversion word. -/
+def caseWord (op : ParamOp (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none) op)]⟩
+
+-- Case conversion without a pattern: the single forms touch only the
+-- first character; the doubled forms touch every character.
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true none)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "HELLO")] (caseWord (.changeCase false false none)) == some "hELLO".toUTF8.toList
+#guard staticWord? [("X", "HELLO")] (caseWord (.changeCase false true none)) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.toggleCase false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.toggleCase true none)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "AbCdE")] (caseWord (.toggleCase true none)) == some "aBcDe".toUTF8.toList
+#guard staticWord? [("X", "éclair")] (caseWord (.changeCase true true none)) == some "ÉCLAIR".toUTF8.toList
+#guard staticWord? [] (caseWord (.changeCase true true none)) == some []
+#guard staticWord? [("X", "")] (caseWord (.changeCase true false none)) == some []
+
+-- Case conversion with a pattern: a single character matches only when
+-- the whole pattern matches that character as a glob.
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.literal "l".toUTF8]))) == some "heLLo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true false (some [.literal "e".toUTF8]))) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.literal "*".toUTF8]))) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.question]))) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "abcabc")] (caseWord (.changeCase true true (some [.bracket [.literal "ab".toUTF8]]))) == some "ABcABc".toUTF8.toList
+#guard staticWord? [("X", "abcabc")] (caseWord (.changeCase true true (some [.bracket [.literal "^a".toUTF8]]))) == some "aBCaBC".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.literal "h".toUTF8, .star]))) == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.literal "h".toUTF8, .question]))) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "AbCdE")] (caseWord (.toggleCase true (some [.bracket [.literal "b-d".toUTF8]]))) == some "ABCDE".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.bracket [.literal "z-a".toUTF8]]))) == some "hello".toUTF8.toList
+
+-- Quoted and escaped pattern parts stay literal; an escaped character
+-- never matches. An unquoted expansion is re-scanned as a glob.
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.singleQuoted "h*".toUTF8]))) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.escaped 104]))) == some "hello".toUTF8.toList
+#guard (staticWord? [("X", "hello"), ("P", "h*")] (caseWord (.changeCase true true (some [.parameter (.bare (.variable "P".toUTF8 none))])))) == some "Hello".toUTF8.toList
+#guard (staticWord? [("X", "hello"), ("P", "[he]")] (caseWord (.changeCase true true (some [.parameter (.bare (.variable "P".toUTF8 none))])))) == some "HEllo".toUTF8.toList
+#guard (staticWord? [("X", "hello"), ("P", "h\\*")] (caseWord (.changeCase true true (some [.parameter (.bare (.variable "P".toUTF8 none))])))) == some "hello".toUTF8.toList
+
+-- Dynamic pattern parts fail closed.
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.command .dollarParen ⟨[], none⟩]))) == none
+#guard staticWord? [("X", "hello")] (caseWord (.changeCase true true (some [.arithmetic .doubleParen []]))) == none
+
 -- Assigning and error operators have no pure expansion.
 #guard staticWord? [] (dfltWord .assignDefault true [.literal "dflt".toUTF8]) == none
 #guard staticWord? [("V", "x")] (dfltWord .assignDefault false [.literal "dflt".toUTF8]) == none
