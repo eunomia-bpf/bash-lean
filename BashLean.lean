@@ -1,4 +1,5 @@
 import Lean
+import BashLean.PosixFS
 import BashLean.OS.Path
 import BashLean.OS.Vfs
 import BashLean.OS.Env
