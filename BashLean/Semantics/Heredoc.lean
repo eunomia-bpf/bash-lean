@@ -11,6 +11,9 @@ A Bash 5.2 here-string supplies a single string. Unquoted scalar values
 keep their whitespace, including newlines, regardless of IFS. Pattern
 and brace syntax contribute punctuation without enumerating filenames
 or alternatives. The enclosed parts still need to expand successfully.
+The parser marks tilde sites before parameter expansion. The home,
+working and previous directories come from the scalar environment.
+User database and directory stack lookups remain unsupported.
 Command or process substitution, arithmetic and other unsupported
 expansions continue to return `none`.
 -/
@@ -39,22 +42,30 @@ private def globMark : GlobOp → String
 
 /-- In a here-string the pattern and brace punctuation is data. Retain
 the enclosed word parts for parameter expansion and quote removal. -/
-def hereStringPart : WordPart → List WordPart
+def hereStringPart (env : Env) : WordPart → List WordPart
+  | .tilde stem =>
+    if stem.isEmpty then
+      match Env.lookup env "HOME" with
+      | some home => [.literal home.toUTF8]
+      | none => [.tilde stem]
+    else if stem == "+".toUTF8 then [.literal ((Env.lookup env "PWD").getD "~+").toUTF8]
+    else if stem == "-".toUTF8 then [.literal ((Env.lookup env "OLDPWD").getD "~-").toUTF8]
+    else [.tilde stem]
   | .star => [.literal "*".toUTF8]
   | .question => [.literal "?".toUTF8]
-  | .bracket ps => .literal "[".toUTF8 :: ps.flatMap hereStringPart ++ [.literal "]".toUTF8]
+  | .bracket ps => .literal "[".toUTF8 :: ps.flatMap (hereStringPart env) ++ [.literal "]".toUTF8]
   | .alternatives a b rest =>
-    .literal "{".toUTF8 :: a.flatMap hereStringPart ++
-      [.literal ",".toUTF8] ++ b.flatMap hereStringPart ++
-      rest.flatMap (fun ps => .literal ",".toUTF8 :: ps.flatMap hereStringPart) ++
+    .literal "{".toUTF8 :: a.flatMap (hereStringPart env) ++
+      [.literal ",".toUTF8] ++ b.flatMap (hereStringPart env) ++
+      rest.flatMap (fun ps => .literal ",".toUTF8 :: ps.flatMap (hereStringPart env)) ++
       [.literal "}".toUTF8]
   | .sequence a b step =>
     [.literal "{".toUTF8, .literal a, .literal "..".toUTF8, .literal b] ++
       (match step with | some c => [.literal "..".toUTF8, .literal c] | none => []) ++
       [.literal "}".toUTF8]
   | .extglob op ⟨first, rest⟩ =>
-    .literal ((globMark op ++ "(").toUTF8) :: first.flatMap hereStringPart ++
-      rest.flatMap (fun ps => .literal "|".toUTF8 :: ps.flatMap hereStringPart) ++
+    .literal ((globMark op ++ "(").toUTF8) :: first.flatMap (hereStringPart env) ++
+      rest.flatMap (fun ps => .literal "|".toUTF8 :: ps.flatMap (hereStringPart env)) ++
       [.literal ")".toUTF8]
   | p => [p]
 termination_by p => sizeOf p
@@ -67,7 +78,7 @@ decreasing_by
 /-- Here-strings undergo neither word splitting nor filename expansion.
 Append one newline even if the result is empty or already ends in one. -/
 def hereStringBytes (env : Env) (w : Word) : Option (List UInt8) :=
-  (expandParts env (w.parts.flatMap hereStringPart)).map (· ++ [10])
+  (expandParts env (w.parts.flatMap (hereStringPart env))).map (· ++ [10])
 
 theorem hereBodyBytes_literal (env : Env) (b : ByteArray) :
     hereBodyBytes env
@@ -91,7 +102,7 @@ In particular there is no extra premise about unquoted parameters. -/
 theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
     (h : staticWord? env w = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
   suffices ∀ ps : List WordPart, ∀ v, expandParts env ps = some v →
-      expandParts env (ps.flatMap hereStringPart) = some v by
+      expandParts env (ps.flatMap (hereStringPart env)) = some v by
     rw [hereStringBytes, this w.parts bs h, Option.map_some]
   intro ps
   induction ps with
@@ -101,7 +112,7 @@ theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
     cases hp : expandPart env p with
     | none => simp [expandParts, hp] at hv
     | some b =>
-      have keep : hereStringPart p = [p] := by
+      have keep : hereStringPart env p = [p] := by
         cases p <;> simp [expandPart, hereStringPart] at hp ⊢
       cases hs : expandParts env ps with
       | none => simp [expandParts, hp, hs] at hv
@@ -109,6 +120,15 @@ theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
         simp only [expandParts, hp, hs, Option.some.injEq] at hv
         rw [List.flatMap_cons, keep, ← hv]
         exact expandParts_cons hp (ih rest hs)
+
+/-- A parsed home prefix contributes the entire binding as literal data
+even if it contains further tilde prefixes or other shell syntax. -/
+theorem hereStringBytes_home (env : Env) (s : Span) (xs ys : List WordPart)
+    (home : String) (h : Env.lookup env "HOME" = some home) :
+    hereStringBytes env ⟨s, xs ++ .tilde ByteArray.empty :: ys⟩ =
+    hereStringBytes env ⟨s, xs ++ .literal home.toUTF8 :: ys⟩ := by
+  have e : ByteArray.empty.isEmpty = true := rfl
+  simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart, e, h, ↓reduceIte]
 
 /-- Quoting one parameter node in any surrounding list of parts
 preserves both the resulting bytes and failure. -/

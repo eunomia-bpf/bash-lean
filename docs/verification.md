@@ -54,6 +54,14 @@ static expander still rejects command substitutions and arithmetic.
 Delivery can still fail, including when a body exceeds pipe capacity.
 File operands retain their separate splitting and globbing checks.
 
+In a here-string, the parser also recognizes tilde prefixes at the
+start and after an unquoted colon. For `HOME=/h` and `X=x:`, `<<<$X:~`
+delivers `x::/h` and a newline, while `<<<$X~` delivers `x:~` and a
+newline. Given a HOME binding, `hereStringBytes_home` replaces a home
+prefix with that literal value in arbitrary surrounding parts.
+`~+` and `~-` use PWD and OLDPWD. Resolving user names, a missing
+HOME or directory stack indices requires state outside this model.
+
 These results use ordinary scalar bindings from `Env`. The static
 expander counts Unicode code points for `${#X}`. For `X=λ中` that gives
 2, as in Bash 5.2.37 with `LC_ALL=C.UTF-8`. With `LC_ALL=C` the same

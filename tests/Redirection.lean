@@ -365,6 +365,39 @@ def checkHere (src : String) (env : Env) (fd : Fd) (expected : String) : Test :=
   checkHere "cmd <<<{01..-03..-02}" env 0 "{01..-03..-02}\n"
   checkHere "cmd <<<@(|\"$X\"|)" env 0 "@(|a b|)\n"
 
+-- Only the unquoted source can introduce a tilde prefix. Neither a
+-- parameter value nor the expansion of HOME itself is scanned again.
+#guard passes do
+  let env := [("HOME", "a:~ b"), ("X", "x:"), ("PWD", "/p"), ("OLDPWD", "/q")]
+  checkHere "cmd 7<<<$X:~/dir" env 7 "x::a:~ b/dir\n"
+  checkHere "cmd <<<$X~" env 0 "x:~\n"
+  checkHere "cmd <<<~:~+:~-" env 0 "a:~ b:/p:/q\n"
+  checkHere "cmd <<<x:\\\n~\\\n/dir" env 0 "x:a:~ b/dir\n"
+  checkHere "cmd <<<x\\:~" env 0 "x:~\n"
+  checkHere "cmd <<<x\":\"~" env 0 "x:~\n"
+  checkHere "cmd <<<x:\"~\"" env 0 "x:~\n"
+  checkHere "cmd <<<:~$X" env 0 ":~x:\n"
+  checkHere "cmd <<<{~,x:~/b}" env 0 "{~,x:a:~ b/b}\n"
+  checkHere "cmd <<<~+:~-" [("X", "x")] 0 "~+:~-\n"
+
+-- Inspect the inner redirect without evaluating command substitution.
+#guard Id.run do
+  let src := "res=`cmd <<<x:~\\\\\n/dir`"
+  let .parsed s _ := parseScript {} src.toUTF8 | return false
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote sub]⟩ := a.value.value | return false
+  let [cmd] := sub.commands | return false
+  let [r] := cmd.value.immediateRedirections | return false
+  let .hereString w := r.op | return false
+  return hereStringBytes [("HOME", "/h")] w == some "x:/h/dir\n".toUTF8.toList
+
+-- The shell can consult a user database if HOME is unset.
+#guard passes do
+  let some [r] := firstRedirs "cmd <<<$X:~" | failure
+  let before ← get
+  let (.unsupported _, after) := runRedir before [("X", "x:")] r | failure
+  guard (before == after)
+
 -- Unsupported inner expansions must not turn into literal spelling.
 #guard passes do
   let some [r] := firstRedirs "cmd <<<{left,$(pwd)}" | failure

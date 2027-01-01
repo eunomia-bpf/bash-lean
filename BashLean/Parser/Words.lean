@@ -7,7 +7,7 @@ abbrev Parts := List WordPart
 abbrev ReadList := List String → Bool → P CommandList
 
 inductive Mode where
-  | normal | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | delimiter | regex | testPattern | pattern | bracket | brace
+  | normal | hereString | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | delimiter | regex | testPattern | pattern | bracket | brace
   deriving BEq
 
 abbrev ReadParts := Mode → String → P Parts
@@ -315,9 +315,34 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     set s
   return none
 
-def readParts (parse : ReadList) : Nat → ReadParts
-  | 0 => fun _ _ => depthError
-  | fuel + 1 => fun m stops => do
+/-- In a here-string an unquoted colon also introduces a tilde prefix.
+Keep the source position through continuations. A pattern arm ending
+in a parenthesis or bar is still inside the same word. -/
+private def hereTilde? (m : Mode) : P (Option WordPart) := do
+  let s ← get
+  let mut t := s.nextJoined
+  let mut stem := ByteArray.empty
+  for _ in [s.pos:s.src.size] do
+    -- Within backquotes two source backslashes may become the single
+    -- backslash of a continuation before the inner command is parsed.
+    if t.inBackquote && t.starts "\\\\\n" then
+      t := Cursor.skipContinuations { t with pos := t.pos + 3 }
+    else if nameChar t.char || ".+-".contains t.char then
+      stem := stem.push t.char.toNat.toUInt8
+      t := t.nextJoined
+    else break
+  if "/:".contains t.char || (m != .pattern && boundary t && !t.processStart) then
+    set t
+    return some (.tilde stem)
+  return none
+
+private def readPartsIn (parse : ReadList) : Nat → Bool → ReadParts
+  | 0 => fun _ _ _ => depthError
+  | fuel + 1 => fun inside m stops => do
+    let inString := m == .hereString || (inside && (m == .pattern || m == .bracket || m == .brace))
+    let mut tildeStart := m == .hereString
+    let m := if m == .hereString then .normal else m
+    let read := readPartsIn parse fuel inString
     let mut ps : Array WordPart := #[]
     let mut start ← position
     let initial := start
@@ -327,7 +352,8 @@ def readParts (parse : ReadList) : Nat → ReadParts
       if stopWord s m stops depth then break
       if s.char == '{' && !s.ctx.posix && (m == .normal || m == .brace) then
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
-        ps := ps ++ (← braceParts (readParts parse fuel)).toArray
+        ps := ps ++ (← braceParts read).toArray
+        tildeStart := false
         start ← position
         continue
       if m == .hereStrip && s.char == '\t' && (s.pos == initial || s.src[s.pos - 1]? == some 10) then
@@ -339,13 +365,22 @@ def readParts (parse : ReadList) : Nat → ReadParts
       if (m == .arithmetic || m == .regex) && s.char == ')' then depth := depth - 1
       if m == .arithmetic && stops == "]" && s.char == '[' then depth := depth + 1
       if m == .arithmetic && stops == "]" && s.char == ']' then depth := depth - 1
-      if let some part ← part? parse (readParts parse fuel) m (ps.isEmpty && start == s.pos) then
+      let part ← if inString && tildeStart && s.char == '~' then hereTilde? m
+        else part? parse read m (!inString && ps.isEmpty && start == s.pos)
+      if let some part := part then
+        -- Quoted, escaped and expanded colons cannot start a new prefix.
+        tildeStart := match part with | .continuation => tildeStart | _ => false
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
         ps := ps.push part
         start ← position
-      else advance
+      else
+        tildeStart := s.char == ':'
+        advance
     if start < (← position) then ps := ps.push (.literal (← bytesFrom start))
     return ps.toList
+
+def readParts (parse : ReadList) (fuel : Nat) : ReadParts :=
+  readPartsIn parse fuel false
 
 def word (read : ReadParts) (mode : Mode := .normal) (stops : String := "")
     (allowEmpty := false) : P Word := do
