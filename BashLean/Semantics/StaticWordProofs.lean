@@ -384,4 +384,140 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
 
+/-- The substring operator applies to the resolved variable through
+the direct expander, with no second copy of the bound logic. -/
+theorem expandIndirect_substring_delegates {env : Env} {n target : String}
+    {offset : List WordPart} {length : Option (List WordPart)}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true) :
+    expandIndirect env (.variable n.toUTF8 none) (.substring offset length) =
+      expandSubstring env (.variable target.toUTF8 none) offset length := by
+  simp [expandIndirect, resolveIndirect, h, hname, fromUTF8?_toByteArray]
+
+/-- With no length, an indirect substring cuts the resolved value
+from the parsed offset. -/
+theorem expandIndirect_substring_none {env : Env} {n target v : String}
+    {offset : List WordPart} {obs : List UInt8} {off : Int}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = some v)
+    (ho : expandParts env offset = some obs) (hb : intBound? obs = some off) :
+    expandIndirect env (.variable n.toUTF8 none) (.substring offset none) =
+      substringOf off none v := by
+  rw [expandIndirect_substring_delegates h hname]
+  simp [expandSubstring, lookupVar, varName?, fromUTF8?_toByteArray, hv, ho, hb]
+
+/-- With a length, an indirect substring cuts the resolved value
+from the parsed offset for the parsed length. -/
+theorem expandIndirect_substring_some {env : Env} {n target v : String}
+    {offset lenParts : List WordPart} {obs lbs : List UInt8} {off len : Int}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = some v)
+    (ho : expandParts env offset = some obs) (hb : intBound? obs = some off)
+    (hl : expandParts env lenParts = some lbs) (hbl : intBound? lbs = some len) :
+    expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
+      substringOf off (some len) v := by
+  rw [expandIndirect_substring_delegates h hname]
+  simp [expandSubstring, lookupVar, varName?, fromUTF8?_toByteArray, hv, ho, hb, hl, hbl]
+
+/-- An unset target expands to empty under an indirect substring,
+whatever the bounds would parse to. -/
+theorem expandIndirect_substring_unset_target {env : Env} {n target : String}
+    {offset : List WordPart} {length : Option (List WordPart)}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = none) :
+    expandIndirect env (.variable n.toUTF8 none) (.substring offset length) = some [] := by
+  rw [expandIndirect_substring_delegates h hname]
+  simp [expandSubstring, lookupVar, varName?, fromUTF8?_toByteArray, hv]
+
+/-- An unset referrer rejects an indirect substring. -/
+theorem expandIndirect_substring_unset_referrer {env : Env} {n : String}
+    {offset : List WordPart} {length : Option (List WordPart)}
+    (h : Env.lookup env n = none) :
+    expandIndirect env (.variable n.toUTF8 none) (.substring offset length) = none := by
+  simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h]
+
+/-- The case-conversion operator applies to the resolved variable
+through the direct expander. -/
+theorem expandIndirect_changeCase_delegates {env : Env} {n target : String}
+    {upper all : Bool} {pattern : Option (List WordPart)}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true) :
+    expandIndirect env (.variable n.toUTF8 none) (.changeCase upper all pattern) =
+      expandChangeCase env (.variable target.toUTF8 none) upper all pattern := by
+  simp [expandIndirect, resolveIndirect, h, hname, fromUTF8?_toByteArray]
+
+/-- With no pattern, an indirect case conversion converts the
+resolved value as the direct form does. -/
+theorem expandIndirect_changeCase_none {env : Env} {n target v : String}
+    {upper all : Bool}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = some v) :
+    expandIndirect env (.variable n.toUTF8 none) (.changeCase upper all none) =
+      if caseSupported none v.toUTF8.toList
+      then some (applyCase upper all none v.toUTF8.toList) else none := by
+  rw [expandIndirect_changeCase_delegates h hname]
+  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv]
+
+/-- With a pattern, an indirect case conversion converts only the
+characters the compiled pattern matches, as the direct form does. -/
+theorem expandIndirect_changeCase_some {env : Env} {n target v : String}
+    {upper all : Bool} {patParts : List WordPart} {toks : List GlobTok}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = some v)
+    (hp : compilePattern env patParts = some toks) :
+    expandIndirect env (.variable n.toUTF8 none) (.changeCase upper all (some patParts)) =
+      if caseSupported (some toks) v.toUTF8.toList
+      then some (applyCase upper all (some toks) v.toUTF8.toList) else none := by
+  rw [expandIndirect_changeCase_delegates h hname]
+  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv, hp]
+
+/-- An unset target expands to empty under an indirect case conversion. -/
+theorem expandIndirect_changeCase_unset_target {env : Env} {n target : String}
+    {upper all : Bool} {pattern : Option (List WordPart)}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = none) :
+    expandIndirect env (.variable n.toUTF8 none) (.changeCase upper all pattern) = some [] := by
+  rw [expandIndirect_changeCase_delegates h hname]
+  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv]
+
+/-- The toggle operator applies to the resolved variable through
+the direct expander. -/
+theorem expandIndirect_toggleCase_delegates {env : Env} {n target : String}
+    {all : Bool} {pattern : Option (List WordPart)}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true) :
+    expandIndirect env (.variable n.toUTF8 none) (.toggleCase all pattern) =
+      expandToggleCase env (.variable target.toUTF8 none) all pattern := by
+  simp [expandIndirect, resolveIndirect, h, hname, fromUTF8?_toByteArray]
+
+/-- With no pattern, an indirect toggle converts the resolved value
+as the direct form does. -/
+theorem expandIndirect_toggleCase_none {env : Env} {n target v : String} {all : Bool}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = some v) :
+    expandIndirect env (.variable n.toUTF8 none) (.toggleCase all none) =
+      if caseSupported none v.toUTF8.toList
+      then some (toggleApply all none v.toUTF8.toList) else none := by
+  rw [expandIndirect_toggleCase_delegates h hname]
+  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, hv]
+
+/-- With a pattern, an indirect toggle converts only the characters
+the compiled pattern matches, as the direct form does. -/
+theorem expandIndirect_toggleCase_some {env : Env} {n target v : String}
+    {all : Bool} {patParts : List WordPart} {toks : List GlobTok}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = some v)
+    (hp : compilePattern env patParts = some toks) :
+    expandIndirect env (.variable n.toUTF8 none) (.toggleCase all (some patParts)) =
+      if caseSupported (some toks) v.toUTF8.toList
+      then some (toggleApply all (some toks) v.toUTF8.toList) else none := by
+  rw [expandIndirect_toggleCase_delegates h hname]
+  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, hv, hp]
+
+/-- An unset target expands to empty under an indirect toggle. -/
+theorem expandIndirect_toggleCase_unset_target {env : Env} {n target : String}
+    {all : Bool} {pattern : Option (List WordPart)}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = none) :
+    expandIndirect env (.variable n.toUTF8 none) (.toggleCase all pattern) = some [] := by
+  rw [expandIndirect_toggleCase_delegates h hname]
+  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, hv]
+
 end BashLean.Semantics

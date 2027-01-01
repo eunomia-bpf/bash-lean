@@ -175,11 +175,53 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.replace .first [.literal "l".toUTF8] none)) == some "helo".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.replace .first [.star] (some [.literal "L".toUTF8]))) == none
--- Indirect substring and case conversion stay rejected until their slices.
+-- Indirect substring and case conversion apply to the resolved value.
 #guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "1".toUTF8] none)) == some "ello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "1".toUTF8] (some [.literal "2".toUTF8])))
+    == some "el".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal " -2 ".toUTF8] none)) == some "lo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "1".toUTF8] (some [.literal " -1 ".toUTF8])))
+    == some "ell".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "1".toUTF8] (some [.literal " -5 ".toUTF8]))) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "0x1".toUTF8] none)) == none
+#guard staticWord? [("REF", "X")] (indirectWord (.substring [.literal "1".toUTF8] none)) == some []
+#guard staticWord? [] (indirectWord (.substring [.literal "1".toUTF8] none)) == none
+#guard staticWord? [("REF", ""), ("X", "hello")]
     (indirectWord (.substring [.literal "1".toUTF8] none)) == none
+#guard staticWord? [("REF", "X"), ("X", "héllo")]
+    (indirectWord (.substring [.literal "1".toUTF8] (some [.literal "2".toUTF8])))
+    == some "él".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
-    (indirectWord (.changeCase true false none)) == none
+    (indirectWord (.changeCase true false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true none)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "Hello")]
+    (indirectWord (.changeCase false true none)) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "Hello")]
+    (indirectWord (.changeCase false false none)) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true (some [.literal "l".toUTF8]))) == some "heLLo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true false (some [.literal "l".toUTF8]))) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true true (some [.star]))) == some "HELLO".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indirectWord (.changeCase true true none)) == some []
+#guard staticWord? [] (indirectWord (.changeCase true true none)) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.toggleCase false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.toggleCase true none)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "HeLLo")]
+    (indirectWord (.toggleCase true none)) == some "hEllO".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.toggleCase true (some [.literal "l".toUTF8]))) == some "heLLo".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indirectWord (.toggleCase true none)) == some []
 /-- A `${X:offset}` / `${X:offset:length}` word. -/
 def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
@@ -311,6 +353,18 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 #guard patExpand "cmd ${!REF}" [] == none
 #guard patExpand "cmd ${!REF#h}" [("REF", "X"), ("X", "hello")] == some "ello".toUTF8.toList
 #guard patExpand "cmd ${!REF:-dflt}" [("REF", "X")] == some "dflt".toUTF8.toList
+#guard patExpand "cmd ${!REF:1}" [("REF", "X"), ("X", "hello")] == some "ello".toUTF8.toList
+#guard patExpand "cmd ${!REF:1:2}" [("REF", "X"), ("X", "hello")] == some "el".toUTF8.toList
+#guard patExpand "cmd ${!REF: -2}" [("REF", "X"), ("X", "hello")] == some "lo".toUTF8.toList
+#guard patExpand "cmd ${!REF:1}" [("REF", "X")] == some []
+#guard patExpand "cmd ${!REF:1}" [] == none
+#guard patExpand "cmd ${!REF^^}" [("REF", "X"), ("X", "hello")] == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${!REF^}" [("REF", "X"), ("X", "hello")] == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${!REF,,}" [("REF", "X"), ("X", "Hello")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${!REF~~}" [("REF", "X"), ("X", "hello")] == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${!REF~}" [("REF", "X"), ("X", "hello")] == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${!REF^^l}" [("REF", "X"), ("X", "hello")] == some "heLLo".toUTF8.toList
+#guard patExpand "cmd ${!REF^^}" [("REF", "X")] == some []
 
 
 -- Pattern removal: shortest and longest literal prefix / suffix.
