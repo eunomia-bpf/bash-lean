@@ -439,6 +439,72 @@ theorem planDup2_bad_source {w : World} {src dst : Fd}
       [.syscall w.pid (.dup2 src dst) (.error .EBADF)] w :=
   OS.dup2_bad_source dst missing
 
+/-- The syscall equation behind an `OS.step`: a step through the
+`syscall` request is exactly `World.syscall` returning that result in
+that world. -/
+theorem syscall_of_step {w after : World} {op : PosixOp} {r : Result PosixResult}
+    {evs : List Event} (h : OS.step w (.syscall op) r evs after) :
+    w.syscall op = (r, after) := by
+  have h' : OS.run w (.syscall op) = (r, evs, after) := h
+  rw [OS.run, observe] at h'
+  obtain ⟨h1, -, h2⟩ : (w.syscall op).1 = r ∧ _ ∧ (w.syscall op).2 = after := by
+    simpa only [Prod.mk.injEq] using h'
+  exact Prod.ext h1 h2
+
+/-- The syscall equation behind a `Dup2Step`. -/
+theorem dup2Step_syscall {w after : World} {src dst : Fd}
+    (h : OS.Dup2Step w src dst after) :
+    w.syscall (.dup2 src dst) = (.ok (.okFd dst), after) :=
+  syscall_of_step h
+
+/-- `runOp` is the syscall result with its value discarded, in the
+world the syscall produced. -/
+theorem runOp_of_syscall {w after : World} {op : PosixOp}
+    {r : Result PosixResult} (hsys : w.syscall op = (r, after)) :
+    runOp w op = (match r with
+      | .ok _ => .ok ()
+      | .error e => .error e
+      | .blocked => .blocked
+      | .unsupported why => .unsupported why, after) := by
+  cases r <;> simp [runOp, hsys]
+
+/-- Executing a planned `dup2` through `runOp` is exactly
+`OS.dup2_replace`: the target acquires the source's open file
+description and a clear CLOEXEC bit, in the world the syscall step
+produces. -/
+theorem runOp_dup2_replace {w : World} {p : ProcState} {src dst : Fd} {entry : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p) (source : p.fds.get src = some entry)
+    (different : src ≠ dst) :
+    ∃ after : World, runOp w (.dup2 src dst) = (.ok (), after) ∧
+      after.fdEntry dst = some ⟨entry.ofd, false⟩ ∧
+      after.pid = w.pid ∧
+      after.fs.procs = w.fs.procs.set w.pid
+        { p with fds := p.fds.set dst ⟨entry.ofd, false⟩ } ∧
+      after.fs.openFiles = w.fs.openFiles ∧ after.fs.inodes = w.fs.inodes := by
+  obtain ⟨after, step, hpid, table, hof, hin⟩ := OS.dup2_replace hp source different
+  refine ⟨after, ?_, ?_, hpid, table, hof, hin⟩
+  · simp only [runOp_of_syscall (dup2Step_syscall step)]
+  · have hproc : after.fs.procs.get after.pid =
+        some { p with fds := p.fds.set dst ⟨entry.ofd, false⟩ } := by
+      rw [hpid, table]
+      exact AssocMap.get_set_eq _ _ _
+    simp [World.fdEntry, hproc, AssocMap.get_set_eq]
+
+/-- Executing a self-duplication through `runOp` leaves the world
+unchanged, even its CLOEXEC bit. -/
+theorem runOp_dup2_self {w : World} {p : ProcState} {fd : Fd} {entry : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p) (source : p.fds.get fd = some entry) :
+    runOp w (.dup2 fd fd) = (.ok (), w) := by
+  simp only [runOp_of_syscall (dup2Step_syscall (OS.dup2_self hp source))]
+
+/-- Executing a `dup2` from a missing source through `runOp` fails with
+`EBADF` and leaves the world unchanged, even when source and target
+coincide. -/
+theorem runOp_dup2_bad_source {w : World} {src dst : Fd}
+    (missing : w.fdEntry src = none) :
+    runOp w (.dup2 src dst) = (.error .EBADF, w) := by
+  simp only [runOp_of_syscall (syscall_of_step (OS.dup2_bad_source dst missing))]
+
 /-- Pipeline wiring for one stage: install `readFd` on `0` and
 `writeFd` on `1`, then close each pipe end unless it already is its
 target. The stage's other pipe ends are closed by the caller in the
