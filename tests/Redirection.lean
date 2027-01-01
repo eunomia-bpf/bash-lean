@@ -312,6 +312,15 @@ def filled (n : Nat) : Result Unit × World :=
   | (.unsupported _, _) => true
   | _ => false
 
+-- A successful delivery installs the pipe read end on the target and
+-- closes both original ends; the bytes are readable through the target.
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<EOF\nbody\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  guard (w.fdEntry 0 != none)
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "body\n".toUTF8.toList)
+
 -- An empty heredoc reads as EOF.
 #guard passes do
   let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<EOF\nEOF\n").getD [])
