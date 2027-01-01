@@ -244,5 +244,58 @@ class WordExpansionDefaults(unittest.TestCase):
         self.assertIn("boom", proc.stderr)
 
 
+# (environment assignments, expression, expected expansion)
+# The Lean side of this table is the indirect-expansion ``#guard`` suite
+# in tests/Redirection.lean. REF is unset explicitly so the result does
+# not depend on the ambient environment.
+INDIRECT_CASES = [
+    ({"REF": "X", "X": "hello"}, "${!REF}", "hello"),
+    ({"REF": "X", "X": "hello"}, "${!REF#h}", "ello"),
+    ({"REF": "X", "X": "hello"}, "${!REF%lo}", "hel"),
+    ({"REF": "X", "X": "hello"}, "${!REF/l/L}", "heLlo"),
+    ({"REF": "X"}, "${!REF}", ""),
+    ({"REF": "X"}, "${!REF:-dflt}", "dflt"),
+    ({"REF": "X", "X": "hello"}, "${!REF:+alt}", "alt"),
+    ({"REF": "X"}, "${!REF:+alt}", ""),
+    ({"REF": "X", "X": ""}, "${!REF:-dflt}", "dflt"),
+    ({"REF": "X", "X": ""}, "${!REF-dflt}", ""),
+    ({"REF": "_X", "_X": "under"}, "${!REF}", "under"),
+    ({"REF": "X", "X": "hello"}, "${!REF:-dflt}", "hello"),
+]
+
+
+def bash_indirect(env, expr):
+    assignments = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "unset REF X _X\n" + assignments + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k not in ("REF", "X", "_X")})
+    return proc.stdout
+
+
+class WordExpansionIndirect(unittest.TestCase):
+    def test_indirect_matches_lean_guards(self):
+        for env, expr, expected in INDIRECT_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_indirect(env, expr), expected)
+
+    def test_invalid_indirect_names_fail(self):
+        # Bash reports an invalid indirect expansion for unset references
+        # and non-name values; the Lean fragment fails closed with
+        # ``none`` instead of expanding anything.
+        for script, message in [
+                ("unset REF; printf '%s' \"${!REF}\"", "invalid indirect expansion"),
+                ("REF='1abc'; printf '%s' \"${!REF}\"", "invalid variable name"),
+                ("REF=''; printf '%s' \"${!REF}\"", "invalid variable name"),
+                ("REF='X Y'; printf '%s' \"${!REF}\"", "invalid variable name")]:
+            with self.subTest(script=script):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c", script],
+                    capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(message, proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

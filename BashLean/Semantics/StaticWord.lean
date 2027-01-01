@@ -1,6 +1,7 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
+import BashLean.Semantics.ParamOpSize
 
 /-!
 # Static word expansion
@@ -9,24 +10,25 @@ The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
 `${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
 operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, and the literal
+`${NAME:+word}` with recursively expanded operands, the literal
 pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
 `${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
 expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, and the case-conversion
+characters, backslashes or substitution syntax, the case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 `${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), evaluated
-against an `Env` (the ordered `environ` list). Every other construct —
-command or process substitution, arithmetic, globs, tilde, brace
-expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}` and
-the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
-exit, so no pure expansion exists), positional and special parameters,
-subscripts — is rejected with `none` rather than approximated. This is the
-boundary at which the redirection and pipeline layer below takes over: a
-redirect operand is only acted on when its expansion is statically
-determined.
+for the bytewise maps and single-character glob matcher), and indirect
+parameters `${!NAME…}` resolved one level against an `Env` (see
+`resolveIndirect`), evaluated against an `Env` (the ordered `environ`
+list). Every other construct — command or process substitution,
+arithmetic, globs, tilde, brace expansion, the assigning defaults
+`${NAME=word}` / `${NAME:=word}` and the aborting `${NAME?word}` /
+`${NAME:?word}` (both change state or exit, so no pure expansion exists),
+positional and special parameters, subscripts — is rejected with `none`
+rather than approximated. This is the boundary at which the redirection
+and pipeline layer below takes over: a redirect operand is only acted on
+when its expansion is statically determined.
 -/
 
 namespace BashLean.Semantics
@@ -406,15 +408,66 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
           | none => none
 termination_by _ _ _ pattern => sizeOf pattern + 1
 
+/-- Is `s` a plain variable name: a letter or `_`, then letters, digits or
+`_`? The parser's `nameStart` / `nameChar` use the same test. -/
+def isValidName (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs => (c.isAlpha || c == '_') && cs.all fun d => d.isAlpha || d.isDigit || d == '_'
+
+/-- Resolve an indirect reference `${!NAME}`: `NAME` must be a plain named
+variable with no subscript, set to a valid plain variable name, and the
+result pairs that target name with its own lookup. An unset reference, an
+invalid name, or a subscripted reference fails closed with `none`. -/
+def resolveIndirect (env : Env) : Parameter (List WordPart) → Option (String × Option String)
+  | .variable name none =>
+    match String.fromUTF8? name with
+    | some ref =>
+      match Env.lookup env ref with
+      | some target => if isValidName target then some (target, Env.lookup env target) else none
+      | none => none
+    | none => none
+  | _ => none
+
+/-- Expand an indirect braced parameter `${!NAME…op}` by applying `op` to
+the variable named by `NAME`'s value, one level only. The scalar fragment
+covers `.value`, `.length`, the non-assigning, non-aborting `.defaulting`
+forms, `.remove` and `.replace`, reusing the expanders above on the
+resolved variable; substring, case-conversion and `.transform` operators
+stay rejected here, as they do for the resolved variable's own slices. -/
+def expandIndirectBraced : Env → Parameter (List WordPart) → ParamOp (List WordPart) →
+    Option (List UInt8)
+  | env, p, op =>
+    match resolveIndirect env p with
+    | none => none
+    | some (target, targetVal) =>
+      match op with
+      | .value => some (Option.getD (targetVal.map fun v => v.toUTF8.toList) [])
+      | .length => some ((toString (Option.getD (targetVal.map String.length) 0)).toUTF8.toList)
+      | .defaulting op' testNull operand =>
+        expandDefaulting env (.variable target.toUTF8 none) op' testNull operand
+      | .remove side longest pattern =>
+        expandRemove env (.variable target.toUTF8 none) side longest pattern
+      | .replace mode pattern replacement =>
+        expandReplace env (.variable target.toUTF8 none) mode pattern replacement
+      | .substring _ _ | .changeCase _ _ _ | .toggleCase _ _ | .transform _ => none
+termination_by _ _ op => sizeOf op + 1
+decreasing_by
+  · show sizeOf operand + 1 < (1 + sizeOf op' + sizeOf testNull + sizeOf operand) + 1; omega
+  · show sizeOf pattern + 1 < (1 + sizeOf side + sizeOf longest + sizeOf pattern) + 1; omega
+  · show sizeOf pattern + sizeOf replacement + 1 <
+      (1 + sizeOf mode + sizeOf pattern + sizeOf replacement) + 1; omega
+
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
 default forms handled by `expandDefaulting`, the literal pattern
 removal and replacement forms handled by `expandRemove` and
-`expandReplace`, and the case-conversion forms handled by
-`expandChangeCase` and `expandToggleCase`. -/
+`expandReplace`, the case-conversion forms handled by
+`expandChangeCase` and `expandToggleCase`, and the indirect forms
+`${!NAME…}` handled by `expandIndirectBraced`. -/
 def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
-  | _, true, _, _ => none
+  | env, true, p, op => expandIndirectBraced env p op
   | env, false, p, .value => expandParam env p
   | env, false, p, .length =>
     match varName? p with
@@ -427,7 +480,14 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | _, _, _, _ => none
-termination_by _ _ _ op => sizeOf op + 1
+termination_by _ _ _ op => sizeOf op + 2
+decreasing_by
+  · omega
+  · rw [sizeOf_paramOp_defaulting]; omega
+  · rw [sizeOf_paramOp_remove]; omega
+  · rw [sizeOf_paramOp_replace]; omega
+  · rw [sizeOf_paramOp_changeCase]; omega
+  · rw [sizeOf_paramOp_toggleCase]; omega
 end
 
 /-- Expand a statically determined word to bytes, or `none` when any part
