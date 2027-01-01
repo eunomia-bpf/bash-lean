@@ -184,11 +184,20 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 #guard patExpand "cmd ${X##ba}" [("X", "banana")] == some "nana".toUTF8.toList
 #guard patExpand "cmd ${X#h}" [("X", "")] == some []
 #guard patExpand "cmd ${X#hello}" [("X", "hellohello")] == some "hello".toUTF8.toList
-#guard patExpand "cmd ${X##hello}" [("X", "hellohello")] == some "".toUTF8.toList
+#guard patExpand "cmd ${X##hello}" [("X", "hellohello")] == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X%hello}" [("X", "hellohello")] == some "hello".toUTF8.toList
-#guard patExpand "cmd ${X%%hello}" [("X", "hellohello")] == some "".toUTF8.toList
-#guard patExpand "cmd ${X##h}" [("X", "hh")] == some "".toUTF8.toList
-#guard patExpand "cmd ${X%%o}" [("X", "oo")] == some "".toUTF8.toList
+#guard patExpand "cmd ${X%%hello}" [("X", "hellohello")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X##h}" [("X", "hh")] == some "h".toUTF8.toList
+#guard patExpand "cmd ${X%%o}" [("X", "oo")] == some "o".toUTF8.toList
+-- Only the first `/`, `#` or `%` after `${X/` belongs to the operator.
+#guard patExpand "cmd ${X//#a/x}" [("X", "a#a%a")] == some "ax%a".toUTF8.toList
+#guard patExpand "cmd ${X//%a/x}" [("X", "a#a%a")] == some "a#ax".toUTF8.toList
+#guard patExpand "cmd ${X/#%a/x}" [("X", "a#a%a")] == some "a#a%a".toUTF8.toList
+#guard patExpand "cmd ${X/#a/x}" [("X", "a#a%a")] == some "x#a%a".toUTF8.toList
+#guard patExpand "cmd ${X/%a/x}" [("X", "a#a%a")] == some "a#a%x".toUTF8.toList
+-- An unquoted `&` in the replacement stands for the matched text.
+#guard patExpand "cmd ${X/h/&&}" == none
+#guard patExpand "cmd ${X/&/x}" [("X", "a&b")] == some "axb".toUTF8.toList
 
 -- Replacement: first, all, anchored, and deletion.
 #guard staticWord? [("X", "hello")] (replaceWord .first [.literal "l".toUTF8]

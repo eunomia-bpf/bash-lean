@@ -83,9 +83,13 @@ def parameterOp (read : ReadParts) : P (Except SubstitutionError (ParamOp Parts)
     let longest ← eat (String.singleton c)
     return .ok (.remove (if c == '#' then .start else .finish) longest (← read .operand "}"))
   if ← eat "/" then
-    let mode ← if ← eat "/" then pure ReplaceMode.all
+    -- At most one of these belongs to the operator. Without `do`, all three
+    -- reads would run.
+    let mode ← do
+      if ← eat "/" then pure ReplaceMode.all
       else if ← eat "#" then pure (.anchored .start)
-      else if ← eat "%" then pure (.anchored .finish) else pure .first
+      else if ← eat "%" then pure (.anchored .finish)
+      else pure .first
     let pat ← read .operand "/}"
     let repl ← if ← eat "/" then some <$> read .operand "}" else pure none
     return .ok (.replace mode pat repl)

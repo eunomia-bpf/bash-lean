@@ -105,73 +105,15 @@ def hasPrefix (pat value : List UInt8) : Bool :=
   | _ :: _, [] => false
   | b :: ps, c :: cs => b == c && hasPrefix ps cs
 
-theorem hasPrefix_length {pat value : List UInt8} (h : hasPrefix pat value = true) :
-    pat.length ≤ value.length := by
-  induction pat generalizing value with
-  | nil => simp
-  | cons b ps ih =>
-    cases value with
-    | nil => simp [hasPrefix] at h
-    | cons c cs =>
-      simp only [hasPrefix, Bool.and_eq_true] at h
-      have hle := ih h.2
-      simp only [List.length_cons]
-      omega
+/-- Remove a literal pattern as a prefix of `value`. A literal pattern matches
+only itself, so `${NAME#pat}` and `${NAME##pat}` both remove it once. -/
+def removePrefix (pat value : List UInt8) : List UInt8 :=
+  if hasPrefix pat value then value.drop pat.length else value
 
-/-- Remove a literal pattern as a prefix of `value`: the shortest prefix
-for `${NAME#pat}`, the longest for `${NAME##pat}`. An empty pattern or a
-non-match leaves the value unchanged. -/
-def removePrefix : Bool → List UInt8 → List UInt8 → List UInt8
-  | longest, pat, value =>
-    if pat.isEmpty || !hasPrefix pat value then value
-    else if longest then removePrefix true pat (value.drop pat.length)
-    else value.drop pat.length
-termination_by _ _ value => value.length
-decreasing_by
-  rename_i hguard _hflag
-  have hnotempty : pat.isEmpty = false := by
-    cases he : pat.isEmpty with
-    | false => rfl
-    | true => rw [he] at hguard; simp at hguard
-  have hpre : hasPrefix pat value = true := by
-    cases hp : hasPrefix pat value with
-    | true => rfl
-    | false => rw [hp] at hguard; simp at hguard
-  have hpos : pat.length ≥ 1 := by
-    cases pat with
-    | nil => simp at hnotempty
-    | cons _ _ => simp
-  have hlen := hasPrefix_length hpre
-  rw [List.length_drop]
-  omega
-
-/-- Remove a literal pattern as a suffix of `value`: the shortest suffix
-for `${NAME%pat}`, the longest for `${NAME%%pat}`. An empty pattern or a
-non-match leaves the value unchanged. -/
-def removeSuffix : Bool → List UInt8 → List UInt8 → List UInt8
-  | longest, pat, value =>
-    if pat.isEmpty || !hasPrefix pat.reverse value.reverse then value
-    else if longest then removeSuffix true pat (value.take (value.length - pat.length))
-    else value.take (value.length - pat.length)
-termination_by _ _ value => value.length
-decreasing_by
-  rename_i hguard _hflag
-  have hnotempty : pat.isEmpty = false := by
-    cases he : pat.isEmpty with
-    | false => rfl
-    | true => rw [he] at hguard; simp at hguard
-  have hpre : hasPrefix pat.reverse value.reverse = true := by
-    cases hp : hasPrefix pat.reverse value.reverse with
-    | true => rfl
-    | false => simp [hp] at hguard
-  have hpos : pat.length ≥ 1 := by
-    cases pat with
-    | nil => simp at hnotempty
-    | cons _ _ => simp
-  have hlen := hasPrefix_length hpre
-  rw [List.length_reverse, List.length_reverse] at hlen
-  rw [List.length_take, Nat.min_eq_left (by omega)]
-  omega
+/-- Remove a literal pattern as a suffix of `value`, once, for both
+`${NAME%pat}` and `${NAME%%pat}`. -/
+def removeSuffix (pat value : List UInt8) : List UInt8 :=
+  if hasPrefix pat.reverse value.reverse then value.take (value.length - pat.length) else value
 
 /-- Replace the first occurrence of a literal pattern in `value` with
 `repl`; the value is unchanged when the pattern does not occur. -/
@@ -276,6 +218,11 @@ def literalBytesOk : List UInt8 → Bool
   | [] => true
   | b :: bs => !([42, 63, 91, 93, 92, 39, 34, 36, 96].contains b) && literalBytesOk bs
 
+/-- Whether a replacement is a plain literal. Bash 5.2 replaces an unquoted `&`
+with the matched text, so `&` is rejected too. -/
+def replacementBytesOk (bs : List UInt8) : Bool :=
+  literalBytesOk bs && !bs.contains 38
+
 /-- Whether a pattern or replacement operand is built only from unquoted
 literals and continuations: a quoted or escaped piece expands to the same
 bytes as the plain literal, but Bash keeps the quote or backslash in the
@@ -291,7 +238,7 @@ def literalPartsOk : List WordPart → Bool
 `${NAME%%pat}` for a named variable. -/
 def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
     Option (List UInt8)
-  | env, p, side, longest, pattern =>
+  | env, p, side, _, pattern =>
     match lookupVar p env with
     | none => none
     | some val =>
@@ -301,8 +248,8 @@ def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List 
         match expandParts env pattern with
         | some bs => if !bs.isEmpty && literalBytesOk bs && literalPartsOk pattern
                      then some (match side with
-                      | .start => removePrefix longest bs v.toUTF8.toList
-                      | .finish => removeSuffix longest bs v.toUTF8.toList)
+                      | .start => removePrefix bs v.toUTF8.toList
+                      | .finish => removeSuffix bs v.toUTF8.toList)
                      else none
         | none => none
 termination_by _ _ _ _ pattern => sizeOf pattern + 1
@@ -325,7 +272,7 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
                       | none => some (replaceMode mode pat [] v.toUTF8.toList)
                       | some replParts =>
                         match expandParts env replParts with
-                        | some repl => if literalBytesOk repl && literalPartsOk replParts
+                        | some repl => if replacementBytesOk repl && literalPartsOk replParts
                                        then some (replaceMode mode pat repl v.toUTF8.toList)
                                        else none
                         | none => none
@@ -498,40 +445,36 @@ theorem staticWord?_useAlternate_set (env : Env) (operand : List WordPart)
 /-- A matching literal prefix is removed by `${NAME#pat}`. -/
 theorem removePrefix_of_hasPrefix {pat value : List UInt8}
     (h : hasPrefix pat value = true) :
-    removePrefix false pat value = value.drop pat.length := by
-  cases he : pat.isEmpty with
-  | true => simp [List.isEmpty_iff] at he; subst he; simp [removePrefix, h]
-  | false => simp [removePrefix, he, h]
+    removePrefix pat value = value.drop pat.length := by
+  simp [removePrefix, h]
 
 /-- A non-matching literal prefix leaves the value unchanged. -/
 theorem removePrefix_of_not_hasPrefix {pat value : List UInt8}
     (h : hasPrefix pat value = false) :
-    removePrefix false pat value = value := by
+    removePrefix pat value = value := by
   simp [removePrefix, h]
 
 /-- An empty pattern removes nothing. -/
 theorem removePrefix_empty (value : List UInt8) :
-    removePrefix false [] value = value := by
-  simp [removePrefix]
+    removePrefix [] value = value := by
+  simp [removePrefix, hasPrefix]
 
 /-- A matching literal suffix is removed by `${NAME%pat}`. -/
 theorem removeSuffix_of_hasPrefix {pat value : List UInt8}
     (h : hasPrefix pat.reverse value.reverse = true) :
-    removeSuffix false pat value = value.take (value.length - pat.length) := by
-  cases he : pat.isEmpty with
-  | true => simp [List.isEmpty_iff] at he; subst he; simp [removeSuffix, h]
-  | false => simp [removeSuffix, he, h]
+    removeSuffix pat value = value.take (value.length - pat.length) := by
+  simp [removeSuffix, h]
 
 /-- A non-matching literal suffix leaves the value unchanged. -/
 theorem removeSuffix_of_not_hasPrefix {pat value : List UInt8}
     (h : hasPrefix pat.reverse value.reverse = false) :
-    removeSuffix false pat value = value := by
+    removeSuffix pat value = value := by
   simp [removeSuffix, h]
 
 /-- An empty pattern removes nothing. -/
 theorem removeSuffix_empty (value : List UInt8) :
-    removeSuffix false [] value = value := by
-  simp [removeSuffix]
+    removeSuffix [] value = value := by
+  simp [removeSuffix, hasPrefix]
 
 /-- A match at the head replaces the head with the replacement. -/
 theorem replaceFirst_of_hasPrefix {pat repl value : List UInt8} (hne : pat ≠ [])
@@ -595,8 +538,8 @@ theorem expandRemove_of_literal {env : Env} {n v : String}
     (hparts : literalPartsOk pattern = true) :
     expandRemove env (.variable n.toUTF8 none) side longest pattern =
       some (match side with
-        | .start => removePrefix longest pat v.toUTF8.toList
-        | .finish => removeSuffix longest pat v.toUTF8.toList) := by
+        | .start => removePrefix pat v.toUTF8.toList
+        | .finish => removeSuffix pat v.toUTF8.toList) := by
   have hempty : pat.isEmpty = false := by
     cases he : pat.isEmpty with
     | false => rfl
@@ -612,7 +555,7 @@ theorem expandReplace_of_literal {env : Env} {n v : String}
     (hl : pat ≠ [] ∧ literalBytesOk pat = true)
     (hparts : literalPartsOk pattern = true)
     (hr : ∀ replParts, replacement = some replParts →
-      ∃ repl, expandParts env replParts = some repl ∧ literalBytesOk repl = true ∧
+      ∃ repl, expandParts env replParts = some repl ∧ replacementBytesOk repl = true ∧
         literalPartsOk replParts = true) :
     (∃ repl, expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
       some (replaceMode mode pat repl v.toUTF8.toList)) ∨

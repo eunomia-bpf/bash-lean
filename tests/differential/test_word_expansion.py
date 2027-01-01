@@ -85,6 +85,16 @@ PATTERN_CASES = [
     ("banana", "${X/a/A}", "bAnana"),
     ("banana", "${X//a/A}", "bAnAnA"),
     ("banana", "${X//an/X}", "bXXa"),
+    ("hellohello", "${X##hello}", "hello"),
+    ("hellohello", "${X%%hello}", "hello"),
+    ("hh", "${X##h}", "h"),
+    ("oo", "${X%%o}", "o"),
+    ("a#a%a", "${X//#a/x}", "ax%a"),
+    ("a#a%a", "${X//%a/x}", "a#ax"),
+    ("a#a%a", "${X/#%a/x}", "a#a%a"),
+    ("a#a%a", "${X/#a/x}", "x#a%a"),
+    ("a#a%a", "${X/%a/x}", "a#a%x"),
+    ("a&b", "${X/&/x}", "axb"),
     ("hello", "${X#*}", "hello"),  # glob: not part of the static fragment
 ]
 
@@ -108,6 +118,10 @@ class WordExpansionPatterns(unittest.TestCase):
         # assert ``none`` for ``.star`` patterns, which is the fail-closed
         # boundary, not a value difference.
         self.assertEqual(bash_pattern("hello", "${X#*}"), "hello")
+
+    def test_ampersand_replacement_is_not_static(self):
+        # Bash 5.2 replaces an unquoted ``&`` with the matched text.
+        self.assertEqual(bash_pattern("hello", "${X/h/&&}"), "hhello")
 
     def test_quoted_and_empty_patterns_are_not_static(self):
         # Quoted pattern pieces keep their quotes in Bash and match the
