@@ -29,8 +29,15 @@ those documents to the queue. A missing span rules out success.
 When each requested span identifies an unambiguous document in the table,
 `enqueueHereDocs_replay` gives the corresponding sequence directly.
 Delimiter text may repeat and other scopes may contribute table entries.
-These results do not prove that the first pass always builds such a table
-or that scanning a body produces the intended expansions.
+
+During replay, `drain_replay` proves that draining clears the queue and
+sets the cursor to the end of the last queued terminator, or to the end
+of that document's body if the terminator is absent. An empty queue
+preserves the position. `drain_after_replay` connects this boundary to
+the last document returned by a successful nonempty replay, even with
+preexisting pending entries. These results do not prove that the first
+pass builds a correct table, that arbitrary spans are in bounds, or that
+scanning a body produces the intended expansions.
 
 Backslash-newline can split a keyword, operator or name. The lexer joins the
 token for recognition while keeping its physical span. A balanced parameter

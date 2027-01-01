@@ -278,4 +278,43 @@ theorem enqueueHereDocs_replay {s : Cursor} {headers docs : List HereDoc}
   have found := find_unique_document (present d hd) (unique d hd)
   simpa using (Array.find?_eq_some_iff_append.mp found).2
 
+/-- Replay consumes the pending queue without reading bodies again. The
+last queued document sets the resume position, even at EOF without a
+terminator. An empty queue leaves the position unchanged. -/
+theorem drain_replay {s : Cursor} (read : ReadParts) (replay : s.replay = true) :
+    (drain read).run s = .ok ((), { s with
+      pending := #[]
+      pos := (s.pending.back?.map fun d =>
+        (d.terminator.map Span.stop).getD d.bodySpan.stop).getD s.pos }) := by
+  let stop (d : HereDoc) := (d.terminator.map Span.stop).getD d.bodySpan.stop
+  suffices loop : ∀ (docs : List HereDoc) (pos : Nat),
+      (drain read).run { s with pending := docs.toArray, pos } =
+        .ok ((), { s with pending := #[], pos := (docs.getLast?.map stop).getD pos }) by
+    simpa [stop] using loop s.pending.toList s.pos
+  intro docs
+  induction docs with
+  | nil => intro pos; rfl
+  | cons d ds ih =>
+    intro pos
+    have step : (drain read).run { s with pending := (d :: ds).toArray, pos } =
+        (drain read).run { s with pending := ds.toArray, pos := stop d } := by
+      simp only [drain, StateT.run_bind, StateT.run_get, StateT.run_modify, pure_bind,
+        List.forIn_toArray, List.forIn_cons, replay, ↓reduceIte, StateT.run_pure, stop]
+    rw [step, ih, List.getLast?_cons]
+    cases ds.getLast? <;> rfl
+
+/-- After replaying a nonempty sequence, draining at the newline resumes
+after the last resolved document, regardless of earlier pending entries. -/
+theorem drain_after_replay {s t : Cursor} {headers docs : List HereDoc} {last : HereDoc}
+    (read : ReadParts) (replay : s.replay = true)
+    (bound : (headers.mapM enqueueHereDoc).run s = .ok (docs, t))
+    (finalDoc : docs.getLast? = some last) (pos : Nat) :
+    (drain read).run { t with pos } = .ok ((), { s with
+      pending := #[]
+      pos := (last.terminator.map Span.stop).getD last.bodySpan.stop }) := by
+  obtain ⟨_, _, rfl⟩ := (enqueueHereDocs_replay_iff replay).mp bound
+  rw [drain_replay]
+  · simp [Array.back?_append, finalDoc]
+  · exact replay
+
 end BashLean.Parser

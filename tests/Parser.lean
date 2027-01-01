@@ -87,6 +87,19 @@ private def pairedHeaders :=
 #guard parses (pairedHeaders ++ "second:$v\nE\nfirst:$v\nE\n") fun s =>
   pairedBodies "second" "first" s && !pairedBodies "first" "second" s
 
+-- The last document sets the boundary of the input unit. At EOF the
+-- second body may have no terminator.
+#guard Id.run do
+  let unterminated := pairedHeaders ++ "first:$v\nE\nsecond:$v\n"
+  let src := unterminated ++ "E\n"
+  let .parsed s rest := parseNext {} (src ++ "next\n").toUTF8 | return false
+  let .parsed eof suffix := parseNext {} unterminated.toUTF8 | return false
+  let [cmd] := eof.body.commands | return false
+  let [_, b] := hereDocs cmd.value.immediateRedirections | return false
+  return s.source == src.toUTF8 && rest == "next\n".toUTF8 && pairedBodies "first" "second" s &&
+    eof.source == unterminated.toUTF8 && suffix.isEmpty && b.terminator.isNone &&
+    b.bodySpan.stop == unterminated.toUTF8.size && pairedBodies "first" "second" eof
+
 -- Replay uses the header span even with an existing queue and a table in
 -- a different order. The first match wins even if a later entry conflicts.
 #guard parses (pairedHeaders ++ "first:$v\nE\nsecond:$v\nE\n") fun s => Id.run do
@@ -97,6 +110,10 @@ private def pairedHeaders :=
       documents := #[b, a], pending := #[b] }
   let headers := [a, b].map fun d => { d with bodySpan := ⟨0, 0⟩ }
   let .ok (resolved, next) := (headers.mapM enqueueHereDoc).run c | return false
+  let skip := drain fun _ _ => unsupported "unexpected body scan"
+  let .ok ((), done) := skip.run next | return false
+  let .ok ((), empty) := skip.run { c with pending := #[] } | return false
+  let .ok ((), reversed) := skip.run { c with pending := #[b, a] } | return false
   let .error missing := (enqueueHereDoc a).run { c with documents := #[b] } | return false
   let .error late := (headers.mapM enqueueHereDoc).run { c with documents := #[a] }
     | return false
@@ -107,6 +124,8 @@ private def pairedHeaders :=
     | return false
   return resolved.map (·.bodySpan) == [a.bodySpan, b.bodySpan] &&
     next.pending.toList.map (·.bodySpan) == [b.bodySpan, a.bodySpan, b.bodySpan] &&
+    done.pending.isEmpty && done.pos == s.source.size && empty.pos == c.pos && c.pos < done.pos &&
+    some reversed.pos == a.terminator.map Span.stop && reversed.pos < done.pos &&
     missing.kind == .unsupported && late.kind == .unsupported && late.offset == c.pos &&
     late.message == "unresolved heredoc header" && a.bodySpan != b.bodySpan &&
     first.map (·.bodySpan) == [b.bodySpan, b.bodySpan] &&
