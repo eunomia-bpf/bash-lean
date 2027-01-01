@@ -118,11 +118,12 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [] (trWord .upper) == some []
 #guard staticWord? [] (trWord .lower) == some []
 #guard staticWord? [] (trWord .upperFirst) == some []
--- Latin-1 letters map; the Latin-1 non-letters do not.
-#guard staticWord? [("V", "é")] (trWord .upper) == some "É".toUTF8.toList
-#guard staticWord? [("V", "É")] (trWord .lower) == some "é".toUTF8.toList
-#guard staticWord? [("V", "÷")] (trWord .upper) == some "÷".toUTF8.toList
-#guard staticWord? [("V", "×")] (trWord .lower) == some "×".toUTF8.toList
+-- Non-ASCII values are locale-dependent, so every transform rejects them.
+#guard staticWord? [("V", "é")] (trWord .upper) == none
+#guard staticWord? [("V", "É")] (trWord .lower) == none
+#guard staticWord? [("V", "éabc")] (trWord .upperFirst) == none
+#guard staticWord? [("V", "é")] (trWord .quoted) == none
+#guard staticWord? [("V", "a\x01b")] (trWord .upper) == some "A\x01B".toUTF8.toList
 -- @Q: printable values take single quotes, with embedded quotes escaped.
 #guard staticWord? [("V", "abc")] (trWord .quoted) == some "'abc'".toUTF8.toList
 #guard staticWord? [("V", "")] (trWord .quoted) == some "''".toUTF8.toList
@@ -135,7 +136,10 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "a\tb")] (trWord .quoted) == some "$'a\\tb'".toUTF8.toList
 #guard staticWord? [("V", "a\x01b")] (trWord .quoted) == some "$'a\\001b'".toUTF8.toList
 #guard staticWord? [("V", "a\x7fb")] (trWord .quoted) == some "$'a\\177b'".toUTF8.toList
-#guard staticWord? [("V", "é")] (trWord .quoted) == some "$'\\303\\251'".toUTF8.toList
+-- A value that is exactly one single quote prints as `\'`, not `''\'''`.
+#guard staticWord? [("V", "'")] (trWord .quoted) == some "\\'".toUTF8.toList
+#guard staticWord? [("V", "''")] (trWord .quoted) == some "''\\'''\\'''".toUTF8.toList
+#guard staticWord? [("V", "a'")] (trWord .quoted) == some "'a'\\'''".toUTF8.toList
 -- Other transforms and non-variable parameters stay rejected.
 #guard staticWord? [("V", "abc")] (trWord .escaped) == none
 #guard staticWord? [("V", "abc")] (trWord .promptString) == none

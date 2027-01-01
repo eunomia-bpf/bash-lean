@@ -380,10 +380,12 @@ if __name__ == "__main__":
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
 # ${V@Q}. ``None`` means V is unset. The expected values are the ones the
 # ``trWord`` guards in tests/Redirection.lean assert for the same inputs.
-# @Q is byte-wise in the C locale: printable ASCII (32-126) takes single
-# quotes, any other byte takes $'…' with named escapes and three-digit
-# octal escapes. The UTF-8 locale instead treats multibyte characters as
-# printable, so that case is pinned separately below under LC_ALL=C.
+# The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
+# value depends on the locale, so those guards assert ``none`` and are
+# not in this table. @Q on ASCII is locale-independent: printable ASCII
+# (32-126) takes single quotes, any other byte takes $'…' with named
+# escapes and three-digit octal escapes, and a lone single quote is the
+# exception, printed as ``\'``.
 TRANSFORM_CASES = [
     ("hello World", "U", "HELLO WORLD"),
     ("MiXeD 123 !", "L", "mixed 123 !"),
@@ -393,10 +395,7 @@ TRANSFORM_CASES = [
     (None, "U", ""),
     (None, "L", ""),
     (None, "u", ""),
-    ("é", "U", "É"),
-    ("É", "L", "é"),
-    ("÷", "U", "÷"),
-    ("×", "L", "×"),
+    ("a\x01b", "U", "A\x01B"),
     ("abc", "Q", "'abc'"),
     ("", "Q", "''"),
     ("a b", "Q", "'a b'"),
@@ -407,15 +406,15 @@ TRANSFORM_CASES = [
     ("a\tb", "Q", "$'a\\tb'"),
     ("a\x01b", "Q", "$'a\\001b'"),
     ("a\x7fb", "Q", "$'a\\177b'"),
-    ("é", "Q", "'é'"),
+    ("'", "Q", "\\'"),
+    ("''", "Q", "''\\'''\\'''"),
+    ("a'", "Q", "'a'\\'''"),
 ]
 
 
 def bash_transform(value, transform, locale="C.UTF-8"):
     # Build V from octal bytes so control/high bytes survive the round
-    # trip, and pin the locale: @Q treats multibyte characters as
-    # printable only in a UTF-8 locale, while the Lean quoter is
-    # byte-wise.
+    # trip.
     if value is None:
         prefix = "unset V\n"
     else:
@@ -436,8 +435,13 @@ class WordExpansionTransforms(unittest.TestCase):
             with self.subTest(value=value, transform=transform):
                 self.assertEqual(bash_transform(value, transform), expected)
 
-    def test_quote_high_byte_in_c_locale(self):
-        # Byte-wise quoting: a UTF-8 é is two non-printable bytes in the
-        # C locale, matching the Lean `quoteBytes` guard.
+    def test_non_ascii_is_locale_dependent(self):
+        # The Lean fragment rejects non-ASCII values outright, because
+        # Bash's answer changes with the locale: é uppercases only in a
+        # UTF-8 locale, and @Q prints it as a multibyte character there
+        # but as two octal escapes in the C locale.
+        self.assertEqual(bash_transform("é", "U", locale="C"), "é")
+        self.assertEqual(bash_transform("é", "U", locale="C.UTF-8"), "É")
         self.assertEqual(bash_transform("é", "Q", locale="C"),
                          "$'\\303\\251'")
+        self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")
