@@ -104,6 +104,50 @@ def redirectOrder (fileFirst : Bool) : Test := do
   call (.close 0)
   expect (.syscall (.write 1 [2])) (.error .EPIPE)
 
+-- Distinct images can have the same name. Lookup must skip a non-executable
+-- file, but cannot skip an earlier executable just because another also loads.
+#guard passes do
+  call (.mkdir "a")
+  call (.mkdir "b")
+  call (.open "a/tool" rw) (.okFd 0)
+  call (.write 0 [65]) (.okNat 1)
+  call (.open "b/tool" rw) (.okFd 1)
+  call (.write 1 [66]) (.okNat 1)
+  call (.close 0)
+  call (.close 1)
+  let env := [("PATH", "a:b")]
+  guard ((← get).pathLookup env "tool" == none)
+  call (.chmod "b/tool" 0o755)
+  let b : ImageIdentity := ⟨4, [66]⟩
+  guard ((← get).pathLookup env "tool" == some ("b/tool", b))
+  call (.chmod "a/tool" 0o755)
+  let a : ImageIdentity := ⟨3, [65]⟩
+  let w ← get
+  guard (w.pathLookup env "tool" == some ("a/tool", a))
+  guard (w.pathLookup [("PATH", "b:a")] "tool" == some ("b/tool", b))
+  guard (w.pathLookup env "b/tool" == some ("b/tool", b))
+  guard (w.pathLookup env "./tool" == none)
+  call (.symlink "b/tool" "tool")
+  let current ← get
+  guard (current.pathLookup [("PATH", "missing::a")] "tool" == some ("tool", b))
+  guard (current.pathLookup [("PATH", "")] "tool" == some ("tool", b))
+  guard (current.pathLookup [("HOME", "/")] "tool" == none)
+  guard (current.pathLookup env "./tool" == some ("./tool", b))
+  let child := [("PATH", "a")]
+  expect (.execve "tool" ["arg"] child) (.ok b)
+  -- Changing permissions invalidates the earlier lookup.
+  call (.chmod "b/tool" 0o644)
+  expect (.execve "tool" ["arg"] child) (.error .EACCES)
+
+-- The selection alone suffices to obtain the post-load properties.
+example {w : World} {search env : Env} {cmd path : String} {id : ImageIdentity}
+    (hit : w.pathLookup search cmd = some (path, id)) (argv : List String) :
+    ∃ events w', OS.step w (.execve path argv env) (.ok id) events w' ∧
+      w'.image = some id ∧ w'.argv = argv ∧ w'.environ = env := by
+  obtain ⟨w', load⟩ := OS.execve_of_pathLookup hit argv env
+  obtain ⟨_, image, args, installed, _⟩ := OS.execve_loaded load
+  exact ⟨_, w', load, image, args, installed⟩
+
 -- Use the same inode for PATH, symlink and direct loads. Failed execve
 -- preserves CLOEXEC fds. A successful load replaces only the caller.
 #guard passes do

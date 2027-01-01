@@ -91,6 +91,14 @@ target directory even when more path components follow.
   non-empty `/`-separated components of a directory path.
 - `World.hasExec`, `World.pathLookup` — `PATH` searched left to right for an
   executable regular file.
+- `World.pathLookup_of_slash` — names containing `/` use only the supplied
+  path, including on failure. For other names, `World.pathLookup_eq_some_iff`
+  splits `pathDirs` at the selected component. Every earlier probe fails,
+  and the selected path yields exactly the returned inode and bytes.
+  `World.pathLookup_eq_none_iff` characterizes failure of every component.
+  Empty components search the current directory. An absent `PATH` supplies
+  no components in this model. Lookup does not classify failures by errno
+  or model Bash's command hash table.
 
 ### Image contracts and refinement
 
@@ -107,6 +115,10 @@ partial startup traces and prefixes admitted by the loaded image.
 - `OS.syscall_refines` relates ordinary results to `StepPosix` under explicit
   non-pipe and non-process premises. `OS.fork_shares` preserves the shared
   descriptions. `OS.execve_failed` preserves the world on load error.
+- `OS.execve_of_pathLookup` turns a successful lookup into an `OS.step`
+  loading that image in the same world, for any arguments and new environment.
+  This step can be used directly with `OS.execve_loaded` and `OS.execve_cloexec`.
+  Changing permissions between lookup and load can invalidate the result.
 - `OS.execve_cloexec` lifts descriptor removal and retention for tables with
   unique keys. `OS.startup_no_hijack` applies the captured precondition to
   the **loaded** world and covers every initial segment of its startup events.

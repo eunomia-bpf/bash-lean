@@ -60,6 +60,15 @@ theorem OS.execve_failed {w w' : World} {path : String} {argv : List String}
   obtain ⟨rfl, rfl, rfl⟩ := hs
   exact ⟨rfl, rfl⟩
 
+/-- In the same world, lookup supplies a successful load of this exact
+image. The environment installed by execve may differ from the search environment. -/
+theorem OS.execve_of_pathLookup {w : World} {searchEnv : Env} {cmd path : String}
+    {id : ImageIdentity} (hit : w.pathLookup searchEnv cmd = some (path, id))
+    (argv : List String) (env : Env) :
+    ∃ w', OS.step w (.execve path argv env) (.ok id)
+      [.execve w.pid path argv env (.ok id)] w' := by
+  simp [OS.step, OS.run, observe, World.execve, World.executable_of_pathLookup hit]
+
 theorem OS.execve_loaded {w w' : World} {path : String} {argv : List String}
     {env : Env} {id : ImageIdentity} {events : List Event}
     (hs : OS.step w (.execve path argv env) (.ok id) events w') :
