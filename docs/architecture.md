@@ -15,8 +15,8 @@ the Linux OS/`libc` execution environment.
    `LD_PRELOAD`/`BASH_ENV` world counterexamples.  See `docs/os-libc-model.md`.
 3. **Syntax (`BashLean/Syntax/`)** — structured POSIX 2024 and GNU Bash 5.2
    words, command lists, redirections and compound commands with byte spans.
-4. **Parser (`BashLean/Parser/`, planned)** — lexer and parser with property
-   tests and theorems.
+4. **Parser (`BashLean/Parser/`)** — incremental command parsing, word modes,
+   alias context, deferred heredocs and [syntax coverage](parser.md).
 5. **Semantics (`BashLean/Semantics/`, planned)** — executable expansion,
    redirections, builtins, control flow, and external-command interface,
    exposed via `bashlean-eval`.
@@ -42,6 +42,11 @@ audit.
 | `BashLean.OS.Precondition` | `LiveEnvSnapshot`, world `Ready`, `checkEnvPrecondition`, `evalOS`/`evalWorldOS` |
 | `BashLean.Syntax.Ast` | `Script`, `CommandList`, `Command`, `Word`, `Redirection` and `HereDoc` |
 | `BashLean.Syntax.Properties` | Source recovery, stage counts and ordered redirection projections |
+| `BashLean.Parser.Lexer` | Byte cursor, token boundaries, alias ranges and diagnostics |
+| `BashLean.Parser.Words` | Word modes and structured substitutions |
+| `BashLean.Parser.Redirect` | Descriptor operators and queued heredoc bodies |
+| `BashLean.Parser.Command` | Simple commands, conditionals, compound forms and functions |
+| `BashLean.Parser.Parser` | Lists, pipelines, public entry points and source recovery |
 
 ## Syntax and source positions
 

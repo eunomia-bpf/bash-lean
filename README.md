@@ -11,6 +11,12 @@
 3. **Executable Operational Semantics (`BashLean/Semantics/`)**: Executable small-step/big-step semantics for shell expansion, redirections, builtins, subshells, exit codes, and external-command interface, exported via `bashlean-eval` for direct differential testing against GNU Bash 5.2 and real-world shell corpora.
 4. **Effect-Abstraction & Proof Interface (`BashLean/Proofs/`)**: Reusable soundness theorems and axiom-audited proof interfaces (`BashLean.lean` compile-time meta-audit, `bashlean-axioms`, and negative selftest) designed for downstream verification frameworks such as [`proofbox`](https://github.com/eunomia-bpf/proofbox).
 
+## Parse shell input
+
+Build with `lake build` and run `.lake/build/bin/bashlean-parse FILE` or pipe
+the input to the executable. See [the parser interface and corpus report](docs/parser.md)
+for the Lean entry points, syntax comparison with Bash and current limits.
+
 ## Trust Base & Verification Discipline
 
 - Zero external Lake dependencies (`"packages": []`), zero Mathlib.
