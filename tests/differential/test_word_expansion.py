@@ -65,5 +65,40 @@ class WordExpansionDefaults(unittest.TestCase):
         self.assertIn("boom", proc.stderr)
 
 
+# Substring cases: (initial value of V, offset, length-or-None, expected).
+# ``None`` value means V is unset; ``None`` length means no ``:length``.
+SUBSTRING_CASES = [
+    ("hello", "1", "3", "ell"),
+    ("hello", "2", None, "llo"),
+    ("hello", " -2", None, "lo"),
+    ("hello", "0", "99", "hello"),
+    ("hello", "99", None, ""),
+    ("hello", "1", " -1", "ell"),
+    ("hello", "1", "0", ""),
+    ("hello", " +1", "2", "el"),
+    (None, "1", None, ""),
+    ("hello", " -99", None, ""),
+    ("hello", "1", " -4", ""),
+]
+
+
+def bash_substring(value, offset, length):
+    prefix = "unset V\n" if value is None else f"V={value!r}\n"
+    expr = f"${{V:{offset}" + (f":{length}" if length is not None else "") + "}"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k != "V"})
+    return proc.stdout
+
+
+class WordExpansionSubstring(unittest.TestCase):
+    def test_substring_matches_lean_guards(self):
+        for value, offset, length, expected in SUBSTRING_CASES:
+            with self.subTest(value=value, offset=offset, length=length):
+                self.assertEqual(bash_substring(value, offset, length), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -107,6 +107,29 @@ def hereBytes (src : String) : Option (List UInt8) := do
 #guard staticWord? [("V", "x")] (dfltWord .assignDefault false [.literal "dflt".toUTF8]) == none
 #guard staticWord? [] (dfltWord .errorIfUnset true [.literal "boom".toUTF8]) == none
 #guard staticWord? [("V", "x")] (dfltWord .errorIfUnset false [.literal "boom".toUTF8]) == none
+-- Substring: `${V:offset[:length]}` with decimal-literal bounds. Negative
+-- offsets count back from the end, negative lengths end before the end.
+def subWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
+    (.substring offset length))]⟩
+
+def numWord (s : String) : List WordPart := [.literal s.toUTF8]
+
+#guard staticWord? [("V", "hello")] (subWord (numWord "1") (some (numWord "3"))) == some "ell".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (numWord "2") none) == some "llo".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (numWord "-2") none) == some "lo".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (numWord "0") (some (numWord "99"))) == some "hello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (numWord "99") none) == some []
+#guard staticWord? [("V", "hello")] (subWord (numWord "1") (some (numWord "-1"))) == some "ell".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (numWord "1") (some (numWord "0"))) == some []
+#guard staticWord? [("V", "hello")] (subWord (numWord "+1") (some (numWord "2"))) == some "el".toUTF8.toList
+#guard staticWord? [] (subWord (numWord "1") none) == some []
+#guard staticWord? [("V", "hello")] (subWord (numWord "1x") none) == none
+#guard staticWord? [("V", "hello")] (subWord [] none) == none
+#guard staticWord? [("V", "hello")] (subWord (numWord " -99") none) == some []
+#guard staticWord? [("V", "hello")] (subWord (numWord "2") (some (numWord " -99"))) == none
+#guard staticWord? [("V", "hello")] (subWord (numWord "1") (some (numWord " -5"))) == none
+#guard staticWord? [("V", "hello")] (subWord (numWord "1") (some (numWord " -4"))) == some []
 -- Non-variable parameters and indirect expansions stay rejected.
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
     (.defaulting .useDefault true [.literal "dflt".toUTF8]))]⟩ == none
