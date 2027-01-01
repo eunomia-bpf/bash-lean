@@ -29,6 +29,27 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
   return file.span.read? s.source == some ">/dev/null".toUTF8 &&
     dup.span.read? s.source == some "2>&1".toUTF8 && rhs.span.read? s.source == some "cat".toUTF8
 
+-- Adjoining operators preserve the order of descriptor side effects.
+#guard parses "x 2>&1>f; x >f 2>&1\n" fun s => Id.run do
+  let [a, b] := s.body.commands | return false
+  let [dup, file] := a.value.immediateRedirections | return false
+  let [file', dup'] := b.value.immediateRedirections | return false
+  let .dup .output (.copy 1) := dup.op | return false
+  let .file .write _ := file.op | return false
+  return dup.source == .number 2 && dup.span.read? s.source == some "2>&1".toUTF8 &&
+    file.span.read? s.source == some ">f".toUTF8 &&
+    file'.span.read? s.source == file.span.read? s.source &&
+    dup'.span.read? s.source == dup.span.read? s.source
+
+#guard parses "x {fd}<>in 3<&0- 2>&-4>>log &>>out <<<\"$v\"\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [rw, m, c, a, b, h] := cmd.value.immediateRedirections | return false
+  let [.file .readWrite _, .dup .input (.move 0), .dup .output .close, .file .append _,
+    .both true _, .hereString ⟨_, [.doubleQuoted [.parameter (.bare _)]]⟩] :=
+    [rw.op, m.op, c.op, a.op, b.op, h.op] | return false
+  return rw.source == .variable "fd".toUTF8 && m.source == .number 3 &&
+    c.source == .number 2 && a.source == .number 4
+
 -- Oils here-doc.test.sh, multiple descriptors and deferred bodies
 #guard parses "read_from_fd.py 0 3 <<EOF 3<<EOF3\nfd0\nEOF\nfd3\nEOF3\n" fun s => Id.run do
   let [cmd] := s.body.commands | return false
@@ -148,6 +169,8 @@ def issue (src : String) : Option Problem :=
 
 #guard issue "foo() {" == some .incomplete
 #guard issue "foo(ls)" == some .error
+#guard issue "x >2>f" == some .error
+#guard issue "x >&>f" == some .error
 
 -- Oils parse-errors.test.sh and GNU cond.tests. Unselected branches
 -- can contain a substitution that would fail at expansion time.

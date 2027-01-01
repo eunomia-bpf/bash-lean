@@ -111,23 +111,33 @@ def linebreak (read : ReadParts) : P Unit := do
     drain read
     spaces
 
-private def dupTarget (w : Word) : DupTarget Word :=
-  match w.parts with
-  | [.literal b] => Id.run do
-    let some str := String.fromUTF8? b | return .word w
-    if str == "-" then return .close
-    if let some n := str.toNat? then return .copy n
-    if str.endsWith "-" then
-      if let some n := (str.dropEnd 1).toString.toNat? then return .move n
-    return .word w
-  | _ => .word w
+private def dupTarget (w : Word) : DupTarget Word := Id.run do
+  let mut bytes := ByteArray.empty
+  for part in w.parts do
+    match part with
+    | .literal b => bytes := bytes ++ b
+    | .continuation => continue
+    | _ => return .word w
+  let some str := String.fromUTF8? bytes | return .word w
+  if let some n := str.toNat? then return .copy n
+  if str.endsWith "-" then
+    if let some n := (str.dropEnd 1).toString.toNat? then return .move n
+  return .word w
 
 def redirect? (read : ReadParts) : P (Option Redirection) := do
   let s ← get
   let some (fd, op, len) := s.redir? | return none
   advance len
   spaces
-  if (← get).redir?.isSome then syntaxError "missing redirection operand"
+  -- After a duplication operator, a number belongs to that operator
+  -- even if immediately followed by another redirect, as in 2>&1>file.
+  let dup := op == ">&" || op == "<&"
+  if dup && (← peek) == '-' then
+    advance
+    let dir := if op == ">&" then Direction.output else .input
+    return some ⟨← spanFrom s.pos, fd, .dup dir .close⟩
+  if !(dup && (← peek).isDigit) && (← get).redir?.isSome then
+    syntaxError "missing redirection operand"
   let value ← if op == "<<" || op == "<<-" then
       RedirOpF.hereDoc <$> hereHeader read (op == "<<-")
     else do
