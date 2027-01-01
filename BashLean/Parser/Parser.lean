@@ -93,7 +93,7 @@ inductive ParseResult where
 /-- Reuse the same grammar to attach deferred documents once their ranges
 are known. The common case without heredocs needs only the first traversal. -/
 private def parseInput (ctx : ParseCtx) (src : ByteArray) (oneLine : Bool) :
-    Except Diagnostic (Script × ByteArray) := do
+    Except Diagnostic (CommandList × Cursor) := do
   let initial : Cursor := { ctx, src }
   let run := lists ctx.maxDepth [] oneLine
   let (body, s) ← run.run initial
@@ -101,45 +101,61 @@ private def parseInput (ctx : ParseCtx) (src : ByteArray) (oneLine : Bool) :
     else run.run { initial with documents := s.documents, replay := true }
   if s.pos > s.src.size || (!oneLine && !s.done) then
     throw ⟨.error, s.pos, "invalid input boundary"⟩
-  return (⟨s.src.extract 0 s.pos, body⟩, s.src.extract s.pos s.src.size)
+  return (body, s)
 
-private def checked (result : Except Diagnostic (Script × ByteArray)) : ParseResult :=
-  match result with
-  | .error e => .failed e
-  | .ok (script, rest) =>
-    if script.fragments?.isSome then .parsed script rest
-    else .failed ⟨.error, 0, "invalid command spans"⟩
+private def checked (script : Script) (rest : ByteArray) : ParseResult :=
+  if script.fragments?.isSome then .parsed script rest
+  else .failed ⟨.error, 0, "invalid command spans"⟩
 
 /-- Consume one complete input unit. The next call may change the alias
 environment and parser modes before scanning the returned suffix. -/
 def parseNext (ctx : ParseCtx) (src : ByteArray) : ParseResult :=
-  checked (parseInput ctx src true)
+  match parseInput ctx src true with
+  | .error e => .failed e
+  | .ok (body, c) =>
+    let b := if ctx.aliases.isEmpty then src else c.src
+    checked ⟨b.extract 0 c.pos, body⟩ (b.extract c.pos b.size)
 
 /-- Parse the full buffer under a fixed context, without running commands. -/
 def parseScript (ctx : ParseCtx) (src : ByteArray) : ParseResult :=
-  checked (parseInput ctx src false)
+  match parseInput ctx src false with
+  | .error e => .failed e
+  | .ok (body, c) =>
+    checked ⟨if ctx.aliases.isEmpty then src else c.src, body⟩ ByteArray.empty
 
-private theorem checked_lossless {result : Except Diagnostic (Script × ByteArray)}
-    {s : Script} {rest : ByteArray} (h : checked result = .parsed s rest) :
+private theorem checked_lossless {input s : Script} {suffixBytes rest : ByteArray}
+    (h : checked input suffixBytes = .parsed s rest) :
+    s = input ∧ rest = suffixBytes ∧
     ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = s.source := by
   unfold checked at h
   split at h
+  · rename_i hsome
+    cases h
+    obtain ⟨fs, hf⟩ := Option.isSome_iff_exists.mp hsome
+    exact ⟨rfl, rfl, fs, input.fragments_lossless fs hf⟩
   · cases h
-  · split at h
-    · rename_i hsome
-      cases h
-      obtain ⟨fs, hf⟩ := Option.isSome_iff_exists.mp hsome
-      exact ⟨fs, s.fragments_lossless fs hf⟩
-    · cases h
 
-theorem parseNext_lossless {ctx : ParseCtx} {src : ByteArray}
+/-- Without alias rewriting, the fragments and unconsumed bytes recover the
+entire original input, including trivia and deferred documents. -/
+theorem parseNext_lossless {ctx : ParseCtx} {src : ByteArray} (ha : ctx.aliases = [])
     {s : Script} {rest : ByteArray} (h : parseNext ctx src = .parsed s rest) :
-    ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = s.source :=
-  checked_lossless h
+    ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs ++ rest = src := by
+  unfold parseNext at h
+  split at h
+  · cases h
+  · obtain ⟨rfl, rfl, fs, nodes, bytes⟩ := checked_lossless h
+    refine ⟨fs, nodes, ?_⟩
+    rw [bytes]
+    simp [ha, ByteArray.extract_zero_max_size]
 
-theorem parseScript_lossless {ctx : ParseCtx} {src : ByteArray}
+theorem parseScript_lossless {ctx : ParseCtx} {src : ByteArray} (ha : ctx.aliases = [])
     {s : Script} {rest : ByteArray} (h : parseScript ctx src = .parsed s rest) :
-    ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = s.source :=
-  checked_lossless h
+    rest = ByteArray.empty ∧
+    ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = src := by
+  unfold parseScript at h
+  split at h
+  · cases h
+  · obtain ⟨rfl, rfl, fs, nodes, bytes⟩ := checked_lossless h
+    exact ⟨rfl, fs, nodes, by simpa [ha] using bytes⟩
 
 end BashLean.Parser
