@@ -1,4 +1,4 @@
-import BashLean.OS.Refinement
+import BashLean.OS.PipeInstall
 
 /-! Exercise the public request boundary, including errors and observations. -/
 
@@ -284,6 +284,37 @@ example {w : World} {s : LiveEnvSnapshot} {p : Policy} {cmd path : String}
 #guard Id.run do
   let (r, trace, _) := OS.run {} (.syscall (.read 7 8))
   return r == .error .EBADF && trace == [.syscall 1 (.read 7 8) (.error .EBADF)]
+
+-- `makePipe` installs two distinct ends on a fresh inode, with the
+-- requested flags, and a missing process fails with EBADF.
+example {w : World} {p : ProcState} (hp : w.fs.procs.get w.pid = some p)
+    (clo nb : Bool) :
+    ∃ (after : World) (readFd writeFd : Fd),
+      w.makePipe clo nb = (.ok (readFd, writeFd), after) ∧
+      readFd ≠ writeFd ∧
+      after.pipes.get w.fs.nextIno =
+        some { reader := w.fs.nextOfd, writer := w.fs.nextOfd + 1,
+               buffer := [] } ∧
+      after.fdEntry readFd = some ⟨w.fs.nextOfd, clo⟩ ∧
+      after.fdEntry writeFd = some ⟨w.fs.nextOfd + 1, clo⟩ ∧
+      after.fs.openFiles.get w.fs.nextOfd =
+        some { ino := w.fs.nextIno, offset := 0, canRead := true,
+               canWrite := false, append := false, nonblock := nb } ∧
+      after.fs.openFiles.get (w.fs.nextOfd + 1) =
+        some { ino := w.fs.nextIno, offset := 0, canRead := false,
+               canWrite := true, append := false, nonblock := nb } := by
+  obtain ⟨after, readFd, writeFd, heq, hne, _, _, _, _, hpipe, _, _, _, hfiles,
+    hread, hwrite, _, _, _, _⟩ := World.makePipe_eq clo nb hp
+  refine ⟨after, readFd, writeFd, heq, hne, hpipe, hread, hwrite, ?_, ?_⟩
+  · rw [hfiles]
+    have hne' : w.fs.nextOfd ≠ w.fs.nextOfd + 1 := by omega
+    rw [AssocMap.get_set_ne _ _ hne']
+    exact AssocMap.get_set_eq _ _ _
+  · rw [hfiles]; exact AssocMap.get_set_eq _ _ _
+
+example {w : World} (h : w.fs.procs.get w.pid = none) :
+    w.makePipe true true = (.error .EBADF, w) :=
+  World.makePipe_missing true true h
 
 -- A supplied contract can reject the same prefix an unknown image permits.
 example (id : ImageIdentity) (w : World) :
