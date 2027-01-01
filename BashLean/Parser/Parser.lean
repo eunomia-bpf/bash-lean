@@ -24,7 +24,7 @@ def pipeline (parse : ReadList) (read : ReadParts) : P Pipeline := do
     spaces
     let k ← token
     if k != "|" && k != "|&" then break
-    advance k.utf8ByteSize
+    requireToken k
     linebreak read
     rest := rest.push (if k == "|" then PipeOp.stdout else .stdoutAndStderr, ← command parse read)
   return .commands flags.toList first rest.toList
@@ -36,7 +36,7 @@ def andOr (parse : ReadList) (read : ReadParts) : P AndOr := do
     spaces
     let k ← token
     if k != "&&" && k != "||" then break
-    advance 2
+    requireToken k
     linebreak read
     rest := rest.push (if k == "&&" then LogicOp.andThen else .orElse, ← pipeline parse read)
   return ⟨first, rest.toList⟩

@@ -108,34 +108,72 @@ def spaces : P Unit := do
 
 def redirOps := ["&>>", "<<<", "<<-", "&>", "<<", ">>", "<&", ">&", ">|", "<>", "<", ">"]
 
+/-- Backslash-newline disappears before unquoted token recognition. Keep
+the physical position so that spans still address the original buffer. -/
+def Cursor.skipContinuations (s : Cursor) : Cursor := Id.run do
+  let mut t := s
+  for _ in [s.pos:s.src.size] do
+    if t.char != '\\' || t.char 1 != '\n' then break
+    t := { t with pos := t.pos + 2 }
+  return t
+
+def Cursor.nextJoined (s : Cursor) : Cursor :=
+  Cursor.skipContinuations { s with pos := s.pos + 1 }
+
+def Cursor.joinedEnd? (s : Cursor) (str : String) : Option Nat := Id.run do
+  let b := str.toUTF8
+  let mut t := s
+  for i in [:b.size] do
+    if i > 0 then t := t.skipContinuations
+    if t.src[t.pos]? != some b[i]! then return none
+    t := { t with pos := t.pos + 1 }
+  return some t.pos
+
+def Cursor.scanJoined (s : Cursor) (test : Char → Bool) : ByteArray × Cursor := Id.run do
+  let mut t := s
+  let mut bytes := ByteArray.empty
+  for _ in [s.pos:s.src.size] do
+    if t.done || !test t.char then break
+    bytes := bytes.push t.src[t.pos]!
+    t := t.nextJoined
+  return (bytes, t)
+
+def takeJoinedWhile (test : Char → Bool) : P ByteArray := do
+  let (bytes, t) := (← get).scanJoined test
+  set t
+  return bytes
+
+def eatJoined (str : String) : P Bool := do
+  let some pos := (← get).joinedEnd? str | return false
+  modify fun s => { s with pos }
+  return true
+
 def Cursor.processStart (s : Cursor) :=
-  (s.char == '<' || s.char == '>') && s.char 1 == '(' && !s.ctx.posix
+  (s.char == '<' || s.char == '>') && !s.ctx.posix && s.nextJoined.char == '('
 
 def Cursor.operator (s : Cursor) : Option String := Id.run do
   if s.done || s.processStart then return none
   if s.backtick && s.char == '`' then return some "`"
   if !metaChar s.char then return none
   return (redirOps ++ [";;&", ";;", ";&", "&&", "||", "|&", ";", "&", "|", "(", ")", "\n"]).find?
-    s.starts
+    fun op => (s.joinedEnd? op).isSome
 
 /-- A keyword must be a whole, unquoted token. Empty denotes EOF and the
 sentinel denotes a word with non-keyword spelling. -/
 def Cursor.token (s : Cursor) : String := Id.run do
   if s.done then return ""
   if let some op := s.operator then return op
-  let mut t := s
-  for _ in [s.pos:s.src.size] do
-    if t.processStart then return "<word>"
-    if boundary t then break
-    if "'\"\\$`".contains t.char then return "<word>"
-    t := { t with pos := t.pos + 1 }
-  return (String.fromUTF8? (s.src.extract s.pos t.pos)).getD "<word>"
+  let (bytes, t) := s.scanJoined fun c => !blank c && !metaChar c && !"'\"\\$`".contains c
+  if t.processStart || !boundary t then return "<word>"
+  return (String.fromUTF8? bytes).getD "<word>"
 
 def token : P String := return (← get).token
 
 def accept (k : String) : P Bool := do
-  if (← token) != k then return false
-  advance k.utf8ByteSize
+  let s ← get
+  let some pos := s.joinedEnd? k | return false
+  if s.token != k then return false
+  set { s with pos }
   return true
 
 def requireToken (k : String) : P Unit := do
@@ -149,20 +187,18 @@ def Cursor.redir? (s : Cursor) : Option (FdSource × String × Nat) := Id.run do
     for _ in [s.pos:s.src.size] do
       if !t.char.isDigit then break
       n := n * 10 + t.char.toNat - '0'.toNat
-      t := { t with pos := t.pos + 1 }
+      t := t.nextJoined
     fd := .number n
-  else if s.char == '{' && nameStart (s.char 1) then
-    t := { t with pos := t.pos + 1 }
-    for _ in [t.pos:t.src.size] do
-      if !nameChar t.char then break
-      t := { t with pos := t.pos + 1 }
-    if t.char != '}' then return none
-    fd := .variable (s.src.extract (s.pos + 1) t.pos)
-    t := { t with pos := t.pos + 1 }
+  else if s.char == '{' && nameStart s.nextJoined.char then
+    let (name, u) := s.nextJoined.scanJoined nameChar
+    if u.char != '}' then return none
+    fd := .variable name
+    t := u.nextJoined
   if t.pos != s.pos && t.char == '&' then return none
   let some op := t.operator | return none
   if !redirOps.contains op then return none
-  return some (fd, op, t.pos - s.pos + op.utf8ByteSize)
+  let some stop := t.joinedEnd? op | return none
+  return some (fd, op, stop - s.pos)
 
 /-- Replace just an eligible token, retaining recursion guards across chains.
 The caller supplies the current alias environment for each complete input. -/
@@ -180,7 +216,7 @@ def expandAlias (commandPosition : Bool) : P Unit := do
         active.any (·.name == key) then return
     let some value := s.ctx.aliases.lookup key | return
     let stop := s.pos + value.utf8ByteSize
-    let tailPos := s.pos + key.utf8ByteSize
+    let some tailPos := s.joinedEnd? key | return
     let src := s.src.extract 0 s.pos ++ value.toUTF8 ++ s.src.extract tailPos s.src.size
     let outer := active.map fun a => { a with stop := a.stop - tailPos + stop }
     let more := value.endsWith " " || value.endsWith "\t"

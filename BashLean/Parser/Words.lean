@@ -41,11 +41,11 @@ def subscript (read : ReadParts) : P (Option (Subscript Parts)) := do
 def parameter (read : ReadParts) (braced : Bool) : P (Option (Parameter Parts)) := do
   let c ← peek
   if nameStart c then
-    let name ← takeWhile nameChar
+    let name ← takeJoinedWhile nameChar
     let sub ← if braced then subscript read else pure none
     return some (.variable name sub)
   if c.isDigit && braced then
-    let digits ← takeWhile Char.isDigit
+    let digits ← takeJoinedWhile Char.isDigit
     let n := digits.data.foldl (fun n d => n * 10 + d.toNat - 48) 0
     return some (if n == 0 then .special .shellName else .positional n)
   if let some sp := special? c then
@@ -111,8 +111,8 @@ private def badSubstitution (read : ReadParts) (start : Nat) (why : Substitution
   expect "}"
   return .badSubstitution why (← spanFrom start)
 
-def bracedExpansion (read : ReadParts) : P (Expansion Parts) := do
-  let start := (← position) - 2
+def bracedExpansion (read : ReadParts) (start : Nat) : P (Expansion Parts) := do
+  modify Cursor.skipContinuations
   let c ← peek
   let next ← peek 1
   if c == '$' && "({[".contains next then return ← badSubstitution read start .name
@@ -157,16 +157,17 @@ def nested (parse : ReadList) (tick : Bool) : P CommandList := do
 close a subshell inside another subshell or a command substitution. -/
 def doubleParen? (read : ReadParts) : P (Option Word) := do
   let s ← get
-  if !(← eat "((") then return none
+  if !(← eatJoined "((") then return none
   let start ← position
   let ps ← read .arithmetic ")"
   let span ← spanFrom start
-  if ← eat "))" then return some ⟨span, ps⟩
+  if ← eatJoined "))" then return some ⟨span, ps⟩
   set s
   return none
 
 def dollar (parse : ReadList) (read : ReadParts) (quotes : Bool) : P WordPart := do
-  advance
+  let start ← position
+  modify Cursor.nextJoined
   if quotes && (← peek) == '\'' then
     advance
     return .ansiCQuoted (← singleQuote true)
@@ -181,7 +182,7 @@ def dollar (parse : ReadList) (read : ReadParts) (quotes : Bool) : P WordPart :=
     expect "]"
     return .arithmetic .brackets ps
   if ← eat "(" then return .command .dollarParen (← nested parse false)
-  if ← eat "{" then return .parameter (← bracedExpansion read)
+  if ← eat "{" then return .parameter (← bracedExpansion read start)
   if let some p ← parameter read false then return .parameter (.bare p)
   return .literal "$".toUTF8
 
@@ -279,7 +280,8 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     return some (.doubleQuoted ps)
   if m == .delimiter || m == .arithmetic || m == .bracket then return none
   if s.processStart then
-    advance 2
+    modify Cursor.nextJoined
+    advance
     return some (.process (if c == '<' then .input else .output) (← nested parse false))
   if first && c == '~' then
     advance

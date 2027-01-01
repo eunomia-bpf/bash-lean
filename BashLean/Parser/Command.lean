@@ -4,7 +4,7 @@ namespace BashLean.Parser
 open BashLean.Syntax
 
 private def assignOp? : P (Option AssignOp) := do
-  if ← eat "+=" then return some .append
+  if ← eatJoined "+=" then return some .append
   if ← eat "=" then return some .set
   return none
 
@@ -29,7 +29,7 @@ private def arrayValue (read : ReadParts) : P (AssignValue Word) := do
 def assignment? (read : ReadParts) (head : Bool) : P (Option SimplePart) := do
   let s ← get
   if !nameStart s.char then return none
-  let name ← takeWhile nameChar
+  let name ← takeJoinedWhile nameChar
   let i ← position
   let mut sub := none
   if (← peek) == '[' then
@@ -39,6 +39,7 @@ def assignment? (read : ReadParts) (head : Bool) : P (Option SimplePart) := do
       | .index key => key | .all _ => []⟩
     sub := some (match idx with | .index _ => .index w | .all m => .all m)
   let some op ← assignOp? | set s; return none
+  modify Cursor.skipContinuations
   if !head && (← peek) != '(' then set s; return none
   let value ← if ← eat "(" then arrayValue read else .scalar <$> word read .normal "" true
   return some (.assignment ⟨← spanFrom s.pos, name, sub, op, value⟩)
@@ -117,14 +118,14 @@ def condition (read : ReadParts) : Nat → P TestExpr
           return Conditional.group inner
         let k ← token
         if let some op := unary? k then
-          advance k.utf8ByteSize
+          requireToken k
           spaces
           return .unary op (← word read)
         let lhs ← word read
         spaces
         let opName ← token
         if let some op := binary? opName then
-          advance opName.utf8ByteSize
+          requireToken opName
           spaces
           let mode := if op == .regex then Mode.regex else .testPattern
           return .binary op lhs (← word read mode)
@@ -171,8 +172,9 @@ private def iteration (parse : ReadList) (read : ReadParts) (kind : IterationKin
   else
     -- Bash checks whether the variable is assignable when the loop runs.
     let start ← position
+    let spelling ← token
     discard <| word read
-    let name ← bytesFrom start
+    let name ← if spelling == "<word>" then bytesFrom start else pure spelling.toUTF8
     linebreak read
     let mut src := IterationSource.positional
     if ← accept "in" then
@@ -238,7 +240,7 @@ def compound? (parse : ReadList) (read : ReadParts) : P (Option Compound) := do
   if ← accept "case" then return some (← caseOf parse read)
   let k ← token
   if k == "while" || k == "until" then
-    advance k.utf8ByteSize
+    requireToken k
     let test ← block parse "do"
     let body ← block parse "done"
     return some (.loop (if k == "while" then .whileTrue else .untilTrue) test body)
@@ -279,7 +281,7 @@ def command (parse : ReadList) (read : ReadParts) : P (Located Command) := do
     spaces
     let s ← get
     if nameStart s.char then
-      let candidate ← takeWhile nameChar
+      let candidate ← takeJoinedWhile nameChar
       spaces
       if ["{", "(", "if", "for", "while", "until", "case", "[["].contains (← token) then
         name := some candidate

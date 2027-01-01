@@ -91,6 +91,33 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
   let [.literal _, .extglob .exactlyOne ⟨_, [_]⟩] := rhs.parts | return false
   return true
 
+-- Oils quote.test.sh, including a special parameter split over lines.
+#guard parses "echo $\\\n? \"foo\\\n$\" '$\\\n?'\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word status, .word dq, .word sq]⟩⟩] := s.body.commands | return false
+  let [.parameter (.bare (.special .status))] := status.parts | return false
+  let [.doubleQuoted [.literal _, .continuation, .literal _]] := dq.parts | return false
+  let [.singleQuoted bytes] := sq.parts | return false
+  return status.span.read? s.source == some bytes && bytes == "$\\\n?".toUTF8
+
+#guard Id.run do
+  let src := "i\\\nf a &\\\n& b; th\\\nen ! c 2\\\n>\\\n&1 |\\\n& d; fi\n"
+  let .parsed s rest := parseNext {} (src ++ "more\n").toUTF8 | return false
+  let [⟨_, .compound (.ifThen ⟨branch, []⟩ none) []⟩] := s.body.commands | return false
+  let [(⟨_, [(.andThen, _)]⟩, .semicolon)] := branch.condition.terminated | return false
+  let [(⟨.commands [.negate] first [(.stdoutAndStderr, _)], []⟩, .semicolon)] :=
+    branch.body.terminated | return false
+  let [r] := first.value.immediateRedirections | return false
+  let .dup .output (.copy 1) := r.op | return false
+  return r.source == .number 2 && r.span.read? s.source == some "2\\\n>\\\n&1".toUTF8 &&
+    s.source == src.toUTF8 && rest == "more\n".toUTF8
+
+#guard parses "va\\\nr=1 echo ${v\\\nar}" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, [_, .word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced false (.variable name none) .value)] := w.parts | return false
+  return a.value.name == name && name == "var".toUTF8 &&
+    a.span.read? s.source == some "va\\\nr=1".toUTF8 &&
+    w.span.read? s.source == some "${v\\\nar}".toUTF8
+
 -- GNU alias.tests, including a trailing blank and a cycle
 #guard Id.run do
   let ctx : ParseCtx := { aliases := [("foo", "echo "), ("bar", "baz"), ("baz", "quux")] }
