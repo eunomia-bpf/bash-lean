@@ -39,6 +39,30 @@ preexisting pending entries. These results do not prove that the first
 pass builds a correct table, that arbitrary spans are in bounds, or that
 scanning a body produces the intended expansions.
 
+With `<<-`, indentation is removed at the start of a logical line.
+For example, if the line starts with `E`, a backslash-newline and a tab
+before `ND`, the tab is internal. This cannot terminate a document
+delimited by `END`. A continuation following only tabs still leaves
+the scanner at the start of the logical line. A parameter counts as
+content even if its value will be empty. Quoting the delimiter disables
+the heredoc's own joins. In a backquoted substitution, the enclosing
+backquote processes its own escapes first. The spans still refer to the
+source bytes, including indentation and physical newlines.
+
+`hereTabEnd_iff` specifies the maximal run of tabs skipped at an in-bounds
+position. `trimHereTabs_append` and `trimHereTabs_append_empty` describe
+how trimming distributes across a join depending on whether the prefix
+has any non-tab bytes. For any two byte arrays, `hereMatches_joined`
+characterizes the delimiter comparison on their concatenation. An exact
+match before trimming is significant when the delimiter starts with a
+tab. For a tab-free delimiter, `hereMatches_tab_suffix` characterizes a
+join whose second segment starts with a tab. The first segment must
+consist entirely of tabs or be empty, and the second must match after
+trimming. Together these conditions suffice. These results concern the
+scanner and the comparison on already joined bytes. Identifying joins,
+parsing nested substitutions and delivering the resulting bytes still
+require separate checks.
+
 Backslash-newline can split a keyword, operator or name. The lexer joins the
 token for recognition while keeping its physical span. A balanced parameter
 expansion such as `${%}` can appear in a branch that never runs. The parser

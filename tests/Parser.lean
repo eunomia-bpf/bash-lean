@@ -137,6 +137,138 @@ private def pairedHeaders :=
   let .literal b := doc.body | return false
   return b == "one\ntwo\n".toUTF8 && doc.delimiter == "EOF2".toUTF8
 
+-- A tab after joined content cannot turn E<TAB>ND into END. Preserve
+-- both the source boundary and the tab in the scanned parts.
+#guard Id.run do
+  let raw := "\tE\\\n\tND\n\t:\n"
+  let term := "\tE\\\nND\n"
+  let src := "cmd <<-END\n" ++ raw ++ term
+  let .parsed s rest := parseNext {} (src ++ "next\n").toUTF8 | return false
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.literal a, .continuation, .literal b, .literal c] := doc.body | return false
+  return s.source == src.toUTF8 && rest == "next\n".toUTF8 &&
+    doc.bodySpan.read? s.source == some raw.toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some term.toUTF8 &&
+    a == "E".toUTF8 && b == "\tND\n".toUTF8 && c == ":\n".toUTF8
+
+-- Empty continued prefixes keep the line in indentation. The parameter
+-- scanner can consume the join itself, even if the variable later expands
+-- to an empty string.
+#guard parses "cmd <<-END\n\t\\\n\t\\\n\t$Y\\\n\tZ\n\t\\\n\tEND\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.continuation, .continuation, .parameter (.bare (.variable name none)),
+      .literal tail] := doc.body | return false
+  return name == "Y".toUTF8 && tail == "\tZ\n".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "\t\\\n\tEND\n".toUTF8
+
+-- An escaped backslash leaves a real newline. An unpaired backslash
+-- immediately before the newline joins the lines.
+#guard parses "cmd <<-E\n\tA\\\\\n\tB\\\\\\\n\tC\nE\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.literal a, .escaped 92, .literal lf, .literal b, .escaped 92,
+      .continuation, .literal c] := doc.body | return false
+  return a == "A".toUTF8 && lf == "\n".toUTF8 && b == "B".toUTF8 && c == "\tC\n".toUTF8
+
+-- Compare a quoted delimiter with the raw line as well as the stripped
+-- line. Dropping just one of the two tabs would end the document early.
+#guard parses "cmd <<-$'\\tEND'\n\tA\\\n\tB\n\t\tEND\n\tEND\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal body := doc.body | return false
+  return body == "A\\\nB\nEND\n".toUTF8 && doc.delimiter == "\tEND".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "\tEND\n".toUTF8
+
+-- Backquotes process a layer of quoting even when the inner delimiter
+-- is quoted. The raw spans still address the original script.
+#guard Id.run do
+  let raw := "\tA\\\n\tB\n\tC\\\\\n\tD\n"
+  let src := "result=`cmd <<-'E'\n" ++ raw ++ "\tE\n`\n"
+  let .parsed s rest := parseNext {} (src ++ "next\n").toUTF8 | return false
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal body := doc.body | return false
+  return rest == "next\n".toUTF8 && body == "A\tB\nC\\\nD\n".toUTF8 &&
+    doc.bodySpan.read? s.source == some raw.toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "\tE\n".toUTF8
+
+#guard parses "result=`cmd <<-E\n\tA\\\\\n\tB\nE\n`\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.literal before, .continuation, .literal after] := doc.body | return false
+  return before == "A".toUTF8 && after == "\tB\n".toUTF8
+
+-- The same enclosing layer applies to the delimiter and its terminator.
+#guard parses "result=`cmd <<-'\\$E'\n\tB\n\\$E\n`\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  return doc.delimiter == "$E".toUTF8 &&
+    doc.delimiterWord.span.read? s.source == some "'\\$E'".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "\\$E\n".toUTF8
+
+-- Outer and inner quote removal are separate in a double-quoted header.
+#guard parses "result=`cmd <<-\"\\\\\\$E\"\n\tB\n\\$E\n`\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  return doc.delimiter == "$E".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "\\$E\n".toUTF8
+
+-- Consume both escaped backquotes around the inner command. A pair of
+-- backslashes quotes one inner backslash, which can then join a name.
+#guard parses "result=`cmd <<-E\n\t\\`printf X\\`\n\t$X\\\\\nY\nE\n`\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.command .backquote sub, .literal lf,
+      .parameter (.bare (.variable name none)), .literal tail] := doc.body | return false
+  let [nested] := sub.commands | return false
+  return nested.span.read? s.source == some "printf X".toUTF8 &&
+    lf == "\n".toUTF8 && name == "XY".toUTF8 && tail == "\n".toUTF8
+
+-- A nested closing backquote occupies two source bytes. Neither one
+-- belongs to the immediately preceding inner terminator.
+#guard parses "result=`cmd <<-OUT\n\\`cmd <<-IN\nX\nIN\\`\nOUT\n`\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote sub]⟩ := a.value.value | return false
+  let [cmd] := sub.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.command .backquote inner, .literal lf] := doc.body | return false
+  let [nested] := inner.commands | return false
+  let [d] := hereDocs nested.value.immediateRedirections | return false
+  return lf == "\n".toUTF8 && d.bodySpan.read? s.source == some "X\n".toUTF8 &&
+    (d.terminator.bind (·.read? s.source)) == some "IN".toUTF8
+
+-- A here-string and a heredoc can use the same physical join syntax
+-- in one backquoted command. Keep their word contexts independent.
+#guard Id.run do
+  let word := "x:~\\\\\n/dir"
+  let raw := "\tA\\\\\n\tB\n"
+  let src := "res=`cmd <<-E 7<<<" ++ word ++ "\n" ++ raw ++ "E\n`\n"
+  let .parsed s rest := parseNext {} (src ++ "next\n").toUTF8 | return false
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .scalar ⟨_, [.command .backquote inner]⟩ := a.value.value | return false
+  let [cmd] := inner.commands | return false
+  let [r, r7] := cmd.value.immediateRedirections | return false
+  let .hereDoc doc := r.op | return false
+  let .expandable [.literal x, .continuation, .literal y] := doc.body | return false
+  let .hereString w := r7.op | return false
+  let [.literal pre, .tilde stem, .literal tail] := w.parts | return false
+  return rest == "next\n".toUTF8 && x == "A".toUTF8 && y == "\tB\n".toUTF8 &&
+    doc.bodySpan.read? s.source == some raw.toUTF8 && r7.source == .number 7 &&
+    w.span.read? s.source == some word.toUTF8 &&
+    pre == "x:".toUTF8 && stem.isEmpty && tail == "/dir".toUTF8
+
 -- Oils here-doc.test.sh, nested documents. The inner header must refer
 -- to the resolved document even when replay skips the entire outer body.
 #guard Id.run do

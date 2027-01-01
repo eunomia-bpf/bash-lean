@@ -38,6 +38,7 @@ structure Cursor where
   pending : Array HereDoc := #[]
   documents : Array HereDoc := #[]
   replay : Bool := false
+  escapedCloser : Bool := false
 
 abbrev P := StateT Cursor (Except Diagnostic)
 
@@ -94,8 +95,14 @@ def blank (c : Char) := c == ' ' || c == '\t'
 def nameStart (c : Char) := c.isAlpha || c == '_'
 def nameChar (c : Char) := nameStart c || c.isDigit
 def metaChar (c : Char) := "\n;|&()<>".contains c
+
+/-- The closing backtick of a substitution opened through an enclosing
+backquote is itself escaped in the source. -/
+def Cursor.atBacktick (s : Cursor) : Bool :=
+  s.backtick && (if s.escapedCloser then s.starts "\\`" else s.char == '`')
+
 def boundary (s : Cursor) :=
-  s.done || blank (s.char) || metaChar (s.char) || (s.backtick && s.char == '`')
+  s.done || blank (s.char) || metaChar (s.char) || s.atBacktick
 
 /-- Skip trivia only between tokens. A newline can trigger deferred bodies. -/
 def spaces : P Unit := do
@@ -110,12 +117,19 @@ def redirOps := ["&>>", "<<<", "<<-", "&>", "<<", ">>", "<&", ">&", ">|", "<>", 
 
 /-- Backslash-newline disappears before unquoted token recognition. Keep
 the physical position so that spans still address the original buffer. -/
-def Cursor.skipContinuations (s : Cursor) : Cursor := Id.run do
+def Cursor.skipJoins (s : Cursor) (backquoted : Bool) : Cursor := Id.run do
   let mut t := s
   for _ in [s.pos:s.src.size] do
-    if t.char != '\\' || t.char 1 != '\n' then break
-    t := { t with pos := t.pos + 2 }
+    if t.char != '\\' then break
+    if t.char 1 == '\n' then t := { t with pos := t.pos + 2 }
+    else if backquoted && t.char 1 == '\\' && t.char 2 == '\n' then
+      -- The enclosing backquote decodes a pair to one backslash,
+      -- which then joins the newline in the inner command.
+      t := { t with pos := t.pos + 3 }
+    else break
   return t
+
+def Cursor.skipContinuations (s : Cursor) : Cursor := s.skipJoins s.inBackquote
 
 def Cursor.nextJoined (s : Cursor) : Cursor :=
   Cursor.skipContinuations { s with pos := s.pos + 1 }
@@ -153,7 +167,7 @@ def Cursor.processStart (s : Cursor) :=
 
 def Cursor.operator (s : Cursor) : Option String := Id.run do
   if s.done || s.processStart then return none
-  if s.backtick && s.char == '`' then return some "`"
+  if s.atBacktick then return some "`"
   if !metaChar s.char then return none
   return (redirOps ++ [";;&", ";;", ";&", "&&", "||", "|&", ";", "&", "|", "(", ")", "\n"]).find?
     fun op => (s.joinedEnd? op).isSome
