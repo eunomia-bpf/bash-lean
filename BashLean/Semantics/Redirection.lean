@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Heredoc
 import BashLean.OS.Refinement
 
 /-!
@@ -106,9 +107,9 @@ def planBoth (env : Env) (append : Bool) (w : Word) :
 
 /-- Plan one parsed redirection. Heredocs and here-strings are rejected
 here: their bodies are read by the parser and bound in source order
-(see `BashLean.Parser.enqueueHereDocs_collect`), but feeding a body
-into a descriptor is a body-expansion step, not a descriptor step, and
-is left to the evaluator that owns the body. -/
+(see `BashLean.Parser.enqueueHereDocs_collect`), and feeding a body
+into a descriptor needs a fresh pipe, so it is a runtime step
+(`deliverBody`), not a pure plan. -/
 def planRedir (env : Env) (r : Redirection) : Option (List RedirStep) :=
   match r.op with
   | .file op w =>
@@ -200,12 +201,72 @@ stops the run. -/
 def runSteps (w : World) (steps : List RedirStep) : Result Unit × World :=
   steps.foldl (fun acc step => andThen acc (runStep · step)) (.ok (), w)
 
-/-- Plan and run the redirections of one command, in source order. -/
+/-- Deliver a heredoc or here-string body on `dst`: open a fresh pipe,
+write the expanded bytes to the write end, close it, install the read
+end on `dst` with `dup2`, and close the read end unless it already is
+`dst`. The read end then holds exactly `bytes` from offset zero, and
+the parent keeps no pipe ends. When the pipe returns the target itself
+as its read end, the duplication is a self-duplication and the read
+end is left open. -/
+def deliverBody (w : World) (bytes : List UInt8) (dst : Fd) :
+    Result Unit × World :=
+  match w.makePipe false false with
+  | (.ok (readFd, writeFd), w') =>
+    let wrote := andThen (runOp w' (.write writeFd bytes)) (runOp · (.close writeFd))
+    let wired := andThen wrote (runOp · (.dup2 readFd dst))
+    if readFd == dst then wired else andThen wired (runOp · (.close readFd))
+  | (.error e, w') => (.error e, w')
+  | (.blocked, w') => (.blocked, w')
+  | (.unsupported why, w') => (.unsupported why, w')
+
+theorem deliverBody_pipe {w : World} {bytes : List UInt8} {dst : Fd}
+    {readFd writeFd : Fd} {w' : World}
+    (hpipe : w.makePipe false false = (.ok (readFd, writeFd), w')) :
+    deliverBody w bytes dst =
+      if readFd == dst then
+        andThen (andThen (runOp w' (.write writeFd bytes)) (runOp · (.close writeFd)))
+          (runOp · (.dup2 readFd dst))
+      else
+        andThen (andThen (andThen (runOp w' (.write writeFd bytes))
+            (runOp · (.close writeFd))) (runOp · (.dup2 readFd dst)))
+          (runOp · (.close readFd)) := by
+  simp [deliverBody, hpipe]
+
+theorem deliverBody_pipe_fail {w w' : World} {bytes : List UInt8} {dst : Fd}
+    {e : Errno} (hpipe : w.makePipe false false = (.error e, w')) :
+    deliverBody w bytes dst = (.error e, w') := by
+  simp [deliverBody, hpipe]
+
+/-- Run one redirection. Heredocs and here-strings resolve their body
+bytes and deliver them on the input descriptor; every other form runs
+its pure plan. A dynamic operand fails before any step of that
+redirection runs. -/
+def runRedir (w : World) (env : Env) (r : Redirection) : Result Unit × World :=
+  match r.op with
+  | .hereDoc doc =>
+    match hereBodyBytes env doc with
+    | none => (.unsupported "dynamic heredoc body", w)
+    | some bytes =>
+      match targetFd? .input r.source with
+      | none => (.unsupported "dynamic descriptor", w)
+      | some dst => deliverBody w bytes dst
+  | .hereString w' =>
+    match hereStringBytes env w' with
+    | none => (.unsupported "dynamic here-string operand", w)
+    | some bytes =>
+      match targetFd? .input r.source with
+      | none => (.unsupported "dynamic descriptor", w)
+      | some dst => deliverBody w bytes dst
+  | _ =>
+    match planRedir env r with
+    | none => (.unsupported "dynamic redirection operand", w)
+    | some steps => runSteps w steps
+
+/-- Plan and run the redirections of one command, in source order,
+stopping at the first failing redirection. -/
 def runRedirs (w : World) (env : Env) (rs : List Redirection) :
     Result Unit × World :=
-  match planRedirs env rs with
-  | none => (.unsupported "dynamic redirection operand", w)
-  | some steps => runSteps w steps
+  rs.foldl (fun acc r => andThen acc (runRedir · env r)) (.ok (), w)
 
 /-- When the kernel returns the target itself, the file is already in
 place: nothing is duplicated and the target stays open. -/

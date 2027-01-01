@@ -172,6 +172,78 @@ def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (Li
   let (res2, w2) := runRedirs before [] ((firstRedirs "cmd >$(pwd)/out").getD [])
   match res2 with | .ok _ => failure | _ => guard (w2 == before)
 
+-- Heredoc bodies are delivered on descriptor 0, expanded, and read back
+-- byte for byte, including a trailing newline. The world afterwards
+-- holds no pipe ends other than the installed read end.
+#guard passes do
+  let (res, w) := runRedirs {} [("HOME", "/work")] ((firstRedirs "cmd <<EOF\nhello $HOME\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "hello /work\n".toUTF8.toList)
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<'EOF'\nliteral $HOME\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "literal $HOME\n".toUTF8.toList)
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<-EOF\n\t\ttabbed\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "tabbed\n".toUTF8.toList)
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<EOF\none\ntwo\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "one\ntwo\n".toUTF8.toList)
+
+-- A heredoc on an explicit descriptor installs the body there and
+-- leaves descriptor 0 alone.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  let (res, w) := runRedirs (← get) [] ((firstRedirs "cmd 3<<EOF\nthree\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 3 32) (.okBytes "three\n".toUTF8.toList)
+  call (.write 0 [65]) (.okNat 1)
+
+-- An empty heredoc reads as EOF.
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<EOF\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes [])
+
+-- A dynamic heredoc body fails without touching the world, and a
+-- dynamic here-string operand fails the same way.
+#guard passes do
+  let before ← get
+  let (res, w) := runRedirs before [] ((firstRedirs "cmd <<EOF\n$(pwd)\nEOF\n").getD [])
+  match res with | .ok _ => failure | _ => guard (w == before)
+  let (res2, w2) := runRedirs before [] ((firstRedirs "cmd <<<$(pwd)").getD [])
+  match res2 with | .ok _ => failure | _ => guard (w2 == before)
+
+-- Here-strings deliver the expanded operand plus one newline, quoted
+-- parameters included, and a heredoc can follow a file redirection in
+-- source order without disturbing the file descriptor.
+#guard passes do
+  let (res, w) := runRedirs {} [("X", "a b")] ((firstRedirs "cmd <<<\"$X\"").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "a b\n".toUTF8.toList)
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd >out <<EOF\nbody\nEOF\n").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "body\n".toUTF8.toList)
+  call (.write 1 [65]) (.okNat 1)
+  call (.open "out" { access := .rdonly }) (.okFd 2)
+  call (.read 2 8) (.okBytes [65])
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<<hello").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.read 0 32) (.okBytes "hello\n".toUTF8.toList)
+
 -- Pipeline wiring: a stage wired onto a fresh pipe sees the write end
 -- through descriptor 1 and the read end through descriptor 0.
 #guard passes do
