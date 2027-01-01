@@ -47,16 +47,40 @@ def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option Strin
   | none => none
 
 mutual
+/-- The nonempty pieces of an operand after Bash removes its double quotes. -/
+def unquotedPieces : WordPart → List WordPart
+  | .doubleQuoted parts => unquotedPiecesList parts
+  | .continuation => []
+  | .literal b => if b.isEmpty then [] else [.literal b]
+  | p => [p]
+
+def unquotedPiecesList : List WordPart → List WordPart
+  | [] => []
+  | p :: ps => unquotedPieces p ++ unquotedPiecesList ps
+end
+
+/-- Does removing double quotes join a `$` or a variable name with the text
+after it? In `"${NAME-"$X"b}"`, Bash expands `$Xb`. -/
+def joinsExpansion : List WordPart → Bool
+  | .parameter (.bare (.variable name index)) :: .literal b :: ps =>
+    b.toList.head?.any (fun c => c == 95 || (48 ≤ c && c ≤ 57) || (65 ≤ c && c ≤ 90) ||
+      (97 ≤ c && c ≤ 122)) || joinsExpansion (.literal b :: ps)
+  | .literal b :: p :: ps => b.toList.getLast? == some 36 || joinsExpansion (p :: ps)
+  | _ :: ps => joinsExpansion ps
+  | [] => false
+
+mutual
 /-- Is a part inside double quotes or a heredoc body expanded by the same rules
 as outside? In `"${NAME-word}"`, Bash keeps single quotes in the operand, and
 keeps a backslash unless it precedes `$`, `` ` ``, `"`, `\\` or `}`. The parts
 do not record which quotes to keep, so such operands are rejected, even when the
-operand is not selected. -/
+operand is not selected. Tildes are not expanded there. -/
 def quotedPartOk : WordPart → Bool
   | .escaped b => "$`\"\\}".toUTF8.toList.contains b
-  | .singleQuoted _ | .ansiCQuoted _ | .localized _ => false
+  | .singleQuoted _ | .ansiCQuoted _ | .localized _ | .tilde _ => false
   | .doubleQuoted parts => quotedPartsOk parts
-  | .parameter (.braced _ _ (.defaulting _ _ operand)) => quotedPartsOk operand
+  | .parameter (.braced _ _ (.defaulting _ _ operand)) =>
+    quotedPartsOk operand && !joinsExpansion (unquotedPiecesList operand)
   | _ => true
 
 def quotedPartsOk : List WordPart → Bool
