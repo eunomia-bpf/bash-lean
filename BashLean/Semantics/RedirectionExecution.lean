@@ -128,4 +128,187 @@ theorem runStep_open_dup2 {w after : World} {path : String} {flags : OpenFlags}
       after'.fs.openFiles = after.fs.openFiles ∧ after'.fs.inodes = after.fs.inodes :=
   OS.dup2_replace hp hentry hne
 
+/-- Folding `set`s of one value over a list installs that value at
+every listed descriptor and leaves every other entry as it was. -/
+theorem foldl_set_get {ds : List Fd} {m : AssocMap Fd FdEntry} {dst : Fd} {v : FdEntry} :
+    (List.foldl (fun m d => m.set d v) m ds).get dst =
+      if dst ∈ ds then some v else m.get dst := by
+  induction ds generalizing m with
+  | nil => simp
+  | cons d ds ih =>
+      rw [List.foldl_cons, ih]
+      by_cases hds : dst ∈ ds
+      · simp [hds, List.mem_cons_of_mem _ hds]
+      · by_cases hd : dst = d
+        · subst hd; simp [hds]
+        · have hnot : dst ∉ d :: ds := by simp [hds, hd]
+          rw [ite_eq_right hnot, ite_eq_right hds]
+          exact AssocMap.get_set_ne m v hd
+
+/-- Install the open file description of `entry`, with a cleared
+CLOEXEC bit, on each target in the list, in order. -/
+def installFds (m : AssocMap Fd FdEntry) (entry : FdEntry) (targets : List Fd) :
+    AssocMap Fd FdEntry :=
+  targets.foldl (fun m dst => m.set dst ⟨entry.ofd, false⟩) m
+
+/-- Folding `dup2` steps over a list of targets distinct from the
+fresh descriptor installs the fresh descriptor's open file
+description, with a cleared CLOEXEC bit, on every target, leaves the
+fresh descriptor itself open, and preserves the process table,
+open-file table and inodes apart from the target entries. -/
+theorem installFold {w : World} {p : ProcState} {fd : Fd} {entry : FdEntry} {ds : List Fd}
+    (hp : w.fs.procs.get w.pid = some p) (hf : p.fds.get fd = some entry)
+    (hds : ∀ dst ∈ ds, fd ≠ dst) :
+    ∃ after : World,
+      ds.foldl (fun acc dst => andThen acc (runOp · (.dup2 fd dst))) (.ok (), w) =
+        (.ok (), after) ∧
+      after.pid = w.pid ∧
+      after.fs.procs.get after.pid =
+        some { p with fds := installFds p.fds entry ds } ∧
+      after.fs.openFiles = w.fs.openFiles ∧ after.fs.inodes = w.fs.inodes ∧
+      after.fdEntry fd = some entry ∧
+      ∀ dst ∈ ds, after.fdEntry dst = some ⟨entry.ofd, false⟩ := by
+  induction ds generalizing w p with
+  | nil =>
+      refine ⟨w, rfl, rfl, hp, rfl, rfl, ?_, by simp⟩
+      simp [World.fdEntry, hp, hf]
+  | cons dst ds ih =>
+      obtain ⟨after1, hrun1, _, hpid1, htable1, hofhin1⟩ :=
+        runOp_dup2_replace hp hf (hds dst List.mem_cons_self)
+      have hp1 : after1.fs.procs.get after1.pid =
+          some { p with fds := p.fds.set dst ⟨entry.ofd, false⟩ } := by
+        rw [hpid1, htable1]; exact AssocMap.get_set_eq _ _ _
+      have hf1 : ({ p with fds := p.fds.set dst ⟨entry.ofd, false⟩ } : ProcState).fds.get fd =
+          some entry := by
+        show (p.fds.set dst ⟨entry.ofd, false⟩).get fd = some entry
+        rw [AssocMap.get_set_ne p.fds ⟨entry.ofd, false⟩ (hds dst List.mem_cons_self), hf]
+      obtain ⟨after2, hrun2, hpid2, htable2, hof2, hin2, hfd2, hd2⟩ :=
+        ih hp1 hf1 (fun d hd => hds d (List.mem_cons_of_mem _ hd))
+      refine ⟨after2, ?_, hpid2.trans hpid1, ?_, hof2.trans hofhin1.1, hin2.trans hofhin1.2, hfd2, ?_⟩
+      · rw [List.foldl_cons]
+        show List.foldl (fun acc dst => andThen acc (runOp · (.dup2 fd dst)))
+            (runOp w (.dup2 fd dst)) ds = (.ok (), after2)
+        rw [hrun1]
+        exact hrun2
+      · simp only [installFds, List.foldl_cons] at htable2 ⊢
+        exact htable2
+      · intro d hd
+        rcases List.mem_cons.mp hd with rfl | hd
+        · have hget : (List.foldl (fun m d => m.set d ⟨entry.ofd, false⟩)
+              (p.fds.set d ⟨entry.ofd, false⟩) ds).get d = some ⟨entry.ofd, false⟩ := by
+            rw [foldl_set_get]
+            by_cases hd : d ∈ ds <;> simp [hd]
+          simp only [installFds] at htable2
+          rw [World.fdEntry, htable2]
+          exact hget
+        · exact hd2 d hd
+
+/-- A multi-target `installFd` whose fresh descriptor is not itself a
+target installs the fresh descriptor's open file description, with a
+cleared CLOEXEC bit, on every target, closes the fresh descriptor,
+and leaves the process table, open-file table and inodes otherwise
+unchanged. The targets share one open file description, so they
+share one offset. -/
+theorem installFd_targets {w : World} {p : ProcState} {fd : Fd} {entry : FdEntry}
+    {targets : List Fd}
+    (hp : w.fs.procs.get w.pid = some p) (hf : p.fds.get fd = some entry)
+    (hnot : fd ∉ targets) :
+    ∃ after : World, installFd w fd targets = (.ok (), after) ∧
+      after.pid = w.pid ∧
+      after.fs.procs.get after.pid =
+        some { p with fds := (targets.foldl (fun m dst => m.set dst ⟨entry.ofd, false⟩) p.fds).erase fd } ∧
+      after.fs.openFiles = w.fs.openFiles ∧ after.fs.inodes = w.fs.inodes ∧
+      after.fdEntry fd = none ∧
+      ∀ dst ∈ targets, after.fdEntry dst = some ⟨entry.ofd, false⟩ := by
+  have hfilter : targets.filter (· != fd) = targets := by
+    induction targets with
+    | nil => rfl
+    | cons x xs ih =>
+        have hx : fd ∉ xs := fun hx => hnot (List.mem_cons_of_mem _ hx)
+        have hne : x ≠ fd := fun h => hnot (h ▸ List.mem_cons_self)
+        have hcond : (x != fd) = true := by simp [hne]
+        simp only [List.filter_cons, hcond, ih hx, ↓reduceIte]
+  obtain ⟨w1, hfold, hpid1, htable1, hof1, hin1, hfd1, hd1⟩ :=
+    installFold hp hf (fun dst hd h => hnot (h ▸ hd))
+  have hp1 : w1.fs.procs.get w1.pid =
+      some { p with fds := targets.foldl (fun m dst => m.set dst ⟨entry.ofd, false⟩) p.fds } := htable1
+  have hf1 : ({ p with fds := targets.foldl (fun m dst => m.set dst ⟨entry.ofd, false⟩) p.fds } :
+      ProcState).fds.get fd = some entry := by
+    simpa [World.fdEntry, hp1] using hfd1
+  obtain ⟨after, hclose, hpid2, hprocs2, hfdnone, hof2, hin2⟩ := runOp_close_open hp1 hf1
+  refine ⟨after, ?_, hpid2.trans hpid1, ?_, hof2.trans hof1, hin2.trans hin1, hfdnone, ?_⟩
+  · rw [installFd, hfilter]
+    simp only [hnot, ite_false]
+    rw [hfold]
+    exact hclose
+  · rw [hpid2, hprocs2]
+    exact AssocMap.get_set_eq _ _ _
+  · intro dst hd
+    have hp2 : after.fs.procs.get after.pid =
+        some { p with fds := (targets.foldl (fun m dst => m.set dst ⟨entry.ofd, false⟩) p.fds).erase fd } := by
+      rw [hpid2, hprocs2]
+      exact AssocMap.get_set_eq _ _ _
+    have hget1 : (targets.foldl (fun m dst => m.set dst ⟨entry.ofd, false⟩) p.fds).get dst =
+        some ⟨entry.ofd, false⟩ := by
+      simpa [World.fdEntry, hp1] using hd1 dst hd
+    have hget : ((targets.foldl (fun m dst => m.set dst ⟨entry.ofd, false⟩) p.fds).erase fd).get dst =
+        some ⟨entry.ofd, false⟩ := by
+      rw [AssocMap.get_erase_ne _ (fun h => hnot (h.subst hd)), hget1]
+    simp [World.fdEntry, hp2, hget]
+
+/-- A multi-target `installFd` whose fresh descriptor is itself a
+target installs the fresh descriptor's open file description on every
+other target and leaves the fresh descriptor open. -/
+theorem installFd_targets_self {w : World} {p : ProcState} {fd : Fd} {entry : FdEntry}
+    {targets : List Fd}
+    (hp : w.fs.procs.get w.pid = some p) (hf : p.fds.get fd = some entry)
+    (hin : fd ∈ targets) :
+    ∃ after : World, installFd w fd targets = (.ok (), after) ∧
+      after.pid = w.pid ∧
+      after.fs.procs.get after.pid =
+        some { p with fds := installFds p.fds entry (targets.filter (· != fd)) } ∧
+      after.fs.openFiles = w.fs.openFiles ∧ after.fs.inodes = w.fs.inodes ∧
+      after.fdEntry fd = some entry ∧
+      ∀ dst ∈ targets, dst ≠ fd → after.fdEntry dst = some ⟨entry.ofd, false⟩ := by
+  obtain ⟨after, hfold, hpid, htable, hof, hin', hfd, hd⟩ :=
+    installFold hp hf (fun dst hd => by
+      have h2 : (dst != fd) = true :=
+        ((List.mem_filter (x := dst) (as := targets)).mp hd).2
+      have hne : dst ≠ fd := by simpa using h2
+      exact Ne.symm hne)
+  refine ⟨after, ?_, hpid, htable, hof, hin', hfd, ?_⟩
+  · simp only [installFd, hin, ite_true]
+    exact hfold
+  · intro dst hdst hne
+    exact hd dst (List.mem_filter.mpr ⟨hdst, by simp [hne]⟩)
+
+/-- The two-target form behind `&>` / `&>>` and `>&file`: both
+descriptors acquire the opened description, and the temporary
+descriptor is closed. -/
+theorem installFd_both {w : World} {p : ProcState} {fd : Fd} {entry : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p) (hf : p.fds.get fd = some entry)
+    (h1 : fd ≠ 1) (h2 : fd ≠ 2) :
+    ∃ after : World, installFd w fd [1, 2] = (.ok (), after) ∧
+      after.fdEntry 1 = some ⟨entry.ofd, false⟩ ∧
+      after.fdEntry 2 = some ⟨entry.ofd, false⟩ ∧
+      after.fdEntry fd = none := by
+  have hnot : fd ∉ ([1, 2] : List Fd) := by simp [h1, h2]
+  obtain ⟨after, hrun, _, _, _, _, hfd, hd⟩ := installFd_targets hp hf hnot
+  exact ⟨after, hrun, hd 1 (by simp), hd 2 (by simp), hfd⟩
+
+/-- The `open` step that produces a multi-target plan: when the
+kernel returns a fresh descriptor distinct from every target, the
+step installs the opened description on every target and closes the
+fresh descriptor. -/
+theorem runStep_open_targets {w after : World} {path : String} {flags : OpenFlags}
+    {fd : Fd} {p : ProcState} {entry : FdEntry} {targets : List Fd}
+    (h : w.syscall (.open path flags 0o666) = (.ok (.okFd fd), after))
+    (hnot : fd ∉ targets)
+    (hp : after.fs.procs.get after.pid = some p) (hf : p.fds.get fd = some entry) :
+    ∃ after' : World, runStep w (.open path flags targets) = (.ok (), after') ∧
+      after'.fdEntry fd = none ∧
+      ∀ dst ∈ targets, after'.fdEntry dst = some ⟨entry.ofd, false⟩ := by
+  obtain ⟨after', hrun, _, _, _, _, hfd, hd⟩ := installFd_targets hp hf hnot
+  exact ⟨after', by rw [runStep, h]; exact hrun, hfd, hd⟩
+
 end BashLean.Semantics
