@@ -107,15 +107,30 @@ theorem dirtyVars_nil_iff (p : Policy) : ∀ (env : Env),
       have hih := ih hrest
       simp [dirtyVars, hhead, hih]
 
+/-- Split a string on a character, structurally on the character list. -/
+def splitCharAux (c : Char) : List Char → List Char → List String
+  | [], cur => [String.ofList cur.reverse]
+  | x :: xs, cur =>
+    if x = c then String.ofList cur.reverse :: splitCharAux c xs []
+    else splitCharAux c xs (x :: cur)
+
+/-- Split a string on every occurrence of `c` (empty fields kept). -/
+def splitChar (c : Char) (s : String) : List String :=
+  splitCharAux c s.toList []
+
 /-- Split `PATH` on `:`. -/
 def pathDirs (env : Env) : List String :=
   match Env.lookup env "PATH" with
-  | some v => v.splitOn ":"
+  | some v => splitChar ':' v
   | none => []
+
+/-- Normalized path components of an absolute path string. -/
+def pathSegs (s : String) : List String :=
+  (splitChar '/' s).filter (fun x => x ≠ "")
 
 /-- Is `dir` a directory containing an executable `cmd`? -/
 def World.hasExec (w : World) (dir cmd : String) : Bool :=
-  let segs := (dir.splitOn "/").filter (fun s => s ≠ "")
+  let segs := pathSegs dir
   let p := segs ++ [cmd]
   match w.find? p with
   | some f => f.inode.kind == FileKind.file && f.inode.mode.ownerExec
@@ -126,7 +141,7 @@ def World.pathLookup (w : World) (env : Env) (cmd : String) :
     Option (String × FileObj) :=
   (pathDirs env).findSome? fun dir =>
     if w.hasExec dir cmd then
-      let segs := (dir.splitOn "/").filter (fun s => s ≠ "")
+      let segs := pathSegs dir
       let p := segs ++ [cmd]
       match w.find? p with
       | some f => some (dir, f)

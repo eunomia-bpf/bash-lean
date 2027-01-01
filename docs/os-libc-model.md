@@ -38,8 +38,11 @@ world the shell runs in, without restricting the user's real environment.
 - `hookDirty` — a non-empty hook variable outside the trusted roots, or a
   non-empty `BASH_FUNC_*` not allowed by policy.
 - `dirtyVars_nil_iff` — no dirty variable iff every variable is clean.
-- `pathDirs`, `World.hasExec`, `World.pathLookup` — `PATH` split on `:` and
-  searched left to right for an executable regular file.
+- `splitChar` — structural split of a string on one character (empty fields
+  kept); `pathDirs` splits `PATH` on `:` with it, and `pathSegs` yields the
+  non-empty `/`-separated components of a directory path.
+- `World.hasExec`, `World.pathLookup` — `PATH` searched left to right for an
+  executable regular file.
 - `ImageIdentity`, `ExternalSemantics`, `Contracts` — external commands are
   summarized by a contract keyed by image identity; unknown images return
   `none` and admit arbitrary effects.  No per-command dispatch lives in Bash.
@@ -47,22 +50,32 @@ world the shell runs in, without restricting the user's real environment.
 ### `BashLean.OS.Precondition`
 
 - `LiveEnvSnapshot` — `environ` and `writableDirs` captured at init.
-- `Captures s w` — snapshot fidelity: environment equality and the recorded
-  writable dirs are exactly the writable `PATH` dirs of the world.
-- `Ready p s w` — independent semantic predicate: no dirty hook variable,
-  every writable dir under a trusted root, environment unchanged.
-- `checkEnvPrecondition s p` — decidable: dirty list empty and every writable
-  dir trusted.
+- `World.writablePathDirs` — computed directly from the world: the `PATH`
+  directories of `w.environ` whose inode in `w.fs` is writable.
+- `Captures s w` — snapshot fidelity: `s.environ = w.environ` and the
+  recorded writable dirs are exactly `w.writablePathDirs`.
+- `Ready p w` — independent semantic predicate over the world: no dirty hook
+  variable in `w.environ`, every writable `PATH` dir of `w` under a trusted
+  root.
+- `checkEnvPrecondition s p` — decidable: dirty list empty and every captured
+  writable dir trusted.
 - `snapshot_sound` — `Captures s w → checkEnvPrecondition s p = true →
-  Ready p s w`.
-- `evalOS p s` — explicit startup semantics emitting concrete hijack events:
-  `hookEvents` for each dirty hook and `pathEvents` (`execEvent`) for each
-  untrusted writable dir.
-- `evalOS_no_hijack` — a passing `checkEnvPrecondition` is genuinely used to
-  prove no hijack event is emitted.
-- Paired witnesses: `snapClean` is accepted with an empty event list;
-  `snapLD` (`LD_PRELOAD=/tmp/evil.so`) and `snapBashEnv`
-  (`BASH_ENV=/tmp/evil.sh`) fail the precondition and emit `hookEvent`.
+  Ready p w`.  Both halves of `Captures` are consumed: the clean environment
+  is transported through `hcap.1`, and trust of the world's writable `PATH`
+  dirs through `hcap.2`.
+- `evalOS p s` — snapshot startup events (`hookEvents` for each dirty hook,
+  `pathEvents` / `execEvent` for each untrusted writable dir).
+- `evalWorldOS p w` — world startup semantics computed directly from
+  `w.environ` and `w.writablePathDirs`.
+- `evalOS_no_hijack`, `evalWorldOS_no_hijack` — a passing
+  `checkEnvPrecondition` on a capturing snapshot is genuinely used to prove no
+  hijack event is emitted, for snapshots and for worlds.
+- Paired worlds: `worldClean` is `Ready`, captured by `snapWorldClean`
+  (accepted) and emits no events; `worldWritablePath` (`PATH=/tmp` with a
+  writable `/tmp` inode) is not ready and rejects every capturing snapshot;
+  `worldLD` (`LD_PRELOAD=/tmp/evil.so`) and `worldBashEnv`
+  (`BASH_ENV=/tmp/evil.sh`) are not ready, reject every capturing snapshot,
+  and emit `hookEvent` under `evalWorldOS`.
 
 Real environments are preserved: `PATH`, `HOME`, virtualenvs and toolchains
 are ordinary variables; only policy-relative dirty hooks or writable `PATH`
