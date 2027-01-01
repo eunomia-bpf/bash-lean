@@ -6,12 +6,14 @@ import BashLean.OS.Env
 
 The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, and the non-assigning, non-aborting
+`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting
 default operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, evaluated against an
-`Env` (the ordered `environ` list). Every other construct — command or
-process substitution, arithmetic, globs, tilde, brace expansion, pattern
-removal and replacement, case conversion, the assigning defaults
+`${NAME:+word}` with recursively expanded operands, and the case
+conversion operators `${NAME^}`, `${NAME^^}`, `${NAME,}`, `${NAME,,}`,
+`${NAME~}` and `${NAME~~}` with an optional glob pattern, evaluated
+against an `Env` (the ordered `environ` list). Every other construct —
+command or process substitution, arithmetic, globs, tilde, brace
+expansion, pattern removal and replacement, the assigning defaults
 `${NAME=word}` / `${NAME:=word}` and the aborting `${NAME?word}` /
 `${NAME:?word}` (both change state or exit, so no pure expansion exists),
 positional and special parameters, subscripts — is rejected with `none`
@@ -150,8 +152,9 @@ def expandDefaulting (env : Env) (p : Parameter (List WordPart))
     | .assignDefault | .errorIfUnset => none
 
 /-- Expand a statically determined braced parameter: the plain value form
-`${NAME}`, the length form `${#NAME}`, and the non-assigning, non-aborting
-default forms handled by `expandDefaulting`. -/
+`${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
+default forms handled by `expandDefaulting`, and the case conversion
+forms handled by `expandCase`. -/
 def expandBraced (env : Env) (indirect : Bool) (p : Parameter (List WordPart))
     (op : ParamOp (List WordPart)) : Option (List UInt8) :=
   if indirect then none
@@ -161,8 +164,14 @@ def expandBraced (env : Env) (indirect : Bool) (p : Parameter (List WordPart))
       match varName? p with
       | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
       | none => none
-    | .defaulting op testNull operand => expandDefaulting env p op testNull operand
-    | _ => none
+  | .defaulting op testNull operand =>
+      if indirect then none else expandDefaulting env p op testNull operand
+  | .changeCase upper all pattern =>
+      if indirect then none
+      else expandCase env p (if upper then caseUpChar else caseDownChar) all pattern
+  | .toggleCase all pattern =>
+      if indirect then none else expandCase env p caseToggleChar all pattern
+  | _ => none
 end
 
 /-- Expand a statically determined word to bytes, or `none` when any part
