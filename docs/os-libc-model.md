@@ -116,6 +116,23 @@ partial startup traces and prefixes admitted by the loaded image.
 - `OS.syscall_refines` relates ordinary results to `StepPosix` under explicit
   non-pipe and non-process premises. `OS.fork_shares` preserves the shared
   descriptions. `OS.execve_failed` preserves the world on load error.
+- `OS.Dup2Step` abbreviates a successful `dup2` step and its syscall
+  event. `OS.dup2_bad_source` and `OS.dup2_self` distinguish a missing
+  source (EBADF) from duplicating a valid descriptor onto itself. Both
+  preserve the world, including close-on-exec flags.
+- `OS.dup2_replace` gives the exact process table for a valid source and
+  a different target. Only the target entry of the caller is replaced.
+  It shares the source's open file description with close-on-exec cleared.
+  The open file and inode tables stay unchanged. Closing the old target
+  can affect locks.
+- `OS.dup2_order` constructs both orders of two successful copies for
+  pairwise distinct descriptor numbers `a`, `b` and `c`, with `a` and
+  `b` open. After `a → b` then `b → c`, both refer to the original
+  description of `a`. In reverse order, `c` retains the original
+  description of `b`. The final entries at `c` agree exactly when `a`
+  and `b` originally shared an open file description ID.
+  These are properties of the modeled requests.
+  Bash still needs to translate redirections into such requests.
 - `OS.execve_of_pathLookup` turns a successful lookup into an `OS.step`
   loading that image in the same world, for any arguments and new environment.
   This step can be used directly with `OS.execve_loaded` and `OS.execve_cloexec`.

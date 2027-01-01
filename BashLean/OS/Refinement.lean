@@ -40,6 +40,89 @@ theorem OS.syscall_refines {w w' : World} {op : PosixOp} {r : Result PosixResult
   rw [← hs.1, ← hs.2.2]
   exact w.linux_refines op
 
+/-- The descriptor entry of the calling process, without dereferencing
+its open file description. -/
+def World.fdEntry (w : World) (fd : Fd) : Option FdEntry :=
+  (w.fs.procs.get w.pid).bind (·.fds.get fd)
+
+/-- A successful copy, including its exact syscall observation. -/
+abbrev OS.Dup2Step (w : World) (src dst : Fd) (after : World) : Prop :=
+  OS.step w (.syscall (.dup2 src dst)) (.ok (.okFd dst))
+    [.syscall w.pid (.dup2 src dst) (.ok (.okFd dst))] after
+
+/-- A missing source descriptor leaves the world unchanged, even when
+both descriptor numbers are the same. -/
+theorem OS.dup2_bad_source {w : World} {src : Fd} (dst : Fd)
+    (missing : w.fdEntry src = none) :
+    OS.step w (.syscall (.dup2 src dst)) (.error .EBADF)
+      [.syscall w.pid (.dup2 src dst) (.error .EBADF)] w := by
+  have plain : w.pipeOp? (.dup2 src dst) = none := rfl
+  cases hp : w.fs.procs.get w.pid with
+  | none =>
+    simp [OS.step, OS.run, observe, World.syscall, requiresProcessRequest, plain,
+      World.linux, evalOp, lookupProc, hp]
+  | some p =>
+    simp [World.fdEntry, hp] at missing
+    simp [OS.step, OS.run, observe, World.syscall, requiresProcessRequest, plain,
+      World.linux, evalOp, lookupProc, hp, missing]
+
+/-- Self-duplication checks the source but preserves even its CLOEXEC bit. -/
+theorem OS.dup2_self {w : World} {p : ProcState} {fd : Fd} {entry : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p) (source : p.fds.get fd = some entry) :
+    OS.Dup2Step w fd fd w := by
+  unfold OS.Dup2Step
+  have plain : w.pipeOp? (.dup2 fd fd) = none := rfl
+  simp [OS.step, OS.run, observe, World.syscall, requiresProcessRequest, plain,
+    World.linux, evalOp, lookupProc, hp, source]
+
+private theorem install_after_close (fds : AssocMap Fd FdEntry) (fd : Fd) (entry : FdEntry) :
+    (fds.erase fd).set fd entry = fds.set fd entry := by
+  simp only [AssocMap.set, AssocMap.erase_erase]
+
+/-- A distinct target acquires the source's open file description and a
+clear CLOEXEC bit. Replacing an occupied target can affect locks, but
+only the calling process's target entry changes in the descriptor tables. -/
+theorem OS.dup2_replace {w : World} {p : ProcState} {src dst : Fd} {entry : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p) (source : p.fds.get src = some entry)
+    (different : src ≠ dst) :
+    ∃ after : World,
+      OS.Dup2Step w src dst after ∧
+      after.pid = w.pid ∧ after.fs.procs = w.fs.procs.set w.pid
+        { p with fds := p.fds.set dst ⟨entry.ofd, false⟩ } ∧
+      after.fs.openFiles = w.fs.openFiles ∧ after.fs.inodes = w.fs.inodes := by
+  have plain : w.pipeOp? (.dup2 src dst) = none := rfl
+  unfold OS.Dup2Step
+  cases target : p.fds.get dst <;>
+    simp [OS.step, OS.run, observe, World.syscall, requiresProcessRequest, plain,
+      World.linux, evalOp, lookupProc, hp, source, different, closeFdInState, target,
+      FSState.setProc, FSState.setLocks, AssocMap.set_set_same, install_after_close]
+
+/-- Copying a to b before copying b to c leaves b and c on a's original
+description. Reversing the order leaves c on b's original description.
+The original descriptions need not be distinct. -/
+theorem OS.dup2_order {w : World} {p : ProcState} {a b c : Fd} {x y : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p)
+    (ha : p.fds.get a = some x) (hb : p.fds.get b = some y)
+    (ab : a ≠ b) (bc : b ≠ c) (ac : a ≠ c) :
+    ∃ left first right second,
+      OS.Dup2Step w a b left ∧ OS.Dup2Step left b c first ∧
+      OS.Dup2Step w b c right ∧ OS.Dup2Step right a b second ∧
+      first.fdEntry b = some ⟨x.ofd, false⟩ ∧ first.fdEntry c = some ⟨x.ofd, false⟩ ∧
+      second.fdEntry b = some ⟨x.ofd, false⟩ ∧ second.fdEntry c = some ⟨y.ofd, false⟩ := by
+  obtain ⟨left, stepL, pidL, tableL, _⟩ := OS.dup2_replace hp ha ab
+  have procL : left.fs.procs.get left.pid =
+      some { p with fds := p.fds.set b ⟨x.ofd, false⟩ } := by simp [pidL, tableL]
+  obtain ⟨first, stepF, pidF, tableF, _⟩ :=
+    OS.dup2_replace procL (AssocMap.get_set_eq ..) bc
+  obtain ⟨right, stepR, pidR, tableR, _⟩ := OS.dup2_replace hp hb bc
+  have procR : right.fs.procs.get right.pid =
+      some { p with fds := p.fds.set c ⟨y.ofd, false⟩ } := by simp [pidR, tableR]
+  have aStillOpen : (p.fds.set c ⟨y.ofd, false⟩).get a = some x := by
+    rw [AssocMap.get_set_ne _ _ ac, ha]
+  obtain ⟨second, stepS, pidS, tableS, _⟩ := OS.dup2_replace procR aStillOpen ab
+  refine ⟨left, first, right, second, stepL, stepF, stepR, stepS, ?_⟩
+  simp [World.fdEntry, pidF, tableF, pidS, tableS, AssocMap.get_set_cases, bc, Ne.symm bc]
+
 /-- Both processes see the same descriptor entries and the same OFD table
 immediately after a successful fork. -/
 theorem OS.fork_shares {w w' : World} {child : Pid} {events : List Event}
