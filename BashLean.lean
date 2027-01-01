@@ -11,6 +11,7 @@ import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Heredoc
 import BashLean.Semantics.Redirection
 
 open Lean
