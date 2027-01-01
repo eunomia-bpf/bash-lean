@@ -1,0 +1,23 @@
+name: PR template check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  template:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            fs.writeFileSync('pr-body.md', process.env.PR_BODY || '');
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Check PR template
+        run: python3 .github/scripts/check_pr_template.py --body-file pr-body.md
