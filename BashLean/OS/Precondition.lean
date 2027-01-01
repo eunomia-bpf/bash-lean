@@ -23,13 +23,17 @@ structure LiveEnvSnapshot where
   writableDirs : List String
 deriving DecidableEq, Repr
 
-/-- The `PATH` directories of an environment, split on `:`. -/
-def envPathDirs (env : Env) : List String := pathDirs env
+/-- The directories searched by a shell started in this world. Bash uses its
+built-in path only when `PATH` is absent. An empty `PATH` is kept. -/
+def World.startupPathDirs (w : World) : List String :=
+  match Env.lookup w.environ "PATH" with
+  | some _ => pathDirs w.environ
+  | none => splitChar ':' w.defaultPath
 
-/-- The writable `PATH` directories of a world, computed directly from the
+/-- The writable search directories of a world at shell startup, computed directly from the
 world's environment and filesystem. -/
 def World.writablePathDirs (w : World) : List String :=
-  (envPathDirs w.environ).filter fun d => w.writable d
+  w.startupPathDirs.filter fun d => w.writable d
 
 /-- Snapshot fidelity: the snapshot matches the world's environment and its
 recorded writable dirs are exactly the writable `PATH` dirs of the world. -/
@@ -376,6 +380,28 @@ theorem worldWritablePath_not_ready : ¬ Ready policyUsr worldWritablePath := by
   have h0 : trustedDir policyUsr "/tmp" = false := by decide
   rw [h0] at ht
   simp at ht
+
+/-- Starting without `PATH` is rejected when the built-in path searches a
+writable current directory, whatever roots the policy trusts. -/
+theorem absent_path_rejected {w : World} {s : LiveEnvSnapshot} (p : Policy)
+    (absent : Env.lookup w.environ "PATH" = none)
+    (searched : "." ∈ splitChar ':' w.defaultPath) (writable : w.writable "." = true)
+    (hcap : Captures s w) : checkEnvPrecondition s p = false := by
+  have hmem : "." ∈ s.writableDirs := by
+    rw [hcap.2 "."]
+    simp [World.writablePathDirs, World.startupPathDirs, absent, searched, writable]
+  have untrusted : trustedDir p "." = false := by
+    simp [trustedDir, underRoot, show isAbsolute "." = false from by decide]
+  cases h : checkEnvPrecondition s p with
+  | false => rfl
+  | true =>
+    simp only [checkEnvPrecondition, Bool.and_eq_true, List.all_eq_true] at h
+    rw [h.2 "." hmem] at untrusted
+    contradiction
+
+/-- The upstream built-in path searches the current directory. -/
+theorem default_path_searches_cwd : "." ∈ splitChar ':' ({} : World).defaultPath := by
+  decide
 
 /-- A capturing snapshot of the writable-PATH world never passes. -/
 theorem worldWritablePath_snap_mismatch (s : LiveEnvSnapshot)

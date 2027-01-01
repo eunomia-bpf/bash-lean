@@ -38,6 +38,11 @@ structure World extends ProcessImage where
   pid : Pid := 1
   inactive : AssocMap Pid ProcessImage := []
   pipes : AssocMap InodeId Pipe := []
+  /-- The search path Bash installs when it starts without `PATH`. It is fixed
+  when Bash is built. This is the upstream value, which ends with the current
+  directory. -/
+  defaultPath : String :=
+    "/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin:."
 deriving DecidableEq, Repr
 
 def World.resolve (w : World) (path : String) :
