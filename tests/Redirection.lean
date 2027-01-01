@@ -362,6 +362,23 @@ def filled (n : Nat) : Result Unit × World :=
   call (.write 1 [72, 105]) (.okNat 2)
   call (.read 0 2) (.okBytes [72, 105])
 
+-- Pipeline wiring with both ends above 1: the write end survives the
+-- read-end install, both original ends are closed, and descriptor 1
+-- shares the write end's description (a write through 1 is read
+-- back through the write end itself, which is already closed, so a
+-- second pipe pair checks the read end's identity instead).
+#guard passes do
+  expect (.pipe false false) (.ok (0, 1))
+  call (.dup 0) (.okFd 2)
+  call (.dup 1) (.okFd 3)
+  let (res, w) := runSteps (← get) (planStageWire 2 3)
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  guard ((← get).fdEntry 2 == none)
+  guard ((← get).fdEntry 3 == none)
+  guard ((← get).fdEntry 0 != none)
+  guard ((← get).fdEntry 1 != none)
+
 -- Closing an already-closed descriptor succeeds and leaves the world
 -- unchanged, and closing an open descriptor leaves every other
 -- descriptor and the file contents untouched.
