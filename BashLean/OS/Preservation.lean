@@ -149,11 +149,9 @@ theorem World.syscall_wf {w : World} (h : w.fs.WF) (op : PosixOp) :
   unfold syscall
   split
   · exact h
-  · exact h
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    split
+  · split
     · exact h
-    · exact World.linux_wf h _
+    · exact World.linux_wf h op
 
 theorem OS.run_preserves_wf {α : Type} (w : World) (req : Request α) (h : w.fs.WF) :
     (OS.run w req).2.2.fs.WF := by

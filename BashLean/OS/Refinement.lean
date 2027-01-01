@@ -1,0 +1,87 @@
+import BashLean.OS.Preservation
+
+/-! # Refinement of shell requests to POSIX filesystem operations -/
+
+namespace BashLean.OS
+
+open PosixFS
+
+/-- Successful calls and errno results both require a POSIX step.
+An unspecified outcome keeps the world unchanged. -/
+def MatchesPosix (w : World) (op : PosixOp) (r : Result PosixResult) (w' : World) : Prop :=
+  match r with
+  | .ok v => StepPosix .linux w.fs w.pid op v w'.fs
+  | .error e => StepPosix .linux w.fs w.pid op (.err e) w'.fs ∧ w' = w
+  | .blocked => False
+  | .unsupported _ => w' = w
+
+theorem World.linux_refines (w : World) (op : PosixOp) :
+    MatchesPosix w op (w.linux op).1 (w.linux op).2 := by
+  unfold linux
+  split
+  · rename_i s r rest he
+    exact StepPosix.okFSM (s' := s) (res := r) (by rw [he]; exact List.Mem.head _)
+  · rename_i s e rest he
+    have hm : Outcome.err s e ∈ evalOp .linux w.pid op w.fs := by
+      rw [he]; exact List.Mem.head _
+    have hs := Proofs.evalOp_err_preserves_state hm
+    subst s
+    exact ⟨StepPosix.errFSM hm, rfl⟩
+  all_goals exact rfl
+
+/-- Ordinary syscall steps refine the Linux selection. Pipe-specific I/O
+and process management have separate rules. -/
+theorem OS.syscall_refines {w w' : World} {op : PosixOp} {r : Result PosixResult}
+    {events : List Event} (noPipe : w.pipeOp? op = none)
+    (ordinary : requiresProcessRequest op = false)
+    (hs : OS.step w (.syscall op) r events w') : MatchesPosix w op r w' := by
+  simp only [OS.step, OS.run, observe, World.syscall, ordinary, Bool.false_eq_true,
+    ↓reduceIte, noPipe, Prod.mk.injEq] at hs
+  rw [← hs.1, ← hs.2.2]
+  exact w.linux_refines op
+
+/-- Both processes see the same descriptor entries and the same OFD table
+immediately after a successful fork. -/
+theorem OS.fork_shares {w w' : World} {child : Pid} {events : List Event}
+    {p : ProcState} (hp : w.fs.procs.get w.pid = some p)
+    (hs : OS.step w .fork (.ok child) events w') :
+    w'.fs.procs.get child = some p ∧ w'.fs.procs.get w.pid = some p ∧
+    w'.fs.openFiles = w.fs.openFiles ∧ w'.inactive.get child = some w.toProcessImage := by
+  simp only [OS.step, OS.run, observe, World.fork, hp, Prod.mk.injEq, Result.ok.injEq] at hs
+  rw [← hs.2.2, ← hs.1]
+  simp [FSState.setProc, AssocMap.get_set_cases, hp]
+
+theorem OS.execve_failed {w w' : World} {path : String} {argv : List String}
+    {env : Env} {e : Errno} {events : List Event}
+    (hs : OS.step w (.execve path argv env) (.error e) events w') :
+    w' = w ∧ events = [.execve w.pid path argv env (.error e)] := by
+  cases he : w.executable path <;>
+    simp [OS.step, OS.run, observe, World.execve, he] at hs
+  obtain ⟨rfl, rfl, rfl⟩ := hs
+  exact ⟨rfl, rfl⟩
+
+theorem OS.execve_loaded {w w' : World} {path : String} {argv : List String}
+    {env : Env} {id : ImageIdentity} {events : List Event}
+    (hs : OS.step w (.execve path argv env) (.ok id) events w') :
+    w.executable path = .ok id ∧ w'.image = some id ∧ w'.argv = argv ∧
+    w'.environ = env ∧ w'.pid = w.pid ∧ w'.fs = closeCloexecFds w.fs w.pid := by
+  cases he : w.executable path <;>
+    simp [OS.step, OS.run, observe, World.execve, he] at hs
+  obtain ⟨rfl, rfl, rfl⟩ := hs
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Lift the upstream descriptor theorem through an actual executable load. -/
+theorem OS.execve_cloexec {w w' : World} {path : String} {argv : List String}
+    {env : Env} {id : ImageIdentity} {events : List Event}
+    {p : ProcState} {fd : Fd} {fe : FdEntry} (hp : w.fs.procs.get w.pid = some p)
+    (hn : p.fds.keys.Nodup) (hf : p.fds.get fd = some fe)
+    (hs : OS.step w (.execve path argv env) (.ok id) events w') :
+    ∃ q, w'.fs.procs.get w'.pid = some q ∧
+      (fe.cloexec = true → q.fds.get fd = none) ∧
+      (fe.cloexec = false → q.fds.get fd = some fe) := by
+  obtain ⟨_, _, _, _, hpid, hfs⟩ := OS.execve_loaded hs
+  rw [hpid, hfs]
+  apply Proofs.execve_closes_cloexec (prof := .linux) hp hn hf
+  simp [evalOp, lookupProc, hp]
+
+end BashLean.OS

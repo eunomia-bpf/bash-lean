@@ -16,8 +16,11 @@ def World.linux (w : World) (op : PosixOp) : Action PosixResult :=
   | .unspecified msg :: _ => (.unsupported msg, w)
   | [] => (.unsupported "empty syscall outcome", w)
 
+def requiresProcessRequest (op : PosixOp) : Bool :=
+  op matches .execve | .createProc ..
+
 def World.syscall (w : World) (op : PosixOp) : Action PosixResult :=
-  if op matches .execve | .createProc .. then
+  if requiresProcessRequest op then
     (.unsupported "use the execve or fork request", w)
   else
     match w.pipeOp? op with
