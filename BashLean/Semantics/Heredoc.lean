@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.StaticWordProofs
 
 /-!
 # Heredoc and here-string bodies
