@@ -244,5 +244,80 @@ class WordExpansionDefaults(unittest.TestCase):
         self.assertIn("boom", proc.stderr)
 
 
+# (value of X, offset, length or None, expected expansion or None)
+# ``None`` value means X is unset; ``None`` expected means Bash reports an
+# error and the Lean guards assert ``none`` for the same bound. The Lean
+# side of this table is the ``substrWord`` ``#guard`` suite in
+# tests/Redirection.lean.
+# Lengths and offsets are decimal literals only (a leading zero reads
+# as octal, as in Bash arithmetic). Bounds Bash would evaluate as
+# arithmetic (``${X:Y}``, ``${X:1+1}``, ``${X:0x2}``, ``${X:x}``) are
+# outside this static fragment: the Lean guards assert ``none`` there.
+SUBSTRING_CASES = [
+    ("hello", "1", "3", "ell"),
+    ("hello", "1", None, "ello"),
+    ("hello", "0", None, "hello"),
+    ("hello", "5", "1", ""),
+    ("hello", "6", None, ""),
+    ("hello", "1", "0", ""),
+    ("hello", " 1 ", " 3 ", "ell"),
+    ("hello", " +1 ", None, "ello"),
+    ("hello", "", "2", "he"),
+    ("hello", "  ", None, "hello"),
+    ("hello", "1", "", ""),
+    ("hello", "00", None, "hello"),
+    ("héllo", "1", "2", "él"),
+    ("héllo", " -2 ", None, "lo"),
+    ("hello", " -1 ", "1 ", "o"),
+    ("hello", " -2 ", "1 ", "l"),
+    ("hello", " -5 ", "1 ", "h"),
+    ("hello", " -6 ", "1 ", ""),
+    ("hello", " -10 ", "2 ", ""),
+    ("hello", " -6 ", None, ""),
+    (None, "1", "2", ""),
+    (None, " -1 ", None, ""),
+    ("hello", "1", " -1 ", "ell"),
+    ("hello", "1", " -2 ", "el"),
+    ("hello", "1", " -3 ", "e"),
+    ("hello", "1", " -4 ", ""),
+    ("hello", "0", " -1 ", "hell"),
+    ("hello", "0", " -5 ", ""),
+    ("hello", " -1 ", " -2 ", None),
+    ("hello", " -2 ", " -1 ", "l"),
+    ("hello", "0", " -6 ", None),
+    ("hello", "1", " -5 ", None),
+    ("hello", " -1 ", " -2 ", None),
+    ("hello", " -6 ", " -1 ", ""),
+    ("hello", "5", " -1 ", None),
+    ("hello", "100", " -1 ", ""),
+    ("hello", "2", " -4 ", None),
+    ("hello", "1", " -9223372036854775808 ", None),
+    ("hello", "010", None, ""),
+    ("hello", "08", None, None),
+    ("hello", "1.5", None, None),
+    ("hello", "1", "2x", None),
+]
+
+
+def bash_substring(value, offset, length):
+    prefix = "unset X\n" if value is None else f"X={value!r}\n"
+    expr = "${X:" + offset + ("" if length is None else ":" + length) + "}"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
+class WordExpansionSubstring(unittest.TestCase):
+    def test_substring_matches_lean_guards(self):
+        for value, offset, length, expected in SUBSTRING_CASES:
+            with self.subTest(value=value, offset=offset, length=length):
+                self.assertEqual(bash_substring(value, offset, length), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
