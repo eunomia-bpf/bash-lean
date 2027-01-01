@@ -72,8 +72,19 @@ target directory even when more path components follow.
   `LOCPATH`, `TZDIR`, `HOSTALIASES`, `BASH_ENV`, `ENV`; `BASH_FUNC_*` is
   checked separately.
 - `Policy` — trusted roots and whether `BASH_FUNC_*` exports are allowed.
-- `hookDirty` — a non-empty hook variable outside the trusted roots, or a
-  non-empty `BASH_FUNC_*` not allowed by policy.
+- `underRoot` — an absolute path at or below a trusted root. Roots match
+  whole components, so `/usr` does not cover `/usr-evil`. A path containing
+  `..` is never trusted because the model does not resolve symlinks here.
+  `underRoot_sound` states this on path components.
+- `hookPaths` — the paths a hook value names. `LD_PRELOAD` is split on
+  colons and spaces, `LD_LIBRARY_PATH` on colons and semicolons, and the
+  other search lists on colons. An empty field of a search list is the
+  current directory and is not trusted. `LD_PRELOAD` skips empty fields.
+- `hookDirty` — a non-empty hook variable that names any path outside the
+  trusted roots, or a non-empty `BASH_FUNC_*` not allowed by policy. A hook
+  value containing `$` or a backquote is always dirty, since Bash and the
+  loader expand it before use. `hookDirty_false_paths` shows that a clean
+  hook names only trusted paths.
 - `dirtyVars_nil_iff` — no dirty variable iff every variable is clean.
 - `splitChar` — structural split of a string on one character (empty fields
   kept); `pathDirs` splits `PATH` on `:` with it, and `pathSegs` yields the

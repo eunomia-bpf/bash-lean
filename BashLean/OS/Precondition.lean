@@ -14,27 +14,8 @@ passing precondition yields no hijack events; paired counterexamples show the
 
 namespace BashLean.OS
 
-/-- Structural string prefix test, reducing by recursion on characters. -/
-def prefix? : List Char → List Char → Bool
-  | _, [] => true
-  | [], _ :: _ => false
-  | a :: as, b :: bs => a == b && prefix? as bs
-
-/-- `p` is a prefix of `s`. -/
-def strStartsWith (s p : String) : Bool := prefix? s.toList p.toList
-
-theorem strStartsWith_self (s : String) : strStartsWith s s = true := by
-  unfold strStartsWith
-  have h : ∀ (cs : List Char), prefix? cs cs = true := by
-    intro cs
-    induction cs with
-    | nil => rfl
-    | cons c rest ih => simp [prefix?, ih]
-  exact h s.toList
-
-/-- Is `d` under a trusted root of the policy? -/
-def trustedDir (p : Policy) (d : String) : Bool :=
-  p.trustedRoots.any fun r => strStartsWith d r
+/-- Is `d` at or below a trusted root of the policy? -/
+def trustedDir (p : Policy) (d : String) : Bool := underRoot p.trustedRoots d
 
 /-- Snapshot of the live environment at shell initialization. -/
 structure LiveEnvSnapshot where
@@ -220,14 +201,14 @@ def snapBashEnv : LiveEnvSnapshot :=
 
 theorem ldPreload_dirty :
     hookDirty policyUsr "LD_PRELOAD" "/tmp/evil.so" = true := by
-  unfold hookDirty
-  simp [hookVars, underRoot, policyUsr]
+  have untrusted : hookTrusted policyUsr "LD_PRELOAD" "/tmp/evil.so" = false := by decide
+  simp [hookDirty, hookVars, untrusted]
 
 theorem ldPreload_dirtyVars :
     dirtyVars policyUsr snapLD.environ = ["LD_PRELOAD"] := by
   have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
     unfold hookDirty
-    simp [hookVars, underRoot, policyUsr]
+    simp [hookVars, policyUsr]
   simp [snapLD, dirtyVars, hpath, ldPreload_dirty]
 
 theorem ldPreload_rejected : checkEnvPrecondition snapLD policyUsr = false := by
@@ -238,19 +219,19 @@ theorem ldPreload_hijack :
   simp [evalOS, hookEvents, snapLD]
   have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
     unfold hookDirty
-    simp [hookVars, underRoot, policyUsr]
+    simp [hookVars, policyUsr]
   simp [hpath, ldPreload_dirty]
 
 theorem bashEnv_dirty :
     hookDirty policyUsr "BASH_ENV" "/tmp/evil.sh" = true := by
-  unfold hookDirty
-  simp [hookVars, underRoot, policyUsr]
+  have untrusted : hookTrusted policyUsr "BASH_ENV" "/tmp/evil.sh" = false := by decide
+  simp [hookDirty, hookVars, untrusted]
 
 theorem bashEnv_dirtyVars :
     dirtyVars policyUsr snapBashEnv.environ = ["BASH_ENV"] := by
   have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
     unfold hookDirty
-    simp [hookVars, underRoot, policyUsr]
+    simp [hookVars, policyUsr]
   simp [snapBashEnv, dirtyVars, hpath, bashEnv_dirty]
 
 theorem bashEnv_rejected : checkEnvPrecondition snapBashEnv policyUsr = false := by
@@ -261,8 +242,30 @@ theorem bashEnv_hijack :
   simp [evalOS, hookEvents, snapBashEnv]
   have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
     unfold hookDirty
-    simp [hookVars, underRoot, policyUsr]
+    simp [hookVars, policyUsr]
   simp [hpath, bashEnv_dirty]
+
+/-- Spellings that share the text `/usr` with a trusted root but name, search
+or execute something outside it. Each was accepted by a plain prefix test. -/
+theorem prefix_spellings_untrusted :
+    (["/usr-evil/a.so", "/usr/../tmp/a.so", "/usr/lib/a.so:/tmp/b.so",
+        "/usr/lib/a.so /tmp/b.so"].all fun v =>
+      !hookTrusted policyUsr "LD_PRELOAD" v) = true ∧
+    (["/usr/lib:", "/usr/lib;/tmp"].all fun v =>
+      !hookTrusted policyUsr "LD_LIBRARY_PATH" v) = true ∧
+    (["/usr/$(id)", "/usr/`id`", "/usr/$X"].all fun v =>
+      !hookTrusted policyUsr "BASH_ENV" v) = true ∧
+    (["/usr-evil/bin", "/usr/../tmp", "usr", ""].all fun d =>
+      !trustedDir policyUsr d) = true := by
+  decide
+
+/-- Real lists under a trusted root stay usable. -/
+theorem trusted_spellings_accepted :
+    hookTrusted policyUsr "LD_PRELOAD" ":/usr/lib/a.so /usr//lib/./b.so" = true ∧
+    hookTrusted policyUsr "LD_LIBRARY_PATH" "/usr/lib:/usr/local/lib" = true ∧
+    hookTrusted policyUsr "BASH_ENV" "/usr/share/my env.sh" = true ∧
+    trustedDir policyUsr "/usr" = true ∧ trustedDir policyUsr "/usr/bin/" = true := by
+  decide
 
 /-! ### Worlds: clean witness and dirty counterexamples -/
 
@@ -335,7 +338,7 @@ theorem snapWorldClean_captures : Captures snapWorldClean worldClean := by
 theorem snapWorldClean_accepted :
     checkEnvPrecondition snapWorldClean policyUsr = true := by
   simp [checkEnvPrecondition, snapWorldClean, worldClean, policyUsr, dirtyVars,
-    hookDirty, hookVars, underRoot]
+    hookDirty, hookVars]
 
 /-- `snapshot_sound` applied to the clean world. -/
 theorem worldClean_ready : Ready policyUsr worldClean :=
@@ -345,7 +348,7 @@ theorem worldClean_ready : Ready policyUsr worldClean :=
 theorem worldClean_evalWorldOS : evalWorldOS policyUsr worldClean = [] := by
   rw [evalWorldOS, worldClean_dirs]
   simp [hookEvents, pathEvents, worldClean, policyUsr,
-    hookDirty, hookVars, underRoot]
+    hookDirty, hookVars]
 
 /-- A snapshot capturing `worldWritablePath` must have `"/tmp"` in its
 writable dirs, so the trusted-root check fails. -/
@@ -355,9 +358,7 @@ theorem worldWritablePath_rejects :
   intro s hcap
   have hmem : "/tmp" ∈ s.writableDirs := by
     rw [hcap.2 "/tmp", worldWritablePath_dirs]; simp
-  have huntrusted : trustedDir policyUsr "/tmp" = false := by
-    unfold trustedDir strStartsWith
-    simp [prefix?, policyUsr]
+  have huntrusted : trustedDir policyUsr "/tmp" = false := by decide
   have hall : s.writableDirs.all (fun d => trustedDir policyUsr d) = false := by
     cases h : s.writableDirs.all (fun d => trustedDir policyUsr d) with
     | false => rfl
@@ -372,9 +373,7 @@ theorem worldWritablePath_not_ready : ¬ Ready policyUsr worldWritablePath := by
   have hmem : "/tmp" ∈ worldWritablePath.writablePathDirs := by
     rw [worldWritablePath_dirs]; simp
   have ht := hr.2 "/tmp" hmem
-  have h0 : trustedDir policyUsr "/tmp" = false := by
-    unfold trustedDir strStartsWith
-    simp [prefix?, policyUsr]
+  have h0 : trustedDir policyUsr "/tmp" = false := by decide
   rw [h0] at ht
   simp at ht
 
@@ -404,7 +403,7 @@ theorem worldLD_hijack_rejected :
     simp at hfalse
   · have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
       unfold hookDirty
-      simp [hookVars, underRoot, policyUsr]
+      simp [hookVars, policyUsr]
     rw [evalWorldOS, worldLD_dirs]
     simp [hookEvents, pathEvents, worldLD, hpath, ldPreload_dirty]
   · intro s hcap
@@ -412,7 +411,7 @@ theorem worldLD_hijack_rejected :
       rw [hcap.1]
       have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
         unfold hookDirty
-        simp [hookVars, underRoot, policyUsr]
+        simp [hookVars, policyUsr]
       simp [worldLD, dirtyVars, hpath, ldPreload_dirty]
     simp [checkEnvPrecondition, hdirty]
 
@@ -430,7 +429,7 @@ theorem worldBashEnv_hijack_rejected :
     simp at hfalse
   · have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
       unfold hookDirty
-      simp [hookVars, underRoot, policyUsr]
+      simp [hookVars, policyUsr]
     rw [evalWorldOS, worldBashEnv_dirs]
     simp [hookEvents, pathEvents, worldBashEnv, hpath, bashEnv_dirty]
   · intro s hcap
@@ -438,7 +437,7 @@ theorem worldBashEnv_hijack_rejected :
       rw [hcap.1]
       have hpath : hookDirty policyUsr "PATH" "/usr/bin" = false := by
         unfold hookDirty
-        simp [hookVars, underRoot, policyUsr]
+        simp [hookVars, policyUsr]
       simp [worldBashEnv, dirtyVars, hpath, bashEnv_dirty]
     simp [checkEnvPrecondition, hdirty]
 
