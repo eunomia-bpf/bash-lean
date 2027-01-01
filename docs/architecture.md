@@ -13,8 +13,8 @@ the Linux OS/`libc` execution environment.
    decidable `checkEnvPrecondition` with soundness (`snapshot_sound`) and
    refinement (`evalOS_no_hijack`, `evalWorldOS_no_hijack`), paired with
    `LD_PRELOAD`/`BASH_ENV` world counterexamples.  See `docs/os-libc-model.md`.
-3. **Syntax (`BashLean/Syntax/`, planned)** — complete structured AST for
-   POSIX 2024 and GNU Bash.
+3. **Syntax (`BashLean/Syntax/`)** — structured POSIX 2024 and GNU Bash 5.2
+   words, command lists, redirections and compound commands with byte spans.
 4. **Parser (`BashLean/Parser/`, planned)** — lexer and parser with property
    tests and theorems.
 5. **Semantics (`BashLean/Semantics/`, planned)** — executable expansion,
@@ -40,3 +40,26 @@ audit.
 | `BashLean.OS.Vfs` | inodes, permissions, world, FD table, `OS.run`/`OS.step`, pipes |
 | `BashLean.OS.Env` | `environ`, `PATH`, startup hooks, `Contracts` |
 | `BashLean.OS.Precondition` | `LiveEnvSnapshot`, world `Ready`, `checkEnvPrecondition`, `evalOS`/`evalWorldOS` |
+| `BashLean.Syntax.Ast` | `Script`, `CommandList`, `Command`, `Word`, `Redirection` and `HereDoc` |
+| `BashLean.Syntax.Properties` | Source recovery, stage counts and ordered redirection projections |
+
+## Syntax and source positions
+
+`Script` pairs the original bytes with a command list. All spans use zero-based
+byte offsets in that buffer, including commands inside substitutions. Each
+top-level command span covers its own spelling. Leave leading and trailing
+trivia, pipeline prefixes and connecting operators between command spans.
+Heredoc headers, bodies and terminators have separate ranges so the parser
+can attach several bodies after reading a complete command line.
+
+`fragmentsFrom_isSome` characterizes a successful split by ordered, disjoint
+top-level spans within the buffer. `Script.fragments_lossless` proves that
+the fragments recover the command sequence and every input byte. The parser
+still needs to establish that the nodes describe those bytes. These results
+do not measure parse coverage or execution equivalence.
+
+Simple commands retain the interleaving of assignments, words and redirects.
+`redirections_at` preserves the position of each redirect in that sequence.
+Function definitions retain redirects for invocation. Arithmetic input and
+conditional operands keep their quote and expansion structure for later
+evaluation. Run `lake env lean tests/Syntax.lean` for executable examples.

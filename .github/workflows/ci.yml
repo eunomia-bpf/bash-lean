@@ -21,6 +21,8 @@ jobs:
         run: lake exe bashlean-axioms
       - name: Axiom negative selftest
         run: lake exe bashlean-selftest
+      - name: Shell syntax examples
+        run: lake env lean tests/Syntax.lean
       - name: Proof escapes check
         run: python3 tests/checks/check_proofs.py
       - name: Line limit check

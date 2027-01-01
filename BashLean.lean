@@ -3,6 +3,8 @@ import BashLean.OS.Path
 import BashLean.OS.Vfs
 import BashLean.OS.Env
 import BashLean.OS.Precondition
+import BashLean.Syntax.Ast
+import BashLean.Syntax.Properties
 
 open Lean
 
