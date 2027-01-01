@@ -132,6 +132,12 @@ partial startup traces and prefixes admitted by the loaded image.
   by `World.defaultPath`. The default is the upstream value, which ends with
   the current directory. Set the field for a Bash built with another path.
   An empty `PATH` is kept. `unset PATH` in a running shell is not modeled.
+- Use `w.pathLookup w.startupSearchEnv cmd` for a command search at
+  startup. `World.pathDirs_startupSearchEnv` proves that this lookup
+  uses exactly `w.startupPathDirs`, including repeated or empty entries.
+  The failure and slash rules of `World.pathLookup` still apply.
+  The search view leaves `w.environ` unchanged. Pass the intended export
+  list separately to `execve`.
 - `World.writablePathDirs` — computed directly from the world: the startup
   search directories whose inode in `w.fs` is writable.
 - `absent_path_rejected` — without `PATH`, no policy accepts a world whose
@@ -147,6 +153,13 @@ partial startup traces and prefixes admitted by the loaded image.
   Ready p w`.  Both halves of `Captures` are consumed: the clean environment
   is transported through `hcap.1`, and trust of the world's writable `PATH`
   dirs through `hcap.2`.
+- `startup_lookup_trusted` connects a faithful, passing snapshot with
+  a successful bare-name lookup in the same world. The chosen component
+  produces the returned executable image, all earlier probes fail, and
+  every writable entry through the chosen component has a trusted
+  spelling. This says nothing about trust of symlink targets. A search
+  can still succeed in an untrusted directory without write permission.
+  The loaded world's startup check is a separate obligation.
 - `evalOS p s` — snapshot startup events (`hookEvents` for each dirty hook,
   `pathEvents` / `execEvent` for each untrusted writable dir).
 - `evalWorldOS p w` — world startup semantics computed directly from
