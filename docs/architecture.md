@@ -7,10 +7,12 @@ the Linux OS/`libc` execution environment.
 
 1. **Audit (`BashLean/Audit/`, `BashLean.lean`)** — compile-time trust-base
    audit, standalone axiom gate executable, and negative selftest.
-2. **OS (`BashLean/OS/`, planned)** — POSIX paths and symlink resolution, VFS
+2. **OS (`BashLean/OS/`)** — POSIX paths and symlink resolution, VFS
    inodes, types, permissions, directories, symlinks, FD table, pipes, working
    directory; `environ`/`PATH` lookup; `libc`/`ld.so` and Bash startup hooks;
-   decidable `checkEnvPrecondition` with soundness.
+   decidable `checkEnvPrecondition` with soundness (`snapshot_sound`) and
+   refinement `evalOS_no_hijack`, paired with `LD_PRELOAD`/`BASH_ENV`
+   counterexamples.  See `docs/os-libc-model.md`.
 3. **Syntax (`BashLean/Syntax/`, planned)** — complete structured AST for
    POSIX 2024 and GNU Bash.
 4. **Parser (`BashLean/Parser/`, planned)** — lexer and parser with property
@@ -34,3 +36,7 @@ audit.
 | `BashLean` | Root import surface and compile-time meta-audit |
 | `BashLean.Audit.AxiomGate` | `bashlean-axioms` executable |
 | `BashLean.Audit.AxiomSelftest` | negative selftest executable |
+| `BashLean.OS.Path` | POSIX path normalization, symlinks, mounts |
+| `BashLean.OS.Vfs` | inodes, permissions, world, FD table, `OS.run`/`OS.step`, pipes |
+| `BashLean.OS.Env` | `environ`, `PATH`, startup hooks, `Contracts` |
+| `BashLean.OS.Precondition` | `LiveEnvSnapshot`, `Ready`, `checkEnvPrecondition`, `evalOS` |
