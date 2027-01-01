@@ -379,6 +379,65 @@ class WordExpansionIndirect(unittest.TestCase):
                 self.assertEqual(bash_indirect(referrer, target, expr), expected)
 
 
+# (environment assignments in order, stem, mode, expected expansion)
+# The Lean side of this table is the ``namesWord`` / parsed ``${!prefix…}``
+# ``#guard`` suite in tests/Redirection.lean. ``IFS`` assignments in the
+# environment are honoured by Bash, exactly as ``starSeparator`` reads
+# them. The empty stem is not in this table: Bash 5.2 expands ``${!*}``
+# and ``${!@}`` to empty, while the parser rejects them as bad
+# substitutions, so the Lean guards assert ``none`` there.
+NAMES_CASES = [
+    ([("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")], "F", "@",
+     "FOO FOO_BAR"),
+    ([("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")], "F", "*",
+     "FOO FOO_BAR"),
+    ([("FOO", "1"), ("FOO_BAR", "2")], "FOO", "@", "FOO FOO_BAR"),
+    ([("BAR", "3"), ("FOO", "1")], "F", "@", "FOO"),
+    ([("foo", "4")], "f", "@", "foo"),
+    ([("_P", "1"), ("_PX", "2")], "_P", "@", "_P _PX"),
+    ([("EMPTY_F", "")], "EM", "@", "EMPTY_F"),
+    ([("FOO", "1")], "ZZZ", "@", ""),
+    ([("FOO", "1")], "ZZZ", "*", ""),
+    ([], "F", "@", ""),
+    ([("IFS", ":"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOO:FOO_BAR"),
+    ([("IFS", ":"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "@", "FOO FOO_BAR"),
+    ([("IFS", "ab"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOOaFOO_BAR"),
+    ([("IFS", ""), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOOFOO_BAR"),
+    ([("IFS", " x"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOO FOO_BAR"),
+]
+
+
+def bash_names(env, stem, mode):
+    # A clean environment so no ambient variable leaks into the prefix
+    # list; assignments run in the listed order, so a repeated name keeps
+    # its first position, as ``dedupNames`` does. ``printf '%s\n'`` prints
+    # the expansion one name per line: the quoted form is array-like, so
+    # ``printf '%s'`` would drop all but the first name. The lines are
+    # joined with the separator the Lean model uses: a space for ``@``,
+    # the first character of ``IFS`` (a space when unset, none when
+    # empty) for ``*``.
+    assignments = "".join(f"{k}={v!r}\n" for k, v in env)
+    expr = "${!" + stem + mode + "}"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         assignments + "printf '%s\\n' \"" + expr + "\"\n"],
+        capture_output=True, text=True, check=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    names = proc.stdout.splitlines()
+    if mode == "@":
+        return " ".join(names)
+    ifd = dict(env).get("IFS")
+    sep = " " if ifd is None else (ifd[:1] if ifd else "")
+    return sep.join(names)
+
+
+class WordExpansionNames(unittest.TestCase):
+    def test_names_match_lean_guards(self):
+        for env, stem, mode, expected in NAMES_CASES:
+            with self.subTest(env=env, stem=stem, mode=mode):
+                self.assertEqual(bash_names(env, stem, mode), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
 

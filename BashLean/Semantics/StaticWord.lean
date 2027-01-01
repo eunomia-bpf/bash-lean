@@ -22,7 +22,8 @@ for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), and the transforms
+variable to expand (see `resolveIndirect`), the prefix name lists
+`${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
 variables (ASCII values only; see `expandTransform`). Every other
 construct — command or process substitution, arithmetic, globs, tilde,
@@ -161,6 +162,69 @@ def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → L
     if pat.length ≤ value.length && hasPrefix pat (value.drop (value.length - pat.length))
     then value.take (value.length - pat.length) ++ repl else value
 
+/-- Is `s` a plain variable name: a letter or `_` followed by letters,
+digits or `_`? Bash rejects an indirect expansion whose referrer value
+is not a valid name (`: invalid variable name`). -/
+def isVarName (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs => (c.isAlpha || c == '_') && cs.all (fun d => d.isAlpha || d.isDigit || d == '_')
+
+/-- Character-list form of `hasNamePrefix`, structural on the prefix. -/
+def hasNamePrefixList : List Char → List Char → Bool
+  | [], _ => true
+  | _, [] => false
+  | p :: ps, c :: cs => (p == c) && hasNamePrefixList ps cs
+
+/-- Does `name` begin with `prefix`? Compared on character lists, so the
+empty prefix matches every name and a prefix longer than the name
+matches none. -/
+def hasNamePrefix (stem name : String) : Bool :=
+  hasNamePrefixList stem.toList name.toList
+
+/-- Deduplicate a name list, keeping the first occurrence of each name.
+`seen` accumulates the names already emitted, in reverse order. -/
+def dedupNamesAux : List String → List String → List String
+  | [], seen => seen
+  | n :: ns, seen =>
+    if n ∈ seen then dedupNamesAux ns seen
+    else dedupNamesAux ns (n :: seen)
+
+def dedupNames (l : List String) : List String := (dedupNamesAux l []).reverse
+
+/-- The names of the variables in `env` whose names begin with `prefix`,
+in environment order, each name once. Duplicates in the ordered
+`environ` list collapse to their first occurrence. -/
+def matchingNames (env : Env) (stem : String) : List String :=
+  dedupNames ((env.map Prod.fst).filter (hasNamePrefix stem))
+
+/-- The separator joining a `${!prefix*}` result: the first character of
+`IFS` when `IFS` is set and nonempty, a space when `IFS` is unset, and
+no separator when `IFS` is empty. -/
+def starSeparator (env : Env) : List UInt8 :=
+  match Env.lookup env "IFS" with
+  | none => [32]
+  | some "" => []
+  | some v => match v.toList with
+    | [] => []
+    | c :: _ => c.toNat.toUInt8 :: []
+
+/-- Expand `${!prefix*}` and `${!prefix@}`: the names of the set
+variables whose names begin with `prefix`. The `@` form always joins
+with a space; the `*` form joins with `starSeparator`. An empty prefix
+matches nothing and a prefix that does not start with a letter or `_`
+is a bad substitution, so both reject with `none`, as does a prefix
+that is not valid UTF-8. An empty match is empty, never `none`. -/
+def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
+    Option (List UInt8) :=
+  match String.fromUTF8? stem with
+  | some stemStr =>
+    if stemStr.isEmpty || !isVarName stemStr then none
+    else some (List.intercalate
+      (match mode with | .at => [32] | .star => starSeparator env)
+      ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
+  | none => none
+
 mutual
 /-- Expand one statically determined word part. Dynamic parts return
 `none`. -/
@@ -177,6 +241,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .localized parts => whenQuotedOk parts (expandParts env parts)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
+  | .parameter (.names stem mode) => expandNames env stem mode
   | _ => none
 termination_by p => sizeOf p
 
@@ -503,14 +568,6 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .substring offset length => expandSubstring env p offset length
   | env, false, p, .transform t => expandTransform env p t
 termination_by _ _ _ op => sizeOf op + 2
-
-/-- Is `s` a plain variable name: a letter or `_` followed by letters,
-digits or `_`? Bash rejects an indirect expansion whose referrer value
-is not a valid name (`: invalid variable name`). -/
-def isVarName (s : String) : Bool :=
-  match s.toList with
-  | [] => false
-  | c :: cs => (c.isAlpha || c == '_') && cs.all (fun d => d.isAlpha || d.isDigit || d == '_')
 
 /-- Resolve an indirect expansion `${!NAME…}` to the parameter the
 operator applies to. The referrer must be a plain named variable whose

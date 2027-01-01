@@ -369,6 +369,176 @@ theorem expandIndirect_remove {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandRemove, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts] <;> rfl
 
+/-- Deduplication keeps exactly the members of the input list. -/
+theorem dedupNamesAux_mem {l seen : List String} {n : String} :
+    n ∈ dedupNamesAux l seen ↔ n ∈ l ∨ n ∈ seen := by
+  induction l generalizing seen with
+  | nil => simp [dedupNamesAux]
+  | cons a as ih =>
+    by_cases h : a ∈ seen
+    · have e : dedupNamesAux (a :: as) seen = dedupNamesAux as seen := by
+        simp [dedupNamesAux, h]
+      rw [e, ih]
+      constructor
+      · intro hmem; cases hmem with
+        | inl hh => exact Or.inl (List.mem_cons_of_mem a hh)
+        | inr hh => exact Or.inr hh
+      · intro hmem; cases hmem with
+        | inl hh => cases List.mem_cons.mp hh with
+          | inl heq => subst heq; exact Or.inr h
+          | inr hh2 => exact Or.inl hh2
+        | inr hh => exact Or.inr hh
+    · have e : dedupNamesAux (a :: as) seen = dedupNamesAux as (a :: seen) := by
+        simp [dedupNamesAux, h]
+      rw [e, ih]
+      constructor
+      · intro hmem; cases hmem with
+        | inl hh => exact Or.inl (List.mem_cons_of_mem a hh)
+        | inr hh => cases List.mem_cons.mp hh with
+          | inl heq => subst heq; exact Or.inl (List.mem_cons_self)
+          | inr hh2 => exact Or.inr hh2
+      · intro hmem; cases hmem with
+        | inl hh => cases List.mem_cons.mp hh with
+          | inl heq => subst heq; exact Or.inr (List.mem_cons_self)
+          | inr hh2 => exact Or.inl hh2
+        | inr hh => exact Or.inr (List.mem_cons_of_mem a hh)
+
+theorem dedupNames_mem {l : List String} {n : String} :
+    n ∈ dedupNames l ↔ n ∈ l := by
+  simp only [dedupNames, List.mem_reverse]
+  constructor
+  · intro h
+    exact (dedupNamesAux_mem.mp h).resolve_right (by simp)
+  · intro h
+    exact dedupNamesAux_mem.mpr (Or.inl h)
+
+/-- Deduplication emits each name at most once, and every emitted name was
+in the input or in the already-seen accumulator. -/
+theorem dedupNamesAux_nodup {l seen : List String} (hseen : seen.Nodup) :
+    (dedupNamesAux l seen).Nodup ∧ ∀ {x}, x ∈ dedupNamesAux l seen → x ∈ seen ∨ x ∈ l := by
+  induction l generalizing seen with
+  | nil => simp [dedupNamesAux, hseen]
+  | cons a as ih =>
+    by_cases h : a ∈ seen
+    · have e : dedupNamesAux (a :: as) seen = dedupNamesAux as seen := by
+        simp [dedupNamesAux, h]
+      rw [e]
+      obtain ⟨hnod, hmem⟩ := ih hseen
+      refine ⟨hnod, ?_⟩
+      intro x hx
+      cases hmem hx with
+      | inl hh => exact Or.inl hh
+      | inr hh => exact Or.inr (List.mem_cons_of_mem a hh)
+    · have e : dedupNamesAux (a :: as) seen = dedupNamesAux as (a :: seen) := by
+        simp [dedupNamesAux, h]
+      rw [e]
+      obtain ⟨hnod, hmem⟩ := ih (List.nodup_cons.mpr ⟨h, hseen⟩)
+      refine ⟨hnod, ?_⟩
+      intro x hx
+      cases hmem hx with
+      | inl hh => cases List.mem_cons.mp hh with
+        | inl heq => subst heq; exact Or.inr (List.mem_cons_self)
+        | inr hh2 => exact Or.inl hh2
+      | inr hh => exact Or.inr (List.mem_cons_of_mem a hh)
+
+theorem nodup_reverse {α : Type} (l : List α) : l.reverse.Nodup ↔ l.Nodup := by
+  induction l with
+  | nil => simp
+  | cons a as ih =>
+    rw [List.reverse_cons]
+    have hsing : List.Nodup [a] := List.nodup_cons.mpr ⟨by simp, by simp⟩
+    constructor
+    · intro h
+      rw [List.nodup_append] at h
+      obtain ⟨hrev, _, hne⟩ := h
+      apply List.nodup_cons.mpr
+      refine ⟨?_, ih.mp hrev⟩
+      intro hmem
+      have hrev' : a ∈ as.reverse := List.mem_reverse.mpr hmem
+      exact (hne a hrev' a (List.mem_singleton_self a)) rfl
+    · intro h
+      obtain ⟨ha, has⟩ := List.nodup_cons.mp h
+      rw [List.nodup_append]
+      refine ⟨ih.mpr has, hsing, ?_⟩
+      intro x hx y hy
+      simp only [List.mem_singleton] at hy
+      subst hy
+      intro hxy
+      subst hxy
+      exact ha (List.mem_reverse.mp hx)
+
+theorem dedupNames_nodup (l : List String) : (dedupNames l).Nodup := by
+  simp only [dedupNames]
+  rw [nodup_reverse]
+  exact (dedupNamesAux_nodup (by simp)).1
+
+/-- A returned prefix-list name is an environment name carrying the
+prefix, and every such name is returned. -/
+theorem matchingNames_mem {env : Env} {stem n : String} :
+    n ∈ matchingNames env stem ↔ n ∈ env.map Prod.fst ∧ hasNamePrefix stem n = true := by
+  simp only [matchingNames, dedupNames_mem, List.mem_filter]
+
+theorem matchingNames_nodup (env : Env) (stem : String) :
+    (matchingNames env stem).Nodup :=
+  dedupNames_nodup _
+
+/-- An unset `IFS` joins `${!prefix*}` with a space. -/
+theorem starSeparator_unset (env : Env) (h : Env.lookup env "IFS" = none) :
+    starSeparator env = [32] := by
+  simp [starSeparator, h]
+
+/-- An empty `IFS` joins `${!prefix*}` with no separator. -/
+theorem starSeparator_empty (env : Env) (h : Env.lookup env "IFS" = some "") :
+    starSeparator env = [] := by
+  simp [starSeparator, h]
+
+/-- A nonempty `IFS` joins `${!prefix*}` with its first character. -/
+theorem starSeparator_first (env : Env) (v : String) (c : Char) (cs : List Char)
+    (h : Env.lookup env "IFS" = some v) (hv : v.toList = c :: cs) (hne : v ≠ "") :
+    starSeparator env = [c.toNat.toUInt8] := by
+  simp [starSeparator, h, hv, hne]
+
+/-- A valid nonempty stem expands `@` as the space-joined prefix list. -/
+theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
+    (hname : isVarName stem = true) :
+    expandNames env stem.toUTF8 .at =
+      some (List.intercalate [32] ((matchingNames env stem).map (fun n => n.toUTF8.toList))) := by
+  have hdec : String.fromUTF8? stem.toUTF8 = some stem := fromUTF8?_toByteArray stem
+  unfold expandNames
+  rw [hdec]
+  have hempty : stem.isEmpty = false := by
+    cases he : stem.isEmpty with
+    | false => rfl
+    | true => exact absurd (String.isEmpty_iff.mp he) hne
+  simp [hempty, hname]
+
+/-- The empty stem matches nothing and rejects, as in Bash. -/
+theorem expandNames_empty_stem (env : Env) :
+    expandNames env "".toUTF8 .at = none := by
+  show (match String.fromUTF8? ("".toUTF8) with
+    | some stemStr => if stemStr.isEmpty || !isVarName stemStr then none
+      else some (List.intercalate [32] ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
+    | none => none) = none
+  rw [show ("".toUTF8 : ByteArray) = ("".toByteArray) from rfl, fromUTF8?_toByteArray ""]
+  simp
+
+/-- A stem not starting with a letter or `_` is a bad substitution. -/
+theorem expandNames_digit_stem (env : Env) :
+    expandNames env "1F".toUTF8 .at = none := by
+  show (match String.fromUTF8? ("1F".toUTF8) with
+    | some stemStr => if stemStr.isEmpty || !isVarName stemStr then none
+      else some (List.intercalate [32] ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
+    | none => none) = none
+  rw [show ("1F".toUTF8 : ByteArray) = ("1F".toByteArray) from rfl, fromUTF8?_toByteArray "1F"]
+  simp [isVarName]
+
+/-- A stem that is not valid UTF-8 rejects. -/
+theorem expandNames_invalid_utf8 (env : Env) :
+    expandNames env (ByteArray.mk #[255]) .at = none := by
+  unfold expandNames
+  have hbad : (ByteArray.mk #[255]).IsValidUTF8 = false := by decide
+  simp [String.fromUTF8?, hbad]
+
 /-- Replacement applies to the resolved value. -/
 theorem expandIndirect_replace {env : Env} {n target v : String}
     {mode : ReplaceMode} {pattern replParts : List WordPart} {pat repl : List UInt8}
