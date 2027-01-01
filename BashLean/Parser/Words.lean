@@ -34,7 +34,7 @@ def subscript (read : ReadParts) : P (Option (Subscript Parts)) := do
   if !(← eat "[") then return none
   if ← eat "@]" then return some (.all .at)
   if ← eat "*]" then return some (.all .star)
-  let key ← read .operand "]"
+  let key ← read .arithmetic "]"
   expect "]"
   return some (.index key)
 
@@ -101,12 +101,14 @@ def parameterOp (read : ReadParts) : P (ParamOp Parts) := do
 
 def bracedExpansion (read : ReadParts) : P (Expansion Parts) := do
   let c ← peek
-  let pre := (c == '#' || c == '!') && (← peek 1) != '}' &&
+  let ambiguous := "#-?!".contains (← peek 1) && (← peek 2) != '}'
+  let pre := (c == '#' || c == '!') && !ambiguous &&
     (nameStart (← peek 1) || (← peek 1).isDigit || (special? (← peek 1)).isSome)
   if pre then advance
   let some param ← parameter read true | unsupported "parameter name"
   if pre && c == '#' then
-    expect "}"
+    if (← peek) != '}' then unsupported "operator after parameter length"
+    advance
     return .braced false param .length
   let indirect := pre && c == '!'
   if indirect then
@@ -132,6 +134,18 @@ def nested (parse : ReadList) (tick : Bool) : P CommandList := do
   modify fun s => { s with backtick := outer.backtick, pending := outer.pending }
   return body
 
+/-- A single closing parenthesis followed by a separator can instead
+close a subshell inside another subshell or a command substitution. -/
+def doubleParen? (read : ReadParts) : P (Option Word) := do
+  let s ← get
+  if !(← eat "((") then return none
+  let start ← position
+  let ps ← read .arithmetic ")"
+  let span ← spanFrom start
+  if ← eat "))" then return some ⟨span, ps⟩
+  set s
+  return none
+
 def dollar (parse : ReadList) (read : ReadParts) (quotes : Bool) : P WordPart := do
   advance
   if quotes && (← peek) == '\'' then
@@ -142,10 +156,7 @@ def dollar (parse : ReadList) (read : ReadParts) (quotes : Bool) : P WordPart :=
     let ps ← read .quoted "\""
     expect "\""
     return .localized ps
-  if ← eat "((" then
-    let ps ← read .arithmetic ")"
-    expect "))"
-    return .arithmetic .doubleParen ps
+  if let some expr ← doubleParen? read then return .arithmetic .doubleParen expr.parts
   if ← eat "[" then
     let ps ← read .arithmetic "]"
     expect "]"
@@ -250,9 +261,10 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     if "!^".contains (← peek) then advance
     if (← peek) == ']' then advance
     let pre ← bytesFrom start
-    let ps ← read .bracket "]"
-    if ← eat "]" then
-      return some (.bracket (if pre.size == 0 then ps else .literal pre :: ps))
+    if let .ok (ps, t) := (read .bracket "]").run (← get) then
+      if t.char == ']' then
+        set { t with pos := t.pos + 1 }
+        return some (.bracket (if pre.size == 0 then ps else .literal pre :: ps))
     set s
   if c == '{' && !s.ctx.posix && (m == .normal || m == .brace) then
     if let some part ← bracePart read then return some part
@@ -276,6 +288,8 @@ def readParts (parse : ReadList) : Nat → ReadParts
         continue
       if (m == .arithmetic || m == .regex) && s.char == '(' then depth := depth + 1
       if (m == .arithmetic || m == .regex) && s.char == ')' then depth := depth - 1
+      if m == .arithmetic && stops == "]" && s.char == '[' then depth := depth + 1
+      if m == .arithmetic && stops == "]" && s.char == ']' then depth := depth - 1
       if let some part ← part? parse (readParts parse fuel) m (ps.isEmpty && start == s.pos) then
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
         ps := ps.push part

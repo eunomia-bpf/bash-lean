@@ -66,8 +66,12 @@ def lists : Nat → ReadList
           if k.isEmpty && stops.isEmpty then
             drain read
             return ⟨chains.toList, some chain⟩
-          if stops.contains k && [")", "`", ";;", ";&", ";;&"].contains k then
-            return ⟨chains.toList, some chain⟩
+          if stops.contains k then
+            let compoundEnd := match chain.pipelines.getLast?.bind (·.stages.getLast?) with
+              | some ⟨_, .compound ..⟩ | some ⟨_, .function ..⟩ => true
+              | _ => false
+            if compoundEnd || [")", "`", ";;", ";&", ";;&"].contains k then
+              return ⟨chains.toList, some chain⟩
           syntaxError "expected command separator"
       let sep := if k == ";" then Separator.semicolon else if k == "&" then .background else .newline
       advance

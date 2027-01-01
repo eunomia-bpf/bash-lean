@@ -115,6 +115,7 @@ def redirect? (read : ReadParts) : P (Option Redirection) := do
   let some (fd, op, len) := s.redir? | return none
   advance len
   spaces
+  if (← get).redir?.isSome then syntaxError "missing redirection operand"
   let value ← if op == "<<" || op == "<<-" then
       RedirOpF.hereDoc <$> hereHeader read (op == "<<-")
     else do

@@ -26,7 +26,7 @@ private def arrayValue (read : ReadParts) : P (AssignValue Word) := do
     elems := elems.push (← arrayElement read)
   syntaxError "unterminated array"
 
-def assignment? (read : ReadParts) : P (Option SimplePart) := do
+def assignment? (read : ReadParts) (head : Bool) : P (Option SimplePart) := do
   let s ← get
   if !nameStart s.char then return none
   let name ← takeWhile nameChar
@@ -39,12 +39,14 @@ def assignment? (read : ReadParts) : P (Option SimplePart) := do
       | .index key => key | .all _ => []⟩
     sub := some (match idx with | .index _ => .index w | .all m => .all m)
   let some op ← assignOp? | set s; return none
+  if !head && (← peek) != '(' then set s; return none
   let value ← if ← eat "(" then arrayValue read else .scalar <$> word read .normal "" true
   return some (.assignment ⟨← spanFrom s.pos, name, sub, op, value⟩)
 
 def simple (read : ReadParts) : P Command := do
   let mut parts := #[]
   let mut head := true
+  let mut declaration := false
   let mut endPos ← position
   for _ in [:(← remaining) + 1] do
     spaces
@@ -53,17 +55,12 @@ def simple (read : ReadParts) : P Command := do
       parts := parts.push (.redirection r)
     else
       if (← get).done || (← get).operator.isSome then break
-      if let some part ← assignment? read then
-        match part with
-        | .assignment ⟨_, ⟨_, _, _, .scalar _⟩⟩ =>
-          if !head then
-            -- After a command name an assignment-shaped scalar is an argument.
-            modify fun s => { s with pos := endPos }
-            spaces
-            parts := parts.push (.word (← word read))
-          else parts := parts.push part
-        | _ => parts := parts.push part
+      let binding ← if head || declaration then assignment? read head else pure none
+      if let some part := binding then parts := parts.push part
       else
+        if head then
+          -- Declaration builtins allow compound assignments in argument position.
+          declaration := ["declare", "typeset", "local", "readonly", "export"].contains (← token)
         parts := parts.push (.word (← word read))
         head := false
     endPos ← position
@@ -223,11 +220,11 @@ private def caseOf (parse : ReadList) (read : ReadParts) : P Compound := do
   return .caseOf subject ⟨arms.toList, last⟩
 
 def compound? (parse : ReadList) (read : ReadParts) : P (Option Compound) := do
-  if ← eat "((" then
-    let expr ← word read .arithmetic ")" true
-    expect "))"
-    return some (.arithmetic expr)
-  if ← accept "(" then return some (.subshell (← block parse ")"))
+  if let some expr ← doubleParen? read then return some (.arithmetic expr)
+  if ← accept "(" then
+    let body ← block parse ")"
+    if body.terminated.isEmpty && body.final.isNone then syntaxError "empty subshell"
+    return some (.subshell body)
   if ← accept "{" then return some (.braceGroup (← block parse "}"))
   if ← accept "[[" then
     linebreak read
@@ -251,7 +248,7 @@ private def functionHead? (read : ReadParts) : P (Option (FunctionStyle × ByteA
   let keyword ← accept "function"
   if keyword then spaces
   let name ← token
-  if name.isEmpty || name == "<word>" || (← get).operator.isSome then
+  if name.isEmpty || name == "<word>" || name.contains '=' || (← get).operator.isSome then
     if keyword then syntaxError "expected function name"
     return none
   advance name.utf8ByteSize

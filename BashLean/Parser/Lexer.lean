@@ -167,11 +167,13 @@ def Cursor.redir? (s : Cursor) : Option (FdSource × String × Nat) := Id.run do
 The caller supplies the current alias environment for each complete input. -/
 def expandAlias (commandPosition : Bool) : P Unit := do
   if (← get).ctx.aliases.isEmpty then return
+  let mut eligible := commandPosition
   for _ in [:(← get).ctx.aliases.length + 1] do
     let s ← get
     let (expired, active) := s.active.partition (·.stop ≤ s.pos)
     modify fun t => { t with active }
-    unless commandPosition || expired.any (·.nextWord) do return
+    unless eligible || expired.any (·.nextWord) do return
+    eligible := true
     let key := s.token
     if key == "<word>" || key.isEmpty || s.operator.isSome ||
         active.any (·.name == key) then return
