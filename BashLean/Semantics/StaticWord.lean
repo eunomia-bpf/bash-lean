@@ -359,14 +359,13 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
   | .bracket parts :: ps =>
     match compilePattern env ps with
     | none => none
-    | some rest => some (bracketTok parts :: rest)
+    | some rest => (bracketTok parts).map (· :: rest)
   | _ :: _ => none
 termination_by ps => sizeOf ps
 
 /-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
-`${NAME,,pat}` for a named variable. An empty compiled pattern — an
-empty operand, or one that expands to nothing unquoted — matches
-nothing in Bash and rejects the word. -/
+`${NAME,,pat}` for a named variable. Values and patterns outside
+`caseSupported`, including an empty pattern, reject the word. -/
 def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
     Option (List WordPart) → Option (List UInt8)
   | env, p, upper, all, pattern =>
@@ -377,11 +376,12 @@ def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
       | none => some []
       | some v =>
         match pattern with
-        | none => some (applyCase upper all none v.toUTF8.toList)
+        | none => if caseSupported none v.toUTF8.toList
+                  then some (applyCase upper all none v.toUTF8.toList) else none
         | some patParts =>
           match compilePattern env patParts with
-          | some toks => if toks.isEmpty then none
-                         else some (applyCase upper all (some toks) v.toUTF8.toList)
+          | some toks => if caseSupported (some toks) v.toUTF8.toList
+                         then some (applyCase upper all (some toks) v.toUTF8.toList) else none
           | none => none
 termination_by _ _ _ _ pattern => sizeOf pattern + 1
 
@@ -397,11 +397,12 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
       | none => some []
       | some v =>
         match pattern with
-        | none => some (toggleApply all none v.toUTF8.toList)
+        | none => if caseSupported none v.toUTF8.toList
+                  then some (toggleApply all none v.toUTF8.toList) else none
         | some patParts =>
           match compilePattern env patParts with
-          | some toks => if toks.isEmpty then none
-                         else some (toggleApply all (some toks) v.toUTF8.toList)
+          | some toks => if caseSupported (some toks) v.toUTF8.toList
+                         then some (toggleApply all (some toks) v.toUTF8.toList) else none
           | none => none
 termination_by _ _ _ pattern => sizeOf pattern + 1
 

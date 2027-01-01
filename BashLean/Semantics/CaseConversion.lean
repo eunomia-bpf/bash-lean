@@ -10,13 +10,10 @@ glob pattern. The operand compilation and environment lookup live in
 `BashLean.Semantics.StaticWord`, which expands unquoted expansions
 first and reads their bytes as glob syntax again, as Bash does.
 
-Conversion is bytewise over the value's UTF-8 bytes: ASCII letters
-map by 32, Latin-1 letters (U+00C0–U+00FF except the multiplication
-and division signs) map between their two-byte UTF-8 forms, and
-every other byte — including the continuation bytes of other
-characters — is unchanged. This is the fragment's boundary, not a
-claim about wider locales: GNU Bash in a UTF-8 locale also converts
-characters outside Latin-1, such as Greek.
+Conversion is bytewise over the value's UTF-8 bytes. How Bash converts
+a letter outside ASCII depends on the locale, which `Env` does not
+determine, so `caseSupported` admits only ASCII values. It also admits
+only patterns whose single-character match is certain.
 -/
 
 namespace BashLean.Semantics
@@ -156,30 +153,37 @@ def patternMatchesHead : List GlobTok → List UInt8 → Bool
   | _ :: _, [] => false
   | t :: _, c :: _ => tokMatches t c
 
-/-- The bytes a bracket member part contributes: quoted and escaped
-pieces are literal, continuations contribute nothing. -/
-def bracketMemberBytes : WordPart → List UInt8
-  | .literal b => b.toList
-  | .escaped b => [b]
-  | .continuation => []
-  | .singleQuoted b => b.toList
-  | .ansiCQuoted spelling =>
-    match decodeAnsiC spelling with
-    | .ok b => b.toList
-    | .error _ => []
-  | .doubleQuoted ps => ps.flatMap bracketMemberBytes
-  | _ => []
+/-- The bytes of a bracket class's parts. A quoted or escaped member is
+rejected: in `[a\-c]` Bash reads the `-` as a member, not as a range. -/
+def bracketPartBytes : List WordPart → Option (List UInt8)
+  | [] => some []
+  | .literal b :: ps => (bracketPartBytes ps).map (b.toList ++ ·)
+  | .continuation :: ps => bracketPartBytes ps
+  | _ :: _ => none
 
-/-- Compile a bracket part into a token. The parser keeps a leading
-`!`/`^` and a leading `]` inside the parts, so they are peeled here:
-the leading literal carries the negation flag and the leading `]`. -/
-def bracketTok (parts : List WordPart) : GlobTok :=
-  match parts with
-  | .literal pre :: rest =>
-    let negated := pre.toList.head? == some 94 || pre.toList.head? == some 33
-    .bracket negated ((if negated then pre.toList.drop 1 else pre.toList) ++
-      rest.flatMap bracketMemberBytes)
-  | _ => .bracket false (parts.flatMap bracketMemberBytes)
+/-- Compile the parts of a bracket class into a token. The parser keeps a
+leading `!`/`^` inside the parts, so it is peeled here. -/
+def bracketTok (parts : List WordPart) : Option GlobTok :=
+  (bracketPartBytes parts).map fun bs =>
+    if bs.head? == some 94 || bs.head? == some 33 then .bracket true (bs.drop 1)
+    else .bracket false bs
+
+/-- Is the match of this token certain? A `[` or `\` inside a bracket class
+may start a class such as `[:alpha:]` or quote the next member. -/
+def tokSupported : GlobTok → Bool
+  | .lit b => b < 128
+  | .any | .all => true
+  | .bracket _ members => members.all fun b => b < 128 && b != 91 && b != 92
+
+/-- Does the model convert this value with this pattern as Bash does? The value
+must be ASCII. Bash matches the pattern against one whole character, so a
+pattern of several tokens is rejected: most match nothing, but `a*` and
+extended globs such as `+(a)` can match. -/
+def caseSupported (pat : Option (List GlobTok)) (v : List UInt8) : Bool :=
+  v.all (· < 128) && match pat with
+    | none => true
+    | some [t] => tokSupported t
+    | some _ => false
 
 /-- Scan a bracket class's members after its first member byte,
 accumulating `acc` in reverse. A `]` closes the class; running out

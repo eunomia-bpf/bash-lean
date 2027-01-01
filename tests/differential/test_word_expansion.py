@@ -178,12 +178,8 @@ CASE_CONVERSION_CASES = [
     ({"X": "hello", "P": "l"}, "${X^^$P}", "heLLo"),
     ({"X": "hello", "P": "*"}, "${X^^$P}", "HELLO"),
     ({"X": "hello", "P": "*"}, r'${X^^"$P"}', "hello"),
-    ({"X": "ab", "P": "a*"}, "${X^^$P}", "Ab"),
     ({"X": ""}, "${X^^}", ""),
     ({"X": "1"}, "${X^^}", "1"),
-    ({"X": "éèê"}, "${X^^}", "ÉÈÊ"),
-    ({"X": "éèê"}, "${X,,}", "éèê"),
-    ({"X": "éèê"}, "${X~~}", "ÉÈÊ"),
     ({"X": "a]b-c"}, "${X^^[]a]}", "A]b-c"),
     ({"X": "a]b-c"}, "${X^^[a-]}", "A]b-c"),
     ({"X": "a]b-c"}, "${X^^[-a]}", "A]b-c"),
@@ -207,6 +203,15 @@ class WordExpansionCaseConversion(unittest.TestCase):
         for env, expr, expected in CASE_CONVERSION_CASES:
             with self.subTest(env=env, expr=expr):
                 self.assertEqual(bash_case(env, expr), expected)
+
+    def test_patterns_of_several_parts_are_not_static(self):
+        # Each converts a letter here, or reads a quoted member literally.
+        # The Lean guards assert ``none``.
+        for pattern, expected in [
+                ("a*", "Ab]"), ("+(a)", "Ab]"), ("@(a|b)", "AB]"), ("[[:alpha:]]", "AB]"),
+                ("[[.a.]]", "Ab]"), (r"[a\-c]", "Ab]"), ("ab", "ab]")]:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(bash_case({"X": "ab]"}, "${X^^" + pattern + "}"), expected)
 
     def test_empty_patterns_are_not_static(self):
         # Bash 5.2 distinguishes the two empty forms: an unquoted

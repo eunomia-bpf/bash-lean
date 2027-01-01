@@ -350,18 +350,20 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "l")] == some "heLLo".toUTF8.toList
 #guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "*")] == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^\"$P\"}" [("X", "hello"), ("P", "*")] == some "hello".toUTF8.toList
-#guard patExpand "cmd ${X^^$P}" [("X", "ab"), ("P", "a*")] == some "Ab".toUTF8.toList
+#guard patExpand "cmd ${X^^$P}" [("X", "ab"), ("P", "a*")] == none
 #guard patExpand "cmd ${X^^$UNSET}" == none
 #guard patExpand "cmd ${X^^\"\"}" == none
 #guard patExpand "cmd ${X^^}" [] == some []
 #guard patExpand "cmd ${X^}" [] == some []
 #guard patExpand "cmd ${X^^}" [("X", "")] == some []
 #guard patExpand "cmd ${X^^}" [("X", "1")] == some "1".toUTF8.toList
-#guard patExpand "cmd ${X^^}" [("X", "éèê")] == some "ÉÈÊ".toUTF8.toList
-#guard patExpand "cmd ${X,,}" [("X", "éèê")] == some "éèê".toUTF8.toList
-#guard patExpand "cmd ${X~~}" [("X", "éèê")] == some "ÉÈÊ".toUTF8.toList
-#guard patExpand "cmd ${X^^}" [("X", "ÿ")] == some "ÿ".toUTF8.toList
-#guard patExpand "cmd ${X,,}" [("X", "ÿ")] == some "ÿ".toUTF8.toList
+-- Case mapping outside ASCII depends on the locale.
+#guard patExpand "cmd ${X^^}" [("X", "éèê")] == none
+#guard patExpand "cmd ${X~}" [("X", "aé")] == none
+#guard patExpand "cmd ${X^^é}" == none
+-- Only a pattern of one part is certain to match, or not match, one character.
+#guard ["ab", "*a", "?h", "**", "+(h)", "@(h|e)", "[[:alpha:]]", "[[.h.]]", "[a\\-l]", "[$P]"].all fun p =>
+  patExpand ("cmd ${X^^" ++ p ++ "}") [("X", "hello"), ("P", "h")] == none
 #guard patExpand "cmd ${X^^[]a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 #guard patExpand "cmd ${X^^[a-]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 #guard patExpand "cmd ${X^^[-a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
