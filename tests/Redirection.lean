@@ -352,6 +352,55 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 #guard patExpand "cmd ${!REF#h}" [("REF", "X"), ("X", "hello")] == some "ello".toUTF8.toList
 #guard patExpand "cmd ${!REF:-dflt}" [("REF", "X")] == some "dflt".toUTF8.toList
 
+/-- A `${!prefix*}` / `${!prefix@}` word. -/
+def namesWord (stem : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.names stem.toUTF8 mode)]⟩
+
+-- Prefix name lists: environment order, each name once, `@` space-joined.
+#guard staticWord? [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")]
+    (namesWord "F" .at) == some "FOO FOO_BAR".toUTF8.toList
+#guard staticWord? [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")]
+    (namesWord "F" .star) == some "FOO FOO_BAR".toUTF8.toList
+#guard staticWord? [("FOO", "1"), ("FOO_BAR", "2")] (namesWord "FOO" .at)
+    == some "FOO FOO_BAR".toUTF8.toList
+#guard staticWord? [("FOO", "1"), ("FOO_BAR", "2"), ("FOO", "3")] (namesWord "F" .at)
+    == some "FOO FOO_BAR".toUTF8.toList
+#guard staticWord? [("BAR", "3"), ("FOO", "1")] (namesWord "F" .at) == some "FOO".toUTF8.toList
+#guard staticWord? [("foo", "4")] (namesWord "f" .at) == some "foo".toUTF8.toList
+#guard staticWord? [("_P", "1"), ("_PX", "2")] (namesWord "_P" .at) == some "_P _PX".toUTF8.toList
+#guard staticWord? [("EMPTY_F", "")] (namesWord "E" .at) == some "EMPTY_F".toUTF8.toList
+#guard staticWord? [("FOO", "1")] (namesWord "ZZZ" .at) == some []
+#guard staticWord? [("FOO", "1")] (namesWord "ZZZ" .star) == some []
+#guard staticWord? [] (namesWord "F" .at) == some []
+-- `*` joins with the first character of `IFS`; `@` always with a space.
+#guard staticWord? [("IFS", ":"), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .star)
+    == some "FOO:FOO_BAR".toUTF8.toList
+#guard staticWord? [("IFS", ":"), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .at)
+    == some "FOO FOO_BAR".toUTF8.toList
+#guard staticWord? [("IFS", "ab"), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .star)
+    == some "FOOaFOO_BAR".toUTF8.toList
+#guard staticWord? [("IFS", ""), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .star)
+    == some "FOOFOO_BAR".toUTF8.toList
+#guard staticWord? [("IFS", " x"), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .star)
+    == some "FOO FOO_BAR".toUTF8.toList
+-- Empty or non-name stems are bad substitutions; `indices` stays rejected.
+#guard staticWord? [("FOO", "1")] (namesWord "" .at) == none
+#guard staticWord? [("FOO", "1")] (namesWord "" .star) == none
+#guard staticWord? [("FOO", "1")] (namesWord "1F" .at) == none
+#guard staticWord? [("FOO", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "FOO".toUTF8 .at)]⟩ == none
+#guard staticWord? [("FOO", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "FOO".toUTF8 .star)]⟩ == none
+-- Parsed prefix name lists agree with the hand-built words.
+#guard patExpand "cmd ${!F@}" [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3")] ==
+    some "FOO FOO_BAR".toUTF8.toList
+#guard patExpand "cmd ${!F*}" [("IFS", ":"), ("FOO", "1"), ("FOO_BAR", "2")] ==
+    some "FOO:FOO_BAR".toUTF8.toList
+#guard patExpand "cmd ${!F*}" [("FOO", "1"), ("FOO_BAR", "2")] ==
+    some "FOO FOO_BAR".toUTF8.toList
+#guard patExpand "cmd ${!ZZZ@}" [("FOO", "1")] == some []
+#guard patExpand "cmd ${!@}" [("FOO", "1")] == none
+#guard patExpand "cmd ${!*}" [("FOO", "1")] == none
+#guard patExpand "cmd ${!1F@}" [("FOO", "1")] == none
+
 
 -- Pattern removal: shortest and longest literal prefix / suffix.
 #guard staticWord? [("X", "hello")] (removeWord .start false [.literal "h".toUTF8]) == some "ello".toUTF8.toList
