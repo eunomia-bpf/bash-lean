@@ -2,6 +2,7 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Transform
 
 /-!
 # Static word expansion
@@ -18,7 +19,9 @@ expand statically to byte strings without glob metacharacters, quoting
 characters, backslashes or substitution syntax, and the case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 `${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), and the
+for the bytewise maps and single-character glob matcher), the `@`
+transforms `${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@E}`,
+`${NAME@Q}` and `${NAME@A}` (see `BashLean.Semantics.Transform`), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), and indirect expansions `${!NAME}` whose value names the
@@ -432,7 +435,7 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | env, false, p, .substring offset length => expandSubstring env p offset length
-  | _, _, _, _ => none
+  | env, false, p, .transform op => expandTransform env p op
 termination_by _ _ _ op => sizeOf op + 2
 
 /-- Is `s` a plain variable name: a letter or `_` followed by letters,
@@ -464,9 +467,7 @@ def resolveIndirect : Env → Parameter (List WordPart) → Option (Parameter (L
 /-- Expand an indirect braced parameter `${!NAME…}`: resolve `NAME`
 once and apply the operator to the resolved variable through the same
 expanders as the direct form, so the semantics is the generic one and
-not a second copy. The substring, case-conversion and transform
-operators are left to their own slices, as they are for direct forms
-in the parts of this fragment that still reject them. -/
+not a second copy. -/
 def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | env, p, .value =>
@@ -492,7 +493,22 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     match resolveIndirect env p with
     | some q => expandReplace env q mode pattern replacement
     | none => none
-  | _, _, _ => none
+  | env, p, .changeCase upper all pattern =>
+    match resolveIndirect env p with
+    | some q => expandChangeCase env q upper all pattern
+    | none => none
+  | env, p, .toggleCase all pattern =>
+    match resolveIndirect env p with
+    | some q => expandToggleCase env q all pattern
+    | none => none
+  | env, p, .substring offset length =>
+    match resolveIndirect env p with
+    | some q => expandSubstring env q offset length
+    | none => none
+  | env, p, .transform op =>
+    match resolveIndirect env p with
+    | some q => expandTransform env q op
+    | none => none
 termination_by _ _ op => sizeOf op + 1
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds

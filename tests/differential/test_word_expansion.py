@@ -373,5 +373,82 @@ class WordExpansionIndirect(unittest.TestCase):
                 self.assertEqual(bash_indirect(referrer, target, expr), expected)
 
 
+# (environment, expression, expected expansion) for the `@` transforms and
+# for indirect forms delegating to substring, case conversion and transforms.
+# The Lean side is the `transformWord` / `indirectWord` `#guard` suite in
+# tests/Redirection.lean. Non-ASCII case conversion is locale-dependent and
+# `Env` does not determine a locale, so the Lean fragment rejects non-ASCII
+# values for the case transforms while Bash converts them; only the rows
+# Bash and the fragment agree on are pinned here.
+TRANSFORM_CASES = [
+    ({"X": "a B c"}, "${X@U}", "A B C"),
+    ({"X": "a B c"}, "${X@L}", "a b c"),
+    ({"X": "a B c"}, "${X@u}", "A B c"),
+    ({"X": "ABC"}, "${X@u}", "ABC"),
+    ({"X": ""}, "${X@U}", ""),
+    ({"X": "a\\nb"}, "${X@E}", "a\nb"),
+    ({"X": "a\\tb"}, "${X@E}", "a\tb"),
+    ({"X": "a\\eb"}, "${X@E}", "a\x1bb"),
+    ({"X": "a\\\\b"}, "${X@E}", "a\\b"),
+    ({"X": "a\\qb"}, "${X@E}", "a\\qb"),
+    ({"X": "a\tb"}, "${X@E}", "a\tb"),
+    ({"X": "abc"}, "${X@Q}", "'abc'"),
+    ({"X": "a b"}, "${X@Q}", "'a b'"),
+    ({"X": ""}, "${X@Q}", "''"),
+    ({"X": "a'b"}, "${X@Q}", "'a'\\''b'"),
+    ({"X": "a\tb"}, "${X@Q}", "$'a\\tb'"),
+    ({"X": "a\nb"}, "${X@Q}", "$'a\\nb'"),
+    ({"X": "a\rb"}, "${X@Q}", "$'a\\rb'"),
+    ({"X": "a b"}, "${X@A}", "X='a b'"),
+    ({"X": "abc"}, "${X@A}", "X='abc'"),
+    ({"X": "a\tb"}, "${X@A}", "X=$'a\\tb'"),
+    ({}, "${X@U}", ""),
+    ({}, "${X@Q}", ""),
+    ({}, "${X@A}", ""),
+    ({"REF": "X", "X": "hello"}, "${!REF:1}", "ello"),
+    ({"REF": "X", "X": "hello"}, "${!REF: -2}", "lo"),
+    ({"REF": "X", "X": "hello"}, "${!REF^^}", "HELLO"),
+    ({"REF": "X", "X": "hello"}, "${!REF^}", "Hello"),
+    ({"REF": "X", "X": "hello"}, "${!REF~}", "Hello"),
+    ({"REF": "X", "X": "hello"}, "${!REF@U}", "HELLO"),
+    ({"REF": "X", "X": "a b"}, "${!REF@Q}", "'a b'"),
+]
+
+
+def bash_transform(env, expr):
+    # Values are assigned through $'...' so control bytes are real bytes,
+    # not backslash escapes in a single-quoted assignment.
+    def ansi(s):
+        out = []
+        for c in s:
+            if c == "\\": out.append("\\\\")
+            elif c == "'": out.append("\\'")
+            elif c == "\t": out.append("\\t")
+            elif c == "\n": out.append("\\n")
+            elif c == "\r": out.append("\\r")
+            elif ord(c) < 32 or ord(c) > 126: out.append(f"\\x{ord(c):02x}")
+            else: out.append(c)
+        return "$'" + "".join(out) + "'"
+    assignments = "".join(f"{k}={ansi(v)}\n" for k, v in env.items())
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "unset X REF\n" + assignments + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    return proc.stdout
+
+
+class WordExpansionTransforms(unittest.TestCase):
+    def test_transforms_match_lean_guards(self):
+        for env, expr, expected in TRANSFORM_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_transform(env, expr), expected)
+
+    def test_prompt_transform_is_not_static(self):
+        # `${NAME@P}` needs prompt-expansion state; the Lean guards assert
+        # `none` for it.
+        self.assertEqual(bash_transform({"X": "abc"}, "${X@P}"), "abc")
+
+
 if __name__ == "__main__":
     unittest.main()
