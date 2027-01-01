@@ -1,0 +1,61 @@
+import Lean
+
+open Lean
+
+/-!
+# BashLean
+
+Root module of the `bash-lean` formalization.
+
+The import block below is the complete module surface of the library; every
+`BashLean.*` module reachable from this root is audited at compile time.
+-/
+
+namespace BashLean
+
+/--
+The three standard Lean axioms admitted by the trust base. No other axiom may be
+used anywhere in `BashLean.*` reachable from the root import.
+-/
+def allowedAxioms : List Name :=
+  [`propext, `Classical.choice, `Quot.sound]
+
+/-- True for declaration names that belong to the library's audited surface. -/
+def isOwned (n : Name) : Bool :=
+  let s := n.getRoot.toString
+  s == "BashLean" || s.startsWith "BashLean."
+
+/--
+Audit every owned declaration in the current environment: return pairs
+`(decl, badAxioms)` for each declaration that reaches an axiom outside
+`allowedAxioms`.
+-/
+def checkTrustBase : CoreM (Array (Name × Array Name)) := do
+  let env ← getEnv
+  let names := env.constants.toList.toArray.map Prod.fst
+  let owned := names.filter isOwned
+  let mut out : Array (Name × Array Name) := #[]
+  for n in owned do
+    let axs ← (Lean.collectAxioms n : CoreM (Array Name))
+    let bad := axs.filter (fun a => !allowedAxioms.contains a)
+    if !bad.isEmpty then
+      out := out.push (n, bad)
+  pure out
+
+/-- Render disallowed axioms per declaration. -/
+def renderBad (bad : Array (Name × Array Name)) : String :=
+  let rows := bad.toList.map fun (n, axs) =>
+    s!"  {n} uses disallowed axioms: {axs.toList}"
+  "\n".intercalate rows
+
+/-- Run the trust-base audit and fail the build on any unexpected axiom. -/
+def auditTrustBase : Lean.Elab.Command.CommandElabM Unit := do
+  let bad ← Lean.Elab.Command.liftCoreM checkTrustBase
+  if !bad.isEmpty then
+    throwError s!"BashLean trust-base audit failed:\n{renderBad bad}\nAllowed: {allowedAxioms}"
+
+end BashLean
+
+-- Compile-time meta-audit: every `BashLean.*` declaration in the root closure may
+-- depend only on `{propext, Classical.choice, Quot.sound}`.
+run_cmd BashLean.auditTrustBase

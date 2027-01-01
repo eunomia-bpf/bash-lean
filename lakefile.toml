@@ -1,0 +1,20 @@
+name = "bashlean"
+version = "0.1.0"
+defaultTargets = ["BashLean", "bashlean-axioms", "bashlean-selftest"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "BashLean"
+roots = ["BashLean"]
+globs = ["BashLean", "BashLean.*"]
+
+[[lean_exe]]
+name = "bashlean-axioms"
+root = "BashLean.Audit.AxiomGate"
+
+[[lean_exe]]
+name = "bashlean-selftest"
+root = "BashLean.Audit.AxiomSelftest"
