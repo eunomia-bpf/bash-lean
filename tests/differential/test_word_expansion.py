@@ -67,3 +67,69 @@ class WordExpansionDefaults(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
+# ${V@Q}. ``None`` means V is unset. The expected values are the ones the
+# ``trWord`` guards in tests/Redirection.lean assert for the same inputs.
+# @Q is byte-wise in the C locale: printable ASCII (32-126) takes single
+# quotes, any other byte takes $'…' with named escapes and three-digit
+# octal escapes. The UTF-8 locale instead treats multibyte characters as
+# printable, so that case is pinned separately below under LC_ALL=C.
+TRANSFORM_CASES = [
+    ("hello World", "U", "HELLO WORLD"),
+    ("MiXeD 123 !", "L", "mixed 123 !"),
+    ("hello World", "u", "Hello World"),
+    ("aBC d", "u", "ABC d"),
+    ("1ab", "u", "1ab"),
+    (None, "U", ""),
+    (None, "L", ""),
+    (None, "u", ""),
+    ("é", "U", "É"),
+    ("É", "L", "é"),
+    ("÷", "U", "÷"),
+    ("×", "L", "×"),
+    ("abc", "Q", "'abc'"),
+    ("", "Q", "''"),
+    ("a b", "Q", "'a b'"),
+    ("a'b", "Q", "'a'\\''b'"),
+    ("a\\b", "Q", "'a\\b'"),
+    (None, "Q", ""),
+    ("a\nb", "Q", "$'a\\nb'"),
+    ("a\tb", "Q", "$'a\\tb'"),
+    ("a\x01b", "Q", "$'a\\001b'"),
+    ("a\x7fb", "Q", "$'a\\177b'"),
+    ("é", "Q", "'é'"),
+]
+
+
+def bash_transform(value, transform, locale="C.UTF-8"):
+    # Build V from octal bytes so control/high bytes survive the round
+    # trip, and pin the locale: @Q treats multibyte characters as
+    # printable only in a UTF-8 locale, while the Lean quoter is
+    # byte-wise.
+    if value is None:
+        prefix = "unset V\n"
+    else:
+        octal = "".join("\\%03o" % byte for byte in value.encode("utf-8"))
+        prefix = "V=$'%s'\n" % octal
+    env = {k: v for k, v in os.environ.items() if k != "V"}
+    env["LC_ALL"] = locale
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + 'printf \'%s\' "${V@' + transform + '}"\n'],
+        capture_output=True, text=True, check=True, env=env)
+    return proc.stdout
+
+
+class WordExpansionTransforms(unittest.TestCase):
+    def test_transforms_match_lean_guards(self):
+        for value, transform, expected in TRANSFORM_CASES:
+            with self.subTest(value=value, transform=transform):
+                self.assertEqual(bash_transform(value, transform), expected)
+
+    def test_quote_high_byte_in_c_locale(self):
+        # Byte-wise quoting: a UTF-8 é is two non-printable bytes in the
+        # C locale, matching the Lean `quoteBytes` guard.
+        self.assertEqual(bash_transform("é", "Q", locale="C"),
+                         "$'\\303\\251'")
