@@ -1,0 +1,294 @@
+import BashLean.Parser.Lexer
+
+namespace BashLean.Parser
+open BashLean.Syntax
+
+abbrev Parts := List WordPart
+abbrev ReadList := List String → Bool → P CommandList
+
+inductive Mode where
+  | normal | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | delimiter | regex | pattern | bracket | brace
+  deriving BEq
+
+abbrev ReadParts := Mode → String → P Parts
+
+def singleQuote (ansi : Bool) : P ByteArray := do
+  let start ← position
+  for _ in [:(← remaining)] do
+    if (← get).done then break
+    if (← peek) == '\'' then
+      let bytes ← bytesFrom start
+      advance
+      return bytes
+    if ansi && (← peek) == '\\' && (← remaining) > 1 then advance
+    advance
+  syntaxError "unterminated single quote"
+
+def special? : Char → Option SpecialParam
+  | '@' => some .at | '*' => some .star | '?' => some .status
+  | '#' => some .count | '-' => some .flags | '$' => some .pid
+  | '!' => some .lastAsync | '0' => some .shellName
+  | _ => none
+
+def subscript (read : ReadParts) : P (Option (Subscript Parts)) := do
+  if !(← eat "[") then return none
+  if ← eat "@]" then return some (.all .at)
+  if ← eat "*]" then return some (.all .star)
+  let key ← read .operand "]"
+  expect "]"
+  return some (.index key)
+
+def parameter (read : ReadParts) (braced : Bool) : P (Option (Parameter Parts)) := do
+  let c ← peek
+  if nameStart c then
+    let name ← takeWhile nameChar
+    let sub ← if braced then subscript read else pure none
+    return some (.variable name sub)
+  if c.isDigit && braced then
+    let digits ← takeWhile Char.isDigit
+    let n := digits.data.foldl (fun n d => n * 10 + d.toNat - 48) 0
+    return some (if n == 0 then .special .shellName else .positional n)
+  if let some sp := special? c then
+    advance
+    return some (.special sp)
+  if c.isDigit then
+    advance
+    return some (.positional (c.toNat - 48))
+  return none
+
+def transform? : Char → Option Transform
+  | 'U' => some .upper | 'u' => some .upperFirst | 'L' => some .lower
+  | 'E' => some .escaped | 'Q' => some .quoted | 'P' => some .promptString
+  | 'A' => some .assignment | 'a' => some .attributes
+  | 'K' => some .quotedPairs | 'k' => some .splitPairs
+  | _ => none
+
+def parameterOp (read : ReadParts) : P (ParamOp Parts) := do
+  if (← peek) == '}' then return .value
+  let colon ← eat ":"
+  let c ← peek
+  if "-+=?".contains c then
+    advance
+    let op := match c with
+      | '-' => DefaultOp.useDefault | '+' => .useAlternate
+      | '=' => .assignDefault | _ => .errorIfUnset
+    return .defaulting op colon (← read .operand "}")
+  if colon then
+    let offset ← read .arithmetic ":}"
+    let len ← if ← eat ":" then some <$> read .arithmetic "}" else pure none
+    return .substring offset len
+  if c == '#' || c == '%' then
+    advance
+    let longest ← eat (String.singleton c)
+    return .remove (if c == '#' then .start else .finish) longest (← read .operand "}")
+  if ← eat "/" then
+    let mode ← if ← eat "/" then pure ReplaceMode.all
+      else if ← eat "#" then pure (.anchored .start)
+      else if ← eat "%" then pure (.anchored .finish) else pure .first
+    let pat ← read .operand "/}"
+    let repl ← if ← eat "/" then some <$> read .operand "}" else pure none
+    return .replace mode pat repl
+  if c == '^' || c == ',' then
+    advance
+    let all ← eat (String.singleton c)
+    let pat ← read .operand "}"
+    return .changeCase (c == '^') all (if pat.isEmpty then none else some pat)
+  if ← eat "@" then
+    let some op := transform? (← peek) | unsupported "parameter transformation"
+    advance
+    return .transform op
+  unsupported "parameter operator"
+
+def bracedExpansion (read : ReadParts) : P (Expansion Parts) := do
+  let c ← peek
+  let pre := (c == '#' || c == '!') && (← peek 1) != '}' &&
+    (nameStart (← peek 1) || (← peek 1).isDigit || (special? (← peek 1)).isSome)
+  if pre then advance
+  let some param ← parameter read true | unsupported "parameter name"
+  if pre && c == '#' then
+    expect "}"
+    return .braced false param .length
+  let indirect := pre && c == '!'
+  if indirect then
+    match param with
+    | .variable name none =>
+      if ← eat "@}" then return .names name .at
+      if ← eat "*}" then return .names name .star
+    | .variable name (some (.all m)) =>
+      if ← eat "}" then return .indices name m
+    | _ => pure ()
+  let op ← parameterOp read
+  expect "}"
+  return .braced indirect param op
+
+/-- Substitutions have their own heredoc queue and closing-token context. -/
+def nested (parse : ReadList) (tick : Bool) : P CommandList := do
+  let outer ← get
+  let closer := if tick then "`" else ")"
+  modify fun s => { s with backtick := tick, pending := #[] }
+  let body ← parse [closer] false
+  expect closer
+  if !(← get).pending.isEmpty then unsupported "heredoc after substitution"
+  modify fun s => { s with backtick := outer.backtick, pending := outer.pending }
+  return body
+
+def dollar (parse : ReadList) (read : ReadParts) (quotes : Bool) : P WordPart := do
+  advance
+  if quotes && (← peek) == '\'' then
+    advance
+    return .ansiCQuoted (← singleQuote true)
+  if quotes && (← peek) == '"' then
+    advance
+    let ps ← read .quoted "\""
+    expect "\""
+    return .localized ps
+  if ← eat "((" then
+    let ps ← read .arithmetic ")"
+    expect "))"
+    return .arithmetic .doubleParen ps
+  if ← eat "[" then
+    let ps ← read .arithmetic "]"
+    expect "]"
+    return .arithmetic .brackets ps
+  if ← eat "(" then return .command .dollarParen (← nested parse false)
+  if ← eat "{" then return .parameter (← bracedExpansion read)
+  if let some p ← parameter read false then return .parameter (.bare p)
+  return .literal "$".toUTF8
+
+def globOp? : Char → Option GlobOp
+  | '?' => some .optional | '*' => some .zeroOrMore | '+' => some .oneOrMore
+  | '@' => some .exactlyOne | '!' => some .except
+  | _ => none
+
+def extglob (read : ReadParts) (op : GlobOp) : P WordPart := do
+  advance 2
+  let first ← read .pattern "|)"
+  let mut rest := #[]
+  for _ in [:(← remaining)] do
+    if !(← eat "|") then break
+    rest := rest.push (← read .pattern "|)")
+  expect ")"
+  return .extglob op ⟨first, rest.toList⟩
+
+def bracePart (read : ReadParts) : P (Option WordPart) := do
+  advance
+  let start ← position
+  let first ← read .brace ",}"
+  if ← eat "," then
+    let second ← read .brace ",}"
+    let mut rest := #[]
+    for _ in [:(← remaining)] do
+      if !(← eat ",") then break
+      rest := rest.push (← read .brace ",}")
+    if ← eat "}" then return some (.alternatives first second rest.toList)
+  else
+    let raw ← bytesFrom start
+    if ← eat "}" then
+      let some str := String.fromUTF8? raw | return none
+      let a :: b :: tail := str.splitOn ".." | return none
+      let valid := (a.toInt?.isSome && b.toInt?.isSome) ||
+        (a.length == 1 && b.length == 1 && a.toList.all Char.isAlpha && b.toList.all Char.isAlpha)
+      if valid && tail.length ≤ 1 && tail.all (·.toInt?.isSome) then
+        return some (.sequence a.toUTF8 b.toUTF8 (tail.head?.map String.toUTF8))
+  return none
+
+def stopWord (s : Cursor) (m : Mode) (stops : String) (depth : Nat) : Bool :=
+  s.done || (depth == 0 && stops.contains s.char) ||
+    ((m == .normal || m == .brace || m == .delimiter || m == .bracket) &&
+      boundary s && !s.processStart) ||
+    (m == .regex && depth == 0 && (blank s.char || "\n)".contains s.char))
+
+def escapedPart (m : Mode) : P WordPart := do
+  advance
+  if (← get).done then syntaxError "trailing backslash"
+  let c ← peek
+  if (m == .quoted || m == .delimiterQuote || m == .here || m == .hereStrip) && !"\\$`\n".contains c && !((m == .quoted || m == .delimiterQuote) && c == '"') then
+    return .literal "\\".toUTF8
+  advance
+  if c == '\n' then return .continuation
+  return .escaped c.toNat.toUInt8
+
+/-- Return none for ordinary bytes. Speculative brace and bracket expressions
+roll back when no syntactic closing delimiter exists. -/
+def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
+    P (Option WordPart) := do
+  let s ← get
+  let c := s.char
+  let quoted := m == .quoted || m == .delimiterQuote || m == .here || m == .hereStrip
+  if c == '\\' then return some (← escapedPart m)
+  if c == '$' && m != .delimiter && m != .delimiterQuote then return some (← dollar parse read (!quoted))
+  if c == '`' && m != .delimiter && m != .delimiterQuote then
+    advance
+    return some (.command .backquote (← nested parse true))
+  if quoted then return none
+  if c == '\'' then
+    advance
+    return some (.singleQuoted (← singleQuote false))
+  if c == '"' then
+    advance
+    let ps ← read (if m == .delimiter then .delimiterQuote else .quoted) "\""
+    expect "\""
+    return some (.doubleQuoted ps)
+  if m == .delimiter || m == .arithmetic || m == .bracket then return none
+  if s.processStart then
+    advance 2
+    return some (.process (if c == '<' then .input else .output) (← nested parse false))
+  if first && c == '~' then
+    advance
+    let stem ← takeWhile fun b => nameChar b || ".+-".contains b
+    if boundary (← get) || "/:".contains (← peek) || (← peek) == '}' then
+      return some (.tilde stem)
+    set s
+  if m == .regex then return none
+  if s.char 1 == '(' && (s.ctx.extglob || m == .pattern) then
+    if let some op := globOp? c then return some (← extglob read op)
+  if c == '*' then advance; return some .star
+  if c == '?' then advance; return some .question
+  if c == '[' then
+    advance
+    let start ← position
+    if "!^".contains (← peek) then advance
+    if (← peek) == ']' then advance
+    let pre ← bytesFrom start
+    let ps ← read .bracket "]"
+    if ← eat "]" then
+      return some (.bracket (if pre.size == 0 then ps else .literal pre :: ps))
+    set s
+  if c == '{' && !s.ctx.posix && (m == .normal || m == .brace) then
+    if let some part ← bracePart read then return some part
+    set s
+  return none
+
+def readParts (parse : ReadList) : Nat → ReadParts
+  | 0 => fun _ _ => depthError
+  | fuel + 1 => fun m stops => do
+    let mut ps : Array WordPart := #[]
+    let mut start ← position
+    let initial := start
+    let mut depth := 0
+    for _ in [:(← remaining)] do
+      let s ← get
+      if stopWord s m stops depth then break
+      if m == .hereStrip && s.char == '\t' && (s.pos == initial || s.src[s.pos - 1]? == some 10) then
+        if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
+        discard <| takeWhile (· == '\t')
+        start ← position
+        continue
+      if (m == .arithmetic || m == .regex) && s.char == '(' then depth := depth + 1
+      if (m == .arithmetic || m == .regex) && s.char == ')' then depth := depth - 1
+      if let some part ← part? parse (readParts parse fuel) m (ps.isEmpty && start == s.pos) then
+        if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
+        ps := ps.push part
+        start ← position
+      else advance
+    if start < (← position) then ps := ps.push (.literal (← bytesFrom start))
+    return ps.toList
+
+def word (read : ReadParts) (mode : Mode := .normal) (stops : String := "")
+    (allowEmpty := false) : P Word := do
+  let start ← position
+  let ps ← read mode stops
+  if !allowEmpty && start == (← position) then syntaxError "expected word"
+  return ⟨← spanFrom start, ps⟩
+
+end BashLean.Parser
