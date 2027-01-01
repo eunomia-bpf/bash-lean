@@ -37,15 +37,47 @@ def rw : OpenFlags := { access := .rdwr, creat := true }
   call (.read 0 3) (.okBytes [])
   expect (.syscall (.close 7)) (.error .EBADF)
 
+-- CLOEXEC is per descriptor. Replacing a distinct target clears it even
+-- if the descriptors already share the same open file description.
+#guard passes do
+  call (.open "/file" { rw with cloexec := true }) (.okFd 0)
+  call (.dup 0) (.okFd 1)
+  call (.fsetfd 1 true)
+  let before ← get
+  call (.dup2 0 0) (.okFd 0)
+  guard ((← get) == before)
+  expect (.syscall (.dup2 9 9)) (.error .EBADF)
+  expect (.syscall (.dup2 9 1)) (.error .EBADF)
+  call (.dup2 0 1) (.okFd 1)
+  call (.fgetfd 0) (.okBool true)
+  call (.fgetfd 1) (.okBool false)
+  call (.fsetfl 1 true true)
+  call (.fgetfl 0) (.okStatusFlags .rdwr true true false)
+
+-- A bad source leaves the last writer alive. Replacing that writer
+-- with a read end permits EOF, without closing the source.
+#guard passes do
+  expect (.pipe false false) (.ok (0, 1))
+  expect (.syscall (.dup2 9 1)) (.error .EBADF)
+  expect (.syscall (.read 0 1)) .blocked
+  call (.dup2 0 1) (.okFd 1)
+  call (.read 0 1) (.okBytes [])
+  call (.read 1 1) (.okBytes [])
+
 -- Reproduce the two redirection orders with one initial output description.
 def redirectOrder (fileFirst : Bool) : Test := do
   call (.open "/original" rw) (.okFd 0)
   call (.dup 0) (.okFd 1)
   call (.open "/target" rw) (.okFd 2)
   call (.dup 2) (.okFd 3)
+  let before ← get
+  guard (before.fdEntry 1 != before.fdEntry 3)
   if fileFirst then call (.dup2 3 1) (.okFd 1)
   call (.dup2 1 2) (.okFd 2)
   if !fileFirst then call (.dup2 3 1) (.okFd 1)
+  let after ← get
+  guard (after.fdEntry 1 == before.fdEntry 3)
+  guard (after.fdEntry 2 == before.fdEntry (if fileFirst then 3 else 1))
   call (.write 1 [65]) (.okNat 1)
   call (.write 2 [66]) (.okNat 1)
   call (.pread 3 8 0) (.okBytes (if fileFirst then [65, 66] else [65]))
