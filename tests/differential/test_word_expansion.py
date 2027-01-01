@@ -44,6 +44,82 @@ def bash_expand(value, op, colon):
     return proc.stdout
 
 
+# (value of X, expression, expected expansion)
+# The Lean side of this table is the ``removeWord`` / ``replaceWord`` /
+# ``patExpand`` ``#guard`` suite in tests/Redirection.lean.
+PATTERN_CASES = [
+    ("hello", "${X#h}", "ello"),
+    ("hello", "${X#he}", "llo"),
+    ("hello", "${X##h}", "ello"),
+    ("hello", "${X#z}", "hello"),
+    ("hello", "${X%o}", "hell"),
+    ("hello", "${X%lo}", "hel"),
+    ("hello", "${X%%lo}", "hel"),
+    ("hello", "${X%l}", "hello"),
+    ("hello", "${X%%l}", "hello"),
+    ("h", "${X#h}", ""),
+    ("o", "${X%o}", ""),
+    ("hello", "${X#hello}", ""),
+    ("hello", "${X#helloo}", "hello"),
+    ("", "${X#h}", ""),
+    ("banana", "${X#ba}", "nana"),
+    ("banana", "${X##ba}", "nana"),
+    ("banana", "${X%na}", "bana"),
+    ("hello", "${X/l/L}", "heLlo"),
+    ("hello", "${X//l/L}", "heLLo"),
+    ("hello", "${X/z/Z}", "hello"),
+    ("hello", "${X/ell/ELL}", "hELLo"),
+    ("hello", "${X//ell/}", "ho"),
+    ("hello", "${X/l}", "helo"),
+    ("hello", "${X//l}", "heo"),
+    ("hello", "${X/l/}", "helo"),
+    ("hello", "${X/#h/H}", "Hello"),
+    ("hello", "${X/#z/Z}", "hello"),
+    ("hello", "${X/#h}", "ello"),
+    ("hello", "${X/%o/O}", "hellO"),
+    ("hello", "${X/%l/L}", "hello"),
+    ("hello", "${X/%o}", "hell"),
+    ("aaaa", "${X//aa/X}", "XX"),
+    ("aaa", "${X//aa/X}", "Xa"),
+    ("aa", "${X//aa/X}", "X"),
+    ("banana", "${X/a/A}", "bAnana"),
+    ("banana", "${X//a/A}", "bAnAnA"),
+    ("banana", "${X//an/X}", "bXXa"),
+    ("hello", "${X#*}", "hello"),  # glob: not part of the static fragment
+]
+
+
+def bash_pattern(value, expr):
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         f"X={value!r}\nprintf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True)
+    return proc.stdout
+
+
+class WordExpansionPatterns(unittest.TestCase):
+    def test_literal_patterns_match_lean_guards(self):
+        for value, expr, expected in PATTERN_CASES[:-1]:
+            with self.subTest(value=value, expr=expr):
+                self.assertEqual(bash_pattern(value, expr), expected)
+
+    def test_glob_pattern_is_not_static(self):
+        # ``${X#*}`` matches in Bash but is a glob pattern; the Lean guards
+        # assert ``none`` for ``.star`` patterns, which is the fail-closed
+        # boundary, not a value difference.
+        self.assertEqual(bash_pattern("hello", "${X#*}"), "hello")
+
+    def test_quoted_and_empty_patterns_are_not_static(self):
+        # Quoted pattern pieces keep their quotes in Bash and match the
+        # quote bytes, and empty patterns match everywhere; both are
+        # rejected by the Lean fragment rather than approximated.
+        # The backslashes keep the quotes inside the pattern in the
+        # double-quoted printf argument, as in the Lean guards.
+        self.assertEqual(bash_pattern("hello", r'${X#\"h\"}'), "hello")
+        self.assertEqual(bash_pattern("hello", r'${X#\"\"}'), "hello")
+        self.assertEqual(bash_pattern("hello", r'${X/\\l/L}'), "hello")
+
+
 class WordExpansionDefaults(unittest.TestCase):
     def test_defaulting_matches_lean_guards(self):
         for value, op, colon, expected in CASES:
