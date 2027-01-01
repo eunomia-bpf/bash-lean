@@ -375,3 +375,73 @@ class WordExpansionIndirect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
+# ${V@Q}. ``None`` means V is unset. The expected values are the ones the
+# ``trWord`` guards in tests/Redirection.lean assert for the same inputs.
+# The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
+# value depends on the locale, so those guards assert ``none`` and are
+# not in this table. @Q on ASCII is locale-independent: printable ASCII
+# (32-126) takes single quotes, any other byte takes $'…' with named
+# escapes and three-digit octal escapes, and a lone single quote is the
+# exception, printed as ``\'``.
+TRANSFORM_CASES = [
+    ("hello World", "U", "HELLO WORLD"),
+    ("MiXeD 123 !", "L", "mixed 123 !"),
+    ("hello World", "u", "Hello World"),
+    ("aBC d", "u", "ABC d"),
+    ("1ab", "u", "1ab"),
+    (None, "U", ""),
+    (None, "L", ""),
+    (None, "u", ""),
+    ("a\x01b", "U", "A\x01B"),
+    ("abc", "Q", "'abc'"),
+    ("", "Q", "''"),
+    ("a b", "Q", "'a b'"),
+    ("a'b", "Q", "'a'\\''b'"),
+    ("a\\b", "Q", "'a\\b'"),
+    (None, "Q", ""),
+    ("a\nb", "Q", "$'a\\nb'"),
+    ("a\tb", "Q", "$'a\\tb'"),
+    ("a\x01b", "Q", "$'a\\001b'"),
+    ("a\x7fb", "Q", "$'a\\177b'"),
+    ("'", "Q", "\\'"),
+    ("''", "Q", "''\\'''\\'''"),
+    ("a'", "Q", "'a'\\'''"),
+]
+
+
+def bash_transform(value, transform, locale="C.UTF-8"):
+    # Build V from octal bytes so control/high bytes survive the round
+    # trip.
+    if value is None:
+        prefix = "unset V\n"
+    else:
+        octal = "".join("\\%03o" % byte for byte in value.encode("utf-8"))
+        prefix = "V=$'%s'\n" % octal
+    env = {k: v for k, v in os.environ.items() if k != "V"}
+    env["LC_ALL"] = locale
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + 'printf \'%s\' "${V@' + transform + '}"\n'],
+        capture_output=True, text=True, check=True, env=env)
+    return proc.stdout
+
+
+class WordExpansionTransforms(unittest.TestCase):
+    def test_transforms_match_lean_guards(self):
+        for value, transform, expected in TRANSFORM_CASES:
+            with self.subTest(value=value, transform=transform):
+                self.assertEqual(bash_transform(value, transform), expected)
+
+    def test_non_ascii_is_locale_dependent(self):
+        # The Lean fragment rejects non-ASCII values outright, because
+        # Bash's answer changes with the locale: é uppercases only in a
+        # UTF-8 locale, and @Q prints it as a multibyte character there
+        # but as two octal escapes in the C locale.
+        self.assertEqual(bash_transform("é", "U", locale="C"), "é")
+        self.assertEqual(bash_transform("é", "U", locale="C.UTF-8"), "É")
+        self.assertEqual(bash_transform("é", "Q", locale="C"),
+                         "$'\\303\\251'")
+        self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")

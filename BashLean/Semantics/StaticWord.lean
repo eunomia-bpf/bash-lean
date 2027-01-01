@@ -22,16 +22,18 @@ for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), evaluated
-against an `Env` (the ordered `environ` list). Every other construct —
-command or process substitution, arithmetic, globs, tilde, brace
-expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}` and
-the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
-exit, so no pure expansion exists), positional and special parameters,
-subscripts — is rejected with `none` rather than approximated. This is the
-boundary at which the redirection and pipeline layer below takes over: a
-redirect operand is only acted on when its expansion is statically
-determined.
+variable to expand (see `resolveIndirect`), and the transforms
+`${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
+variables (ASCII values only; see `expandTransform`). Every other
+construct — command or process substitution, arithmetic, globs, tilde,
+brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
+and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
+exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
+`${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
+positional and special parameters, subscripts — is rejected with `none`
+rather than approximated. This is the boundary at which the redirection
+and pipeline layer below takes over: a redirect operand is only acted on
+when its expansion is statically determined.
 -/
 
 namespace BashLean.Semantics
@@ -411,6 +413,73 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
           | none => none
 termination_by _ _ _ pattern => sizeOf pattern + 1
 
+/-- Whether every byte is ASCII. The `@U`/`@L`/`@u`/`@Q` transforms
+depend on the locale for non-ASCII values, which `Env` does not
+determine, so non-ASCII values reject with `none`, as
+`caseSupported` does for case conversion. -/
+def asciiBytes (bs : List UInt8) : Bool := bs.all (· < 128)
+
+/-- The three-digit octal digits of a byte value, most significant first. -/
+def octDigit (d : Nat) : UInt8 := (48 + d).toUInt8
+
+def octal3 (n : Nat) : List UInt8 := [octDigit (n / 64), octDigit ((n / 8) % 8), octDigit (n % 8)]
+
+/-- Escape one byte inside a `$'…'` ANSI-C string: the named escapes
+Bash prints, `\'` and `\\`, and a three-digit octal escape for every
+other non-printable byte. Printable bytes pass through. -/
+def quoteByteAnsi (b : UInt8) : List UInt8 :=
+  match b with
+  | 7 => [92, 97] | 8 => [92, 98] | 9 => [92, 116] | 10 => [92, 110]
+  | 11 => [92, 118] | 12 => [92, 102] | 13 => [92, 114] | 27 => [92, 69]
+  | 39 => [92, 39] | 92 => [92, 92]
+  | _ => if 32 ≤ b && b ≤ 126 then [b] else 92 :: octal3 b.toNat
+
+/-- Is a byte printable ASCII? -/
+def isPrintableByte (b : UInt8) : Bool := 32 ≤ b && b ≤ 126
+
+/-- Single-quoted form: every embedded quote becomes `'\''`, other bytes
+pass through unchanged. -/
+def plainQuoted (bytes : List UInt8) : List UInt8 :=
+  39 :: bytes.flatMap (fun b => if b = 39 then [39, 92, 39, 39] else [b]) ++ [39]
+
+/-- `$'…'` form with each byte escaped by `quoteByteAnsi`. -/
+def ansiQuoted (bytes : List UInt8) : List UInt8 :=
+  [36, 39] ++ bytes.flatMap quoteByteAnsi ++ [39]
+
+/-- Re-quote an ASCII value byte-wise as GNU Bash 5.2 does for
+`${NAME@Q}`: a single-quoted string when every byte is printable
+ASCII, otherwise a `$'…'` ANSI-C string. A value that is exactly one
+single quote is the exception: Bash prints `\'` there, not the
+close-escape-reopen form. -/
+def quoteBytes (bytes : List UInt8) : List UInt8 :=
+  if bytes == [39] then [92, 39]
+  else if bytes.all isPrintableByte then plainQuoted bytes else ansiQuoted bytes
+
+/-- Expand a transform `${NAME@…}`. Only plain named variables with an
+ASCII value are statically determined, with an unset variable treated
+as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
+only the first, no pattern); `@Q` re-quotes the value's bytes. The
+other transforms depend on the shell's prompt, quoting and
+word-splitting state, so they return `none`, as do non-ASCII values.
+An unset variable expands to empty for every transform, matching
+Bash, where only a set-but-empty value quotes as `''` under `@Q`. -/
+def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
+    Option (List UInt8) :=
+  match varName? p with
+  | none => none
+  | some n =>
+    match Env.lookup env n with
+    | none => some []
+    | some v =>
+      let bs := v.toUTF8.toList
+      if !asciiBytes bs then none
+      else match t with
+        | .upper => some (applyCase true true none bs)
+        | .lower => some (applyCase false true none bs)
+        | .upperFirst => some (applyCase true false none bs)
+        | .quoted => some (quoteBytes bs)
+        | _ => none
+
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
 default forms handled by `expandDefaulting`, the literal pattern
@@ -432,7 +501,7 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | env, false, p, .substring offset length => expandSubstring env p offset length
-  | _, _, _, _ => none
+  | env, false, p, .transform t => expandTransform env p t
 termination_by _ _ _ op => sizeOf op + 2
 
 /-- Is `s` a plain variable name: a letter or `_` followed by letters,
@@ -492,6 +561,10 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     match resolveIndirect env p with
     | some q => expandReplace env q mode pattern replacement
     | none => none
+  | env, p, .transform t =>
+    match resolveIndirect env p with
+    | some q => expandTransform env q t
+    | none => none
   | _, _, _ => none
 termination_by _ _ op => sizeOf op + 1
 
@@ -527,7 +600,6 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
                 | none => none
                 | some len => substringOf off (some len) v
 termination_by _ _ offset length => sizeOf offset + sizeOf length + 1
-
 end
 
 /-- Expand a statically determined word to bytes, or `none` when any part
@@ -541,5 +613,6 @@ def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
 is dynamic or its expansion is not valid UTF-8. -/
 def staticString? (env : Env) (w : Word) : Option String :=
   (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
+
 
 end BashLean.Semantics
