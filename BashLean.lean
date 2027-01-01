@@ -5,6 +5,7 @@ import BashLean.OS.Vfs
 import BashLean.OS.Env
 import BashLean.OS.Precondition
 import BashLean.OS.Step
+import BashLean.OS.Preservation
 import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
