@@ -400,6 +400,67 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
           | none => none
 termination_by _ _ _ pattern => sizeOf pattern + 1
 
+/-- Expand `${NAME:offset[:length]}` for a named variable. The
+bounds expand recursively and must be integer literals;
+anything else is rejected. A syntactically empty offset is a
+bad substitution in Bash, so it rejects before expansion; an
+empty length, or a bound that expands to nothing, is zero. -/
+def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
+    Option (List WordPart) → Option (List UInt8)
+  | env, p, offset, length =>
+    if offset.isEmpty then none
+    else
+      match lookupVar p env with
+      | none => none
+      | some val =>
+        match val with
+        | none => some []
+        | some v =>
+          match expandParts env offset with
+          | none => none
+          | some offBytes =>
+            match parseBound (charLen v.toUTF8.toList + 1) offBytes with
+            | none => none
+            | some off =>
+              match length with
+              | none => substringBytes v.toUTF8.toList (some off) none
+              | some lenParts =>
+                match expandParts env lenParts with
+                | none => none
+                | some lenBytes =>
+                  match parseBound (charLen v.toUTF8.toList + 1) lenBytes with
+                  | none => none
+                  | some lng => substringBytes v.toUTF8.toList (some off) (some lng)
+termination_by _ _ offset length => sizeOf offset + sizeOf length + 1
+
+/-- Expand `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}`
+for a named variable. The other transforms have no pure form in
+this fragment and return `none`. -/
+def expandTransform : Env → Parameter (List WordPart) → Transform →
+    Option (List UInt8)
+  | env, p, .upper => match lookupVar p env with
+    | none => none
+    | some val => match val with
+      | none => some []
+      | some v => some (applyUpperAll v.toUTF8.toList)
+  | env, p, .lower => match lookupVar p env with
+    | none => none
+    | some val => match val with
+      | none => some []
+      | some v => some (applyLowerAll v.toUTF8.toList)
+  | env, p, .upperFirst => match lookupVar p env with
+    | none => none
+    | some val => match val with
+      | none => some []
+      | some v => some (applyUpperFirst v.toUTF8.toList)
+  | env, p, .quoted => match lookupVar p env with
+    | none => none
+    | some val => match val with
+      | none => some []
+      | some v => some (quoteValue v.toUTF8.toList)
+  | _, _, _ => none
+
+
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
 default forms handled by `expandDefaulting`, the literal pattern
@@ -428,6 +489,17 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
 termination_by _ _ _ op => sizeOf op + 1
 end
 
+/-- Decoding a string's UTF-8 bytes returns the string. -/
+theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
+  unfold String.fromUTF8?
+  rw [dite_eq_left (by simpa using n.isValidUTF8)]
+  apply congrArg some
+  exact (String.append_left_inj n).mp rfl
+
+theorem fromUTF8?_toByteArray (n : String) :
+    String.fromUTF8? n.toByteArray = some n :=
+  fromUTF8?_toUTF8 n
+
 /-- Expand a statically determined word to bytes, or `none` when any part
 is dynamic. Quote removal is exact: quotes are consumed by the case
 analysis, backslash escapes keep the escaped byte, and `literal` payloads
@@ -439,17 +511,6 @@ def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
 is dynamic or its expansion is not valid UTF-8. -/
 def staticString? (env : Env) (w : Word) : Option String :=
   (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
-/-- Decoding a string's UTF-8 bytes returns the string. -/
-theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
-  unfold String.fromUTF8?
-  rw [dite_eq_left (by simpa using n.isValidUTF8)]
-  apply congrArg some
-  exact (String.append_left_inj n).mp rfl
-
-theorem fromUTF8?_toByteArray (n : String) :
-    String.fromUTF8? n.toByteArray = some n :=
-  fromUTF8?_toUTF8 n
 
 theorem expandParts_nil (env : Env) : expandParts env [] = some [] := by
   simp only [expandParts]
@@ -671,7 +732,9 @@ theorem expandRemove_of_literal {env : Env} {n v : String}
     cases he : pat.isEmpty with
     | false => rfl
     | true => rw [List.isEmpty_iff] at he; exact absurd he hl.1
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts]
+  simp only [expandRemove, lookupVar, varName?, fromUTF8?_toUTF8, h, hp, hempty, hl.2, hparts,
+    List.isEmpty_cons, Bool.false_eq_true, reduceIte]
+  cases side <;> rfl
 
 /-- A set variable with a statically literal pattern and replacement expands
 under replacement. -/
