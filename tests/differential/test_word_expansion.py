@@ -244,5 +244,69 @@ class WordExpansionDefaults(unittest.TestCase):
         self.assertIn("boom", proc.stderr)
 
 
+# (environment assignments, expression, expected expansion)
+# The Lean side of this table is the indirect ``#guard`` suite in
+# tests/Redirection.lean. UNSET is unset explicitly so the result does
+# not depend on the ambient environment. Expressions whose value Bash
+# reports as an invalid indirect expansion are checked separately:
+# the Lean guards assert ``none`` for them.
+INDIRECT_CASES = [
+    ({"A": "hello", "REF": "A"}, "${!REF}", "hello"),
+    ({"REF": "A"}, "${!REF}", ""),
+    ({"B": "A", "REF": "B"}, "${!REF}", "A"),
+    ({"REF": "A1_b"}, "${!REF}", ""),
+    ({"A": "hello", "REF": "A"}, "${!REF:-dflt}", "hello"),
+    ({"REF": "A"}, "${!REF:-dflt}", "dflt"),
+    ({"A": "", "REF": "A"}, "${!REF:-dflt}", "dflt"),
+    ({"A": "", "REF": "A"}, "${!REF-dflt}", ""),
+    ({"A": "hello", "REF": "A"}, "${!REF:+alt}", "alt"),
+    ({"REF": "A"}, "${!REF:+alt}", ""),
+    ({"A": "hello", "REF": "A"}, "${!REF#he}", "llo"),
+    ({"A": "hello", "REF": "A"}, "${!REF%lo}", "hel"),
+    ({"REF": "A"}, "${!REF#he}", ""),
+    ({"A": "hello", "REF": "A"}, "${!REF/l/L}", "heLlo"),
+    ({"A": "hello", "REF": "A"}, "${!REF//l/L}", "heLLo"),
+    ({"A": "hello", "REF": "A"}, "${!REF/l}", "helo"),
+    ({"REF": "A"}, "${!REF/l/L}", ""),
+]
+
+
+def bash_indirect(env, expr):
+    assignments = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "unset A B REF UNSET\n" + assignments + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k not in ("A", "B", "REF", "UNSET")})
+    return proc.stdout
+
+
+class WordExpansionIndirect(unittest.TestCase):
+    def test_indirect_matches_lean_guards(self):
+        for env, expr, expected in INDIRECT_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_indirect(env, expr), expected)
+
+    def test_invalid_indirect_expansions_are_rejected(self):
+        # An unset variable, an empty value, a digit-led value, or a
+        # value with a space is an invalid indirect expansion in Bash
+        # (non-zero exit); the Lean guards assert ``none`` for each.
+        # ``${!REF^^}`` is not part of the static fragment either (the
+        # Lean guard asserts ``none``), but Bash accepts it, so only
+        # the invalid names are checked here.
+        for env, expr in [
+                ({}, "${!REF}"),
+                ({"REF": ""}, "${!REF}"),
+                ({"REF": "1BAD"}, "${!REF}"),
+                ({"REF": "a b"}, "${!REF}")]:
+            with self.subTest(env=env, expr=expr):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     "unset A REF\n" + "".join(f"{k}={v!r}\n" for k, v in env.items())
+                     + f"printf '%s' \"{expr}\"\n"],
+                    capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

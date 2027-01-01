@@ -7,7 +7,10 @@ import BashLean.Semantics.CaseConversion
 
 The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
+`${NAME}` / `${#NAME}` lookups, scalar indirect expansions `${!NAME}`
+whose value names another plain variable, with the value, length,
+defaulting, pattern removal and replacement operators applied to the
+resolved variable, the non-assigning, non-aborting default
 operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
 `${NAME:+word}` with recursively expanded operands, and the literal
 pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
@@ -18,12 +21,15 @@ characters, backslashes or substitution syntax, and the case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 `${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
 for the bytewise maps and single-character glob matcher), evaluated
-against an `Env` (the ordered `environ` list). Every other construct —
+against an `Env` (the ordered `environ` list). Indirect expansions with a
+subscript, `${!name*}` / `${!name[@]}` enumeration, and substring, case
+conversion and transform operators on a resolved variable are not yet
+modelled and are rejected with `none`, as are every other construct —
 command or process substitution, arithmetic, globs, tilde, brace
 expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}` and
 the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), positional and special parameters,
-subscripts — is rejected with `none` rather than approximated. This is the
+subscripts — rather than approximated. This is the
 boundary at which the redirection and pipeline layer below takes over: a
 redirect operand is only acted on when its expansion is statically
 determined.
@@ -54,6 +60,36 @@ def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option Strin
   match varName? p with
   | some n => some (Env.lookup env n)
   | none => none
+
+/-- The first character of a plain variable name: an ASCII letter or
+underscore. -/
+def isNameStart (c : Char) : Bool :=
+  c == '_' || (65 ≤ c.toNat && c.toNat ≤ 90) || (97 ≤ c.toNat && c.toNat ≤ 122)
+
+/-- A non-first character of a plain variable name: a name-start
+character or an ASCII digit. -/
+def isNameChar (c : Char) : Bool :=
+  isNameStart c || (48 ≤ c.toNat && c.toNat ≤ 57)
+
+/-- Is this string a plain variable name? Only ASCII names are accepted:
+a multibyte letter is a valid name in a UTF-8 locale, but the locale is
+not modelled here, so such a value is rejected rather than guessed. -/
+def isPlainName (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs => isNameStart c && cs.all isNameChar
+
+/-- Resolve the target name of an indirect expansion `${!NAME}`: the
+value of `NAME` when it is set and is a plain variable name, else
+`none`. An unset `NAME`, a non-variable parameter, a subscripted
+parameter, or a value that is not a plain name (empty, digit-led, or
+containing other characters) has no static resolution, matching the
+invalid indirect expansion Bash reports. Only one level is resolved:
+the target is looked up as an ordinary variable. -/
+def resolveIndirectName (env : Env) (p : Parameter (List WordPart)) : Option String :=
+  match lookupVar p env with
+  | some (some target) => if isPlainName target then some target else none
+  | _ => none
 
 mutual
 /-- The nonempty pieces of an operand after Bash removes its double quotes. -/
@@ -410,11 +446,31 @@ termination_by _ _ _ pattern => sizeOf pattern + 1
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
 default forms handled by `expandDefaulting`, the literal pattern
 removal and replacement forms handled by `expandRemove` and
-`expandReplace`, and the case-conversion forms handled by
-`expandChangeCase` and `expandToggleCase`. -/
+`expandReplace`, the case-conversion forms handled by
+`expandChangeCase` and `expandToggleCase`, and the indirect forms
+`${!NAME…}`. An indirect expansion resolves the value of `NAME` as a
+plain variable name (see `resolveIndirectName`) and applies the
+operator to that variable through the same helpers as the non-indirect
+forms; the value, length, defaulting, pattern removal and replacement
+operators apply to the resolved variable, while substring, case
+conversion and transform operators on a resolved variable stay
+rejected with `none`. -/
 def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
-  | _, true, _, _ => none
+  | env, true, p, op =>
+    match resolveIndirectName env p with
+    | none => none
+    | some target =>
+      let targetParam : Parameter (List WordPart) := .variable target.toUTF8 none
+      match op with
+      | .value => expandParam env targetParam
+      | .length =>
+        some ((toString (Option.getD ((Env.lookup env target).map String.length) 0)).toUTF8.toList)
+      | .defaulting op' testNull operand => expandDefaulting env targetParam op' testNull operand
+      | .remove side longest pattern => expandRemove env targetParam side longest pattern
+      | .replace mode pattern replacement =>
+        expandReplace env targetParam mode pattern replacement
+      | _ => none
   | env, false, p, .value => expandParam env p
   | env, false, p, .length =>
     match varName? p with
