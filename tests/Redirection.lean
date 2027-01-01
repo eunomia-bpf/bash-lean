@@ -54,6 +54,51 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
+
+/-- A `${V@OP}` transform word. -/
+def xformWord (op : Transform) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.transform op))]⟩
+
+-- Transforms: case maps, identity, shell quoting and assignment form.
+#guard staticWord? [("V", "hello")] (xformWord .upper) == some "HELLO".toUTF8.toList
+#guard staticWord? [("V", "HELLO")] (xformWord .lower) == some "hello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (xformWord .upperFirst) == some "Hello".toUTF8.toList
+#guard staticWord? [("V", "1abc")] (xformWord .upperFirst) == some "1abc".toUTF8.toList
+#guard staticWord? [("V", "")] (xformWord .upper) == some []
+#guard staticWord? [("V", "hello")] (xformWord .escaped) == some "hello".toUTF8.toList
+#guard staticWord? [("V", "a b")] (xformWord .quoted) == some "'a b'".toUTF8.toList
+#guard staticWord? [("V", "")] (xformWord .quoted) == some "''".toUTF8.toList
+#guard staticWord? [("V", "a'b")] (xformWord .quoted) == some "'a'\\''b'".toUTF8.toList
+#guard staticWord? [("V", "a b")] (xformWord .assignment) == some "V='a b'".toUTF8.toList
+#guard staticWord? [("V", "")] (xformWord .assignment) == some "V=''".toUTF8.toList
+#guard staticWord? [("V", "hello")] (xformWord .assignment) == some "V='hello'".toUTF8.toList
+-- Unset variables expand to empty under every statically determined transform.
+#guard staticWord? [] (xformWord .upper) == some []
+#guard staticWord? [] (xformWord .lower) == some []
+#guard staticWord? [] (xformWord .upperFirst) == some []
+#guard staticWord? [] (xformWord .escaped) == some []
+#guard staticWord? [] (xformWord .quoted) == some []
+#guard staticWord? [] (xformWord .assignment) == some []
+-- Prompt, attribute and array/word transforms stay rejected.
+#guard staticWord? [("V", "hello")] (xformWord .promptString) == none
+#guard staticWord? [("V", "hello")] (xformWord .attributes) == none
+#guard staticWord? [("V", "hello")] (xformWord .quotedPairs) == none
+#guard staticWord? [("V", "hello")] (xformWord .splitPairs) == none
+-- Quoting: a byte outside printable ASCII forces ANSI-C quoting.
+#guard staticWord? [("V", "a\tb")] (xformWord .quoted)
+  == some "$'a\\tb'".toUTF8.toList
+#guard staticWord? [("V", "a\nb")] (xformWord .quoted)
+  == some "$'a\\nb'".toUTF8.toList
+#guard staticWord? [("V", "a" ++ String.singleton (Char.ofNat 1) ++ "b")] (xformWord .quoted)
+  == some "$'a\\001b'".toUTF8.toList
+#guard staticWord? [("V", "x" ++ String.singleton (Char.ofNat 127) ++ "y")] (xformWord .quoted)
+  == some "$'x\\177y'".toUTF8.toList
+#guard staticWord? [("V", String.singleton (Char.ofNat 27) ++ "[31m")] (xformWord .quoted)
+  == some "$'\\E[31m'".toUTF8.toList
+-- Non-ASCII values are locale-dependent and stay rejected.
+#guard staticWord? [("V", "héllo")] (xformWord .upper) == none
+#guard staticWord? [("V", "héllo")] (xformWord .quoted) == none
+#guard staticWord? [("V", "héllo")] (xformWord .assignment) == none
 /-- A `${V…operand}` defaulting word. -/
 def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)

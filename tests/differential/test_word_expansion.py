@@ -319,5 +319,84 @@ class WordExpansionSubstring(unittest.TestCase):
                 self.assertEqual(bash_substring(value, offset, length), expected)
 
 
+# (initial value of V, transform operator, expected expansion)
+# ``None`` means V is unset. The Lean side of this table is the
+# ``xformWord`` ``#guard`` suite in tests/Redirection.lean.
+TRANSFORM_CASES = [
+    ("hello", "U", "HELLO"),
+    ("HELLO", "L", "hello"),
+    ("hello", "u", "Hello"),
+    ("1abc", "u", "1abc"),
+    ("", "U", ""),
+    ("hello", "E", "hello"),
+    ("a b", "Q", "'a b'"),
+    ("", "Q", "''"),
+    ("a'b", "Q", "'a'\\''b'"),
+    ("a b", "A", "V='a b'"),
+    ("", "A", "V=''"),
+    ("hello", "A", "V='hello'"),
+    (None, "U", ""),
+    (None, "L", ""),
+    (None, "u", ""),
+    (None, "E", ""),
+    (None, "Q", ""),
+    (None, "A", ""),
+    ("a\tb", "Q", "$'a\\tb'"),
+    ("a\nb", "Q", "$'a\\nb'"),
+    ("a\x01b", "Q", "$'a\\001b'"),
+    ("x\x7fy", "Q", "$'x\\177y'"),
+    ("\x1b[31m", "Q", "$'\\E[31m'"),
+]
+
+
+def ansi_c_literal(value):
+    """A ``$'…'`` literal for ``value``: named escapes where Bash
+    writes them, octal for other control and DEL bytes, and the
+    byte itself otherwise."""
+    named = {7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r",
+             27: "E", 39: "'", 92: "\\"}
+    out = []
+    for b in value.encode("utf-8"):
+        if b in named:
+            out.append("\\" + named[b])
+        elif b < 32 or b == 127:
+            out.append("\\%03o" % b)
+        else:
+            out.append(chr(b))
+    return "$'" + "".join(out) + "'"
+
+
+def bash_transform(value, op):
+    prefix = "unset V\n" if value is None else f"V={ansi_c_literal(value)}\n"
+    expr = f'${{V@{op}}}'
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    return proc.stdout
+
+
+class WordExpansionTransforms(unittest.TestCase):
+    def test_transforms_match_lean_guards(self):
+        for value, op, expected in TRANSFORM_CASES:
+            with self.subTest(value=value, op=op):
+                self.assertEqual(bash_transform(value, op), expected)
+
+    def test_rejected_transforms_match_lean_none(self):
+        # The prompt, attribute and array/word transforms stay
+        # rejected in the Lean model (``none``), so the differential
+        # table pins only that Bash expands them without error for a
+        # set value; the Lean guards assert ``none``.
+        for op in ["P", "a", "K", "k"]:
+            with self.subTest(op=op):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     f"V=hello; printf '%s' \"${{V@{op}}}\"\n"],
+                    capture_output=True, text=True,
+                    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+                self.assertEqual(proc.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

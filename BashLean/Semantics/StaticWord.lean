@@ -2,6 +2,7 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Transform
 
 /-!
 # Static word expansion
@@ -37,11 +38,6 @@ namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
-/-- The name of a bare variable parameter, if it is a plain name. -/
-def varName? : Parameter (List WordPart) → Option String
-  | .variable name none => String.fromUTF8? name
-  | _ => none
-
 /-- Expand a statically determined parameter. Only plain named variables
 occur; anything else is not statically determined. -/
 def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
@@ -50,14 +46,6 @@ def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
     | some n => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
     | none => none
   | _ => none
-
-/-- Look up a plain named variable: `some (Env.lookup env n)` when the
-parameter is a named variable with a decodable name, `none` for every
-other parameter shape. -/
-def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option String) :=
-  match varName? p with
-  | some n => some (Env.lookup env n)
-  | none => none
 
 mutual
 /-- The nonempty pieces of an operand after Bash removes its double quotes. -/
@@ -431,7 +419,7 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | env, false, p, .substring offset length => expandSubstring env p offset length
-  | _, _, _, _ => none
+  | env, false, p, .transform op => expandTransform env p op
 termination_by _ _ _ op => sizeOf op + 1
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
@@ -480,17 +468,6 @@ def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
 is dynamic or its expansion is not valid UTF-8. -/
 def staticString? (env : Env) (w : Word) : Option String :=
   (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
-/-- Decoding a string's UTF-8 bytes returns the string. -/
-theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
-  unfold String.fromUTF8?
-  rw [dite_eq_left (by simpa using n.isValidUTF8)]
-  apply congrArg some
-  exact (String.append_left_inj n).mp rfl
-
-theorem fromUTF8?_toByteArray (n : String) :
-    String.fromUTF8? n.toByteArray = some n :=
-  fromUTF8?_toUTF8 n
 
 theorem expandParts_nil (env : Env) : expandParts env [] = some [] := by
   simp only [expandParts]
