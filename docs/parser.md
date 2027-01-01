@@ -13,21 +13,33 @@ regular expressions and heredocs. Command substitutions recurse into the
 same list parser. Heredoc headers enter a queue. A newline drains the queue
 in source order. When documents are present the parser traverses the input
 again to attach each body by its header span. This handles commands that
-end before the body starts.
+end before the body starts. An expandable body with nested documents
+resolves its own queue first. A quoted delimiter disables body expansion.
+Dollar-single-quoted delimiters use UTF-8 for Unicode escapes and preserve
+octal and hex byte values. Localized delimiters assume no message catalog.
+
+Backslash-newline can split a keyword, operator or name. The lexer joins the
+token for recognition while keeping its physical span. A balanced parameter
+expansion such as `${%}` can appear in a branch that never runs. The parser
+records `Expansion.badSubstitution` with the reason and the spelling's span.
+The evaluator must report the error only if it reaches that expansion.
+Missing closing braces and malformed nested commands still fail during parsing.
 
 Spans index `Script.source`. With an empty alias table, `parseNext_lossless`
 proves that rendering the fragments and appending the unread suffix recovers
 the input bytes. `parseScript_lossless` proves recovery of the full buffer
 and an empty suffix. With aliases supplied, spans refer to the rewritten
 bytes. Callers needing the original spelling should retain their input.
-The proofs concern byte recovery and top-level node order. Grammar correctness
-and expansion or execution equivalence remain separate obligations.
+`parseNext_ordered` and `parseScript_ordered` establish that the top-level
+command spans are ordered, disjoint and in bounds in either case. Grammar
+correctness and execution equivalence remain separate obligations.
 
 ## Executable
 
 ```sh
 lake build
 lake env lean tests/Parser.lean
+python3 tests/parser/test_cli.py
 .lake/build/bin/bashlean-parse "$file"
 ```
 
@@ -64,8 +76,8 @@ or error offsets, and diagnostics without storing command text.
 | Smoosh, all files | 385 | 369 | 0 | 16 | 369 | 369 |
 | Smoosh, `.test` subset | 191 | 191 | 0 | 0 | 191 | 191 |
 | H2 2026, distinct shell sources | 8,021 | 7,994 | 0 | 27 | 7,994 | 7,994 |
-| Oils, individual cases | 3,971 | 3,098 | 17 | 856 | 3,115 | 3,098 |
-| GNU Bash, `.tests` files | 83 | 75 | 3 | 5 | 78 | 75 |
+| Oils, individual cases | 3,971 | 3,115 | 0 | 856 | 3,115 | 3,115 |
+| GNU Bash, `.tests` files | 83 | 78 | 0 | 5 | 78 | 78 |
 
 The Smoosh inventory includes expected outputs, C files and a Makefile.
 All nine `.sh` files and the shell helper also parsed. H2 includes 8,924
@@ -74,10 +86,10 @@ headings and include inline `## code:` inputs. The set includes negative
 cases and other dialects. GNU counts 80 top-level files and three under
 `misc`, with each file parsed as one script.
 
-Across the four inventories, Bash rejected the same 904 inputs classified as
-errors. Bash accepted the 20 inputs reported as unsupported. These involve
-parameter syntax in Oils and the GNU `cond.tests`, `more-exp.tests` and
-`new-exp.tests` files. Some forms are only diagnosed at expansion time by
-Bash. Matching syntax status does not establish matching trees or execution
-results. CI runs the upstream excerpts in `tests/Parser.lean`. The full probe
-requires the separately staged corpora.
+The two parsers agreed on acceptance for all 12,460 inputs. Both accepted
+11,556 and rejected 904. The 16 Smoosh rejections were eleven expected
+outputs, four C files and a Makefile. The comparison treats any nonzero
+Bash status as rejection. It makes no claim about identical diagnostics,
+syntax trees, expansion results or execution. CI runs the tree and span
+tests in `tests/Parser.lean` and the CLI tests in `tests/parser/test_cli.py`.
+The full probe requires the separately staged corpora.
