@@ -17,7 +17,7 @@ def allowed : List Name :=
   [`propext, `Classical.choice, `Quot.sound]
 
 def isOwnedName (n : Name) : Bool :=
-  let s := n.getRoot.toString
+  let s := (Lean.privateToUserName n).getRoot.toString
   s == "BashLean" || s.startsWith "BashLean."
 
 /-- Import `BashLean` and scan every owned constant. -/

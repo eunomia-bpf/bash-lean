@@ -33,7 +33,7 @@ def allowedAxioms : List Name :=
 
 /-- True for declaration names that belong to the library's audited surface. -/
 def isOwned (n : Name) : Bool :=
-  let s := n.getRoot.toString
+  let s := (Lean.privateToUserName n).getRoot.toString
   s == "BashLean" || s.startsWith "BashLean."
 
 /--

@@ -10,7 +10,7 @@ import BashLean.PosixFS.Semantics.Ops
 Represents volatile (`live`) vs durable (`durable`) filesystem state with real
 directory-vs-inode durability semantics:
 - `flushFileInode`: flushes a single regular `.file` inode (bytes + metadata) to
-  `durable` without updating its parent directory entries — modeling why POSIX
+  `durable` without updating its parent directory entries — showing why POSIX
   requires `fsync(parent_dir_fd)` after `creat`/`rename`/`unlink`.
 - `flushDir`: flushes a directory inode and its non-directory entries (or falls
   back to a full metadata-journal commit when directory hierarchy pointers change
@@ -24,7 +24,7 @@ Proves `CrashState.init_wf`, `CrashState.recover_wf`, `flushFileInode_wf`,
 `flushDir_wf`, `fsync_persists_inode_across_crash`, and `syncAll_persists_inodes`.
 `CrashStep_preserves_wf` and concrete witness theorems (`fsync_file_without_parent_dir_can_vanish`,
 `fsync_dir_persists_created_entry_across_crash`, `osync_write_persists_inode_across_crash`)
-live in `BashLean.PosixFS/Proofs/CrashProofs.lean` so `Crash.lean` stays free of proof-layer cycles.
+live in `BashLean/PosixFS/Proofs/CrashProofs.lean` so `Crash.lean` stays free of proof-layer cycles.
 -/
 
 namespace BashLean.PosixFS
@@ -79,7 +79,7 @@ theorem recover_wf {d : FSState} (hd : d.WF) : (recover d).WF where
 theorem init_wf : init.WF :=
   ⟨FSState.init_wf, FSState.init_wf, rfl, rfl⟩
 
-/-- Flush a single regular `.file` inode from `live` into `durable` (modeling
+/-- Flush a single regular `.file` inode from `live` into `durable` (representing
     `fsync`/`fdatasync` on a file fd). Does not touch parent directory entries. -/
 def flushFileInode (cs : CrashState) (ino : InodeId) : CrashState :=
   match cs.live.inodes.get ino with
