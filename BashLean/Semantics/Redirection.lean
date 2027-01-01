@@ -233,6 +233,12 @@ theorem planDup_copy {env : Env} {dir : Direction} {source : FdSource}
     planDup env dir source (.copy src) = some [.dup2 src dst] := by
   simp [planDup, ht, different]
 
+/-- A move of another descriptor plans to a `dup2` and a close of the source. -/
+theorem planDup_move {env : Env} {dir : Direction} {source : FdSource}
+    {src dst : Fd} (ht : targetFd? dir source = some dst) (different : src ≠ dst) :
+    planDup env dir source (.move src) = some [.dup2 src dst, .close src] := by
+  simp [planDup, ht, different]
+
 /-- A dynamic `{varname}` source never plans. -/
 theorem planRedir_variable_source_none {env : Env} {op : FileOp} {w : Word} :
     planRedir env ⟨⟨0, 0⟩, .variable "fd".toUTF8, .file op w⟩ = none := by

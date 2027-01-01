@@ -455,47 +455,37 @@ def wires (readFd writeFd : Fd) (closed : List Fd) : Test := do
   call (.open "self1" { access := .rdonly }) (.okFd 0)
   call (.read 0 8) (.okBytes [68])
 
--- Duplication plans: a copy installs the source's description on the
--- target and leaves the source open; a move additionally closes the
--- source; a self copy or move plans to no steps and changes nothing.
-#guard passes do
+-- Duplication plans, run from the parsed redirection. Descriptor 0 is a file and
+-- 5 is closed.
+def dups (src : String) (expected : Result Unit) : Test := do
   call (.open "/f" rw) (.okFd 0)
-  call (.dup 0) (.okFd 1)
-  let (res, w) := runSteps (← get) [.dup2 0 2]
-  match res with | .ok _ => pure () | _ => failure
-  modify fun _ => w
-  guard ((← get).fdEntry 0 != none)
-  guard ((← get).fdEntry 2 != none)
-  call (.write 2 [65]) (.okNat 1)
-  call (.open "/f" { access := .rdonly }) (.okFd 3)
-  call (.read 3 8) (.okBytes [65])
+  let before ← get
+  let (res, w) := runRedirs before [] ((firstRedirs src).getD [])
+  guard (res == expected)
+  set w
+
+-- A copy leaves the source open. Both descriptors share one offset.
 #guard passes do
-  call (.open "/f" rw) (.okFd 0)
-  call (.dup 0) (.okFd 1)
-  let (res, w) := runSteps (← get) [.dup2 0 2, .close 0]
-  match res with | .ok _ => pure () | _ => failure
-  modify fun _ => w
-  guard ((← get).fdEntry 0 == none)
-  guard ((← get).fdEntry 2 != none)
+  dups "cmd 2>&0" (.ok ())
   call (.write 2 [65]) (.okNat 1)
-  -- The closed descriptor 0 is the lowest free one, so reopening takes it.
+  call (.write 0 [66]) (.okNat 1)
+  call (.open "/f" { access := .rdonly }) (.okFd 1)
+  call (.read 1 8) (.okBytes [65, 66])
+-- A move closes it, so 0 is free again.
+#guard passes do
+  dups "cmd 2>&0-" (.ok ())
+  call (.write 2 [65]) (.okNat 1)
   call (.open "/f" { access := .rdonly }) (.okFd 0)
   call (.read 0 8) (.okBytes [65])
-#guard passes do
-  let before ← get
-  let (res, w) := runSteps before []
-  match res with | .ok _ => pure () | _ => failure
-  guard (w == before)
--- A duplication from a missing source fails with EBADF and leaves the
--- world unchanged, for both the copy and the move form.
-#guard passes do
-  let before ← get
-  let (res, w) := runSteps before [.dup2 5 1]
-  match res with | .error _ => pure () | _ => failure
-  guard (w == before)
-  let (res2, w2) := runSteps before [.dup2 5 1, .close 5]
-  match res2 with | .error _ => pure () | _ => failure
-  guard (w2 == before)
+-- Onto itself, nothing changes, even for a closed descriptor.
+#guard ["cmd 0>&0", "cmd 0>&0-", "cmd 5>&5", "cmd 5>&5-"].all fun src => passes do
+  dups src (.ok ())
+  call (.write 0 [65]) (.okNat 1)
+  guard ((← get).fdEntry 5 == none)
+-- From a closed descriptor to another one.
+#guard ["cmd 1>&5", "cmd 1>&5-"].all fun src => passes do
+  dups src (.error .EBADF)
+  guard ((← get).fdEntry 1 == none)
 
 -- Forking a pipeline stage shares the parent's descriptor table and
 -- open-file table.
