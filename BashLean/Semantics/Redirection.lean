@@ -86,17 +86,128 @@ def planFile (env : Env) (dir : Direction) (source : FdSource)
   let path ← operandPath? env w
   pure [.open path (fileFlags op) [dst]]
 
+/-- The value of a nonempty decimal string, or `none` when it is empty or
+contains a non-digit. Leading zeros do not change the value. -/
+def digitsValue? (s : String) : Option Nat :=
+  match s.toList with
+  | [] => none
+  | _ => s.toList.foldl (fun acc c =>
+      match acc with
+      | some n => if 48 ≤ c.toNat ∧ c.toNat ≤ 57 then some (n * 10 + c.toNat - 48) else none
+      | none => none) (some 0)
+
+/-- Plan a `DupTarget.word` operand: the word is expanded in the static
+fragment, and the result is read as Bash reads it — a decimal number
+duplicates that descriptor onto the target, `n-` duplicates `n` onto the
+target and closes `n`, `-` closes the target, and any other string names
+a file. A file is accepted only for an implicit output source, where it
+is installed on both `1` and `2`; an explicit source or the input
+direction makes a non-numeric operand an ambiguous redirect. Unquoted
+parameters stay rejected: their expansion may split or vanish. -/
+def dupWord? (env : Env) (dir : Direction) (source : FdSource)
+    (w : Word) : Option (List RedirStep) := do
+  if w.parts.any unquotedParam then none
+  else
+    let dst ← targetFd? dir source
+    let s ← staticString? env w
+    match digitsValue? s with
+    | some src => pure (if src = dst then [] else [.dup2 src dst])
+    | none =>
+      if s = "-" then pure [.close dst]
+      else if s.endsWith "-" then
+        match digitsValue? (String.ofList s.toList.dropLast) with
+        | some src => pure (if src = dst then [] else [.dup2 src dst, .close src])
+        | none => none
+      else if dir = .output then
+        if source = .implicitFd then pure [.open s (fileFlags .write) [1, 2]] else none
+      else none
+
 /-- Plan a descriptor duplication. Copying or moving a descriptor onto
-itself does nothing, even when it is closed. A word target is dynamic and
-rejected. -/
-def planDup (_env : Env) (dir : Direction) (source : FdSource)
+itself does nothing, even when it is closed. A word target is planned by
+`dupWord?`. -/
+def planDup (env : Env) (dir : Direction) (source : FdSource)
     (target : DupTarget Word) : Option (List RedirStep) := do
   let dst ← targetFd? dir source
   match target with
   | .copy src => pure (if src = dst then [] else [.dup2 src dst])
   | .move src => pure (if src = dst then [] else [.dup2 src dst, .close src])
   | .close => pure [.close dst]
-  | .word _ => none
+  | .word w => dupWord? env dir source w
+
+theorem dupWord?_number {env : Env} {dir : Direction} {source : FdSource}
+    {w : Word} {s : String} {src dst : Fd}
+    (hparts : w.parts.any unquotedParam = false)
+    (ht : targetFd? dir source = some dst)
+    (hs : staticString? env w = some s)
+    (hnum : digitsValue? s = some src) (hne : src ≠ dst) :
+    dupWord? env dir source w = some [.dup2 src dst] := by
+  simp [dupWord?, hparts, ht, hs, hnum, hne]
+
+theorem dupWord?_move {env : Env} {dir : Direction} {source : FdSource}
+    {w : Word} {s : String} {src dst : Fd}
+    (hparts : w.parts.any unquotedParam = false)
+    (ht : targetFd? dir source = some dst)
+    (hs : staticString? env w = some s)
+    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
+    (hend : s.endsWith "-" = true)
+    (hmove : digitsValue? (String.ofList s.toList.dropLast) = some src) (hne : src ≠ dst) :
+    dupWord? env dir source w = some [.dup2 src dst, .close src] := by
+  simp [dupWord?, hparts, ht, hs, hnum, hclose, hend, hmove, hne]
+
+theorem dupWord?_close {env : Env} {dir : Direction} {source : FdSource}
+    {w : Word} {dst : Fd}
+    (hparts : w.parts.any unquotedParam = false)
+    (ht : targetFd? dir source = some dst)
+    (hs : staticString? env w = some "-")
+    (hnum : digitsValue? "-" = none) :
+    dupWord? env dir source w = some [.close dst] := by
+  simp [dupWord?, hparts, ht, hs, hnum]
+
+theorem dupWord?_file {env : Env} {dir : Direction} {source : FdSource}
+    {w : Word} {s : String}
+    (hparts : w.parts.any unquotedParam = false)
+    (hs : staticString? env w = some s)
+    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
+    (hend : s.endsWith "-" = false)
+    (hdir : dir = .output) (hsrc : source = .implicitFd) :
+    dupWord? env dir source w = some [.open s (fileFlags .write) [1, 2]] := by
+  simp [dupWord?, hparts, hs, hnum, hclose, hend, hdir, hsrc, targetFd?, defaultFd]
+
+theorem dupWord?_file_explicit_none {env : Env} {source : FdSource}
+    {w : Word} {s : String} {dst : Fd}
+    (hparts : w.parts.any unquotedParam = false)
+    (ht : targetFd? .output source = some dst)
+    (hs : staticString? env w = some s)
+    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
+    (hend : s.endsWith "-" = false)
+    (hsrc : source ≠ .implicitFd) :
+    dupWord? env .output source w = none := by
+  simp [dupWord?, hparts, ht, hs, hnum, hclose, hend, hsrc]
+
+theorem dupWord?_file_input_none {env : Env} {w : Word} {s : String} {dst : Fd}
+    (hparts : w.parts.any unquotedParam = false)
+    (ht : targetFd? .input .implicitFd = some dst)
+    (hs : staticString? env w = some s)
+    (hnum : digitsValue? s = none) (hclose : s ≠ "-")
+    (hend : s.endsWith "-" = false) :
+    dupWord? env .input .implicitFd w = none := by
+  simp [dupWord?, hparts, ht, hs, hnum, hclose, hend]
+
+theorem planDup_word_number {env : Env} {w : Word} {s : String} {src : Fd}
+    (hparts : w.parts.any unquotedParam = false)
+    (hs : staticString? env w = some s)
+    (hnum : digitsValue? s = some src) (hne : src ≠ (1 : Fd)) :
+    planDup env .output .implicitFd (.word w) = some [.dup2 src 1] := by
+  simp [planDup, dupWord?, hparts, hs, hnum, hne, targetFd?, defaultFd]
+
+theorem planDup_word_file {env : Env} {w : Word} {path : String}
+    (hparts : w.parts.any unquotedParam = false)
+    (hs : staticString? env w = some path)
+    (hnum : digitsValue? path = none) (hclose : path ≠ "-")
+    (hend : path.endsWith "-" = false) :
+    planDup env .output .implicitFd (.word w) =
+      some [.open path (fileFlags .write) [1, 2]] := by
+  simp [planDup, dupWord?, hparts, hs, hnum, hclose, hend, targetFd?, defaultFd]
 
 /-- Plan a `&>` / `&>>` redirection: install the file on both `1` and `2`,
 so the two descriptors share one open file description and one offset. -/

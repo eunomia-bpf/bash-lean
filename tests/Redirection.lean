@@ -72,11 +72,63 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard planDup [] .output (FdSource.number 2) (.close) == some [.close 2]
 #guard planDup [] .output .implicitFd (.move 1) == some []
 #guard planDup [] .output (FdSource.number 2) (.move 1) == some [.dup2 1 2, .close 1]
-#guard planDup [] .output .implicitFd (.word (lit "x")) == none
+-- Word operands: a quoted number duplicates, `n-` moves, `-` closes, and any
+-- other string is a file on both 1 and 2 for an implicit output source.
+#guard planDup [] .output .implicitFd (.word (lit "x")) ==
+  some [.open "x" { access := .wronly, creat := true, trunc := true } [1, 2]]
+#guard planDup [] .output .implicitFd (.word (lit "2")) == some [.dup2 2 1]
+#guard planDup [] .output .implicitFd (.word (lit "02")) == some [.dup2 2 1]
+#guard planDup [] .output .implicitFd (.word (lit "1")) == some []
+#guard planDup [] .output .implicitFd (.word (lit "2-")) == some [.dup2 2 1, .close 2]
+#guard planDup [] .output .implicitFd (.word (lit "1-")) == some []
+#guard planDup [] .output .implicitFd (.word (lit "-")) == some [.close 1]
+#guard planDup [] .output .implicitFd (.word (lit "x-")) == none
+#guard planDup [] .output .implicitFd (.word (lit "")) ==
+  some [.open "" { access := .wronly, creat := true, trunc := true } [1, 2]]
+#guard planDup [] .output .implicitFd (.word ⟨⟨0, 0⟩, [.doubleQuoted [.literal "2".toUTF8]]⟩) ==
+  some [.dup2 2 1]
+#guard planDup [] .output .implicitFd (.word ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.bare (.variable "N".toUTF8 none))]]⟩) ==
+  some [.open "" { access := .wronly, creat := true, trunc := true } [1, 2]]
+#guard planDup [("N", "2")] .output .implicitFd (.word ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.bare (.variable "N".toUTF8 none))]]⟩) ==
+  some [.dup2 2 1]
+#guard planDup [("N", "f")] .output .implicitFd (.word ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.bare (.variable "N".toUTF8 none))]]⟩) ==
+  some [.open "f" { access := .wronly, creat := true, trunc := true } [1, 2]]
+#guard planDup [] .output (FdSource.number 3) (.word (lit "2")) == some [.dup2 2 3]
+#guard planDup [] .output (FdSource.number 3) (.word (lit "2-")) == some [.dup2 2 3, .close 2]
+#guard planDup [] .output (FdSource.number 3) (.word (lit "-")) == some [.close 3]
+#guard planDup [] .output (FdSource.number 3) (.word (lit "f")) == none
+#guard planDup [] .input .implicitFd (.word (lit "0")) == some []
+#guard planDup [] .input .implicitFd (.word (lit "1")) == some [.dup2 1 0]
+#guard planDup [] .input .implicitFd (.word (lit "f")) == none
+#guard planDup [] .input .implicitFd (.word (lit "-")) == some [.close 0]
+#guard planDup [] .input (FdSource.number 3) (.word (lit "0")) == some [.dup2 0 3]
+#guard digitsValue? "0" == some 0
+#guard digitsValue? "10" == some 10
+#guard digitsValue? "" == none
+#guard digitsValue? "1x" == none
+#guard digitsValue? "+1" == none
 #guard planBoth [] false (lit "out") ==
   some [.open "out" { access := .wronly, creat := true, trunc := true } [1, 2]]
 #guard planRedir [] ⟨⟨0, 0⟩, .variable "fd".toUTF8, .file .write (lit "x")⟩ == none
 #guard planRedir [] ⟨⟨0, 0⟩, .implicitFd, .hereString (lit "x")⟩ == none
+
+-- Parsed word operands plan by their expansion, quoted numbers included.
+#guard (firstRedirs "cmd >&\"2\"").map (planRedirs [] ·) == some (some [.dup2 2 1])
+#guard (firstRedirs "cmd >&\"2-\"").map (planRedirs [] ·) == some (some [.dup2 2 1, .close 2])
+#guard (firstRedirs "cmd >&\"-\"").map (planRedirs [] ·) == some (some [.close 1])
+#guard (firstRedirs "cmd >&file").map (planRedirs [] ·) ==
+  some (some [.open "file" { access := .wronly, creat := true, trunc := true } [1, 2]])
+#guard (firstRedirs "cmd >&\"file\"").map (planRedirs [] ·) ==
+  some (some [.open "file" { access := .wronly, creat := true, trunc := true } [1, 2]])
+#guard (firstRedirs "cmd 3>&\"2\"").map (planRedirs [] ·) == some (some [.dup2 2 3])
+#guard (firstRedirs "cmd 3>&\"f\"").map (planRedirs [] ·) == some none
+#guard (firstRedirs "cmd <&\"0\"").map (planRedirs [] ·) == some (some [])
+#guard (firstRedirs "cmd <&\"1\"").map (planRedirs [] ·) == some (some [.dup2 1 0])
+#guard (firstRedirs "cmd <&\"f\"").map (planRedirs [] ·) == some none
+#guard (firstRedirs "cmd >&\"$N\"").map (planRedirs [("N", "2")] ·) == some (some [.dup2 2 1])
+#guard (firstRedirs "cmd >&$N").map (planRedirs [("N", "2")] ·) == some none
+#guard (firstRedirs "cmd >&\"$N\"").map (planRedirs [("N", "f")] ·) ==
+  some (some [.open "f" { access := .wronly, creat := true, trunc := true } [1, 2]])
 
 -- Parsed redirections plan identically to the hand-built ones, in order.
 #guard (firstRedirs "cmd >out 2>&1").isSome
@@ -127,7 +179,7 @@ def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (Li
   let (.ok (), w) := runRedirs start env (← firstRedirs src) | none
   pure <| [0, 1, 2, 3].map fun fd => match w.fdEntry fd with
     | none => "-"
-    | some entry => (["tty", "in", "out"].find? fun path =>
+    | some entry => (["tty", "in", "out", "file"].find? fun path =>
         match w.syscall (.stat path), w.syscall (.fstat fd) with
         | (.ok a, _), (.ok b, _) => a == b
         | _, _ => false).getD s!"ofd {entry.ofd}"
@@ -155,6 +207,38 @@ def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (Li
 #guard files "cmd >$X" == none
 #guard files "cmd >${#X}" == none
 #guard files "cmd >\"$X\"" [] [("X", "out")] == some ["tty", "out", "tty", "-"]
+
+-- Execution: word operands follow the same descriptor rules as numeric
+-- ones. `>&"2"` puts descriptor 1 on descriptor 2's description, `>&file`
+-- puts both 1 and 2 on one shared description, and `>&"2-"` moves 2 onto
+-- 1 and closes 2. Setup leaves `tty` on 0 to 2.
+#guard files "cmd >&\"2\"" == some ["tty", "tty", "tty", "-"]
+#guard files "cmd >&\"1\"" == some ["tty", "tty", "tty", "-"]
+#guard files "cmd >&\"2-\"" == some ["tty", "tty", "-", "-"]
+#guard files "cmd >&\"-\"" == some ["tty", "-", "tty", "-"]
+#guard files "cmd >&file" == some ["tty", "file", "file", "-"]
+#guard files "cmd 3>&\"2\"" == some ["tty", "tty", "tty", "tty"]
+#guard files "cmd 3>&\"2-\"" == some ["tty", "tty", "-", "tty"]
+#guard files "cmd 3>&\"f\"" == none
+#guard files "cmd <&\"1\"" == some ["tty", "tty", "tty", "-"]
+#guard files "cmd <&\"f\"" == none
+
+-- Execution: `>&file` shares one open file description between 1 and 2,
+-- so writes through either descriptor continue at the other's offset.
+#guard passes do
+  let (res, w) := runRedirs {} [] ((firstRedirs "cmd >&out").getD [])
+  match res with | .ok _ => pure () | _ => failure
+  modify fun _ => w
+  call (.write 1 [65, 66]) (.okNat 2)
+  call (.write 2 [67]) (.okNat 1)
+  call (.open "out" { access := .rdonly }) (.okFd 0)
+  call (.read 0 8) (.okBytes [65, 66, 67])
+
+-- Execution: a dynamic word operand fails without touching the world.
+#guard passes do
+  let before ← get
+  let (res, w) := runRedirs before [] ((firstRedirs "cmd >&$N").getD [])
+  match res with | .ok _ => failure | _ => guard (w == before)
 
 -- Execution: `>>` appends, and a dynamic operand fails without touching
 -- the world.
