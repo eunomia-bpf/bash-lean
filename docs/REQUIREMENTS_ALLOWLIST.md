@@ -4,7 +4,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ## Explicit Allowlist Policy
 
-- **Allowlisted (generated directly from conversation history, `42` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
+- **Allowlisted (generated directly from conversation history, `43` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
 - **Excluded from public Git by policy**: Operational chatter, internal development-tooling references, cluster/account administration, and unrelated topics. Where a message mixes an operational clause with a core technical directive, only the exact verbatim technical clauses are included (`clause-allowlisted`).
 - **Automated verification**: Every entry is machine-checked to be a literal substring of the original human request and free of internal tooling, host, credential, or personal-account identifiers.
 
@@ -54,6 +54,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 | `V-088` | `2027-01-01T04:54:37Z` | `bd4ecacbbf26e7d3` | `full-verbatim` | Priority Realignment: Build Complete Formal Semantics First |
 | `V-091` | `2027-01-01T04:58:23Z` | `7f76c9c54b9df07c` | `clause-allowlisted` | Phase 1 Goal: 100% Coverage of H2-2026 Trajectory Commands, Bash & Python Semantics, Full Replay & End-to-End Proof |
 | `V-092` | `2027-01-01T04:58:46Z` | `5279f1a947f43db5` | `full-verbatim` | Zero Hand-Written Per-Command Semantics: Generic Verified Bash Interpreter & End-to-End General Verification |
+| `V-094` | `2027-01-01T05:09:13Z` | `cd592421d6c26f7c` | `full-verbatim` | Authoritative Large Bash Test Suites & Real Execution Model (Non-Ad-Hoc) |
 
 ## Verbatim Entries
 
@@ -226,3 +227,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 ### V-092 — Zero Hand-Written Per-Command Semantics: Generic Verified Bash Interpreter & End-to-End General Verification (`2027-01-01T04:58:46Z`, `full-verbatim`)
 
 > 目标是有一个通用的 bash 解释器，能够把这些东西，就是你不手写一行关于这个里面每个命令语义是什么样的，就能把这些东西端到端证明出来全部都是通用的。 
+
+### V-094 — Authoritative Large Bash Test Suites & Real Execution Model (Non-Ad-Hoc) (`2027-01-01T05:09:13Z`, `full-verbatim`)
+
+> 除了这个，还有什么比较大的 bash 环境，然后可以来做科里拉里的测试？不要 ad-hoc 地做，而是去真正实现整个 bash 的真实硬件模式吧。 
