@@ -18,6 +18,17 @@ resolves its own queue first. A quoted delimiter disables body expansion.
 Dollar-single-quoted delimiters use UTF-8 for Unicode escapes and preserve
 octal and hex byte values. Localized delimiters assume no message catalog.
 
+The queue operation used by `hereHeader` has two order guarantees.
+`enqueueHereDocs_collect` appends a sequence of headers after the pending
+entries in encounter order. For replay, `enqueueHereDocs_replay` assumes
+that the expected documents are in the table, their delimiter-word spans
+match the headers in order, and each of those spans identifies an unambiguous
+document. The operation then returns and appends those documents in header
+order, even if other scopes contributed entries or delimiter text repeats.
+The theorems cover the queue operations within a scope. They do not prove
+that the first pass always builds such a table or that scanning a body
+produces the intended expansions.
+
 Backslash-newline can split a keyword, operator or name. The lexer joins the
 token for recognition while keeping its physical span. A balanced parameter
 expansion such as `${%}` can appear in a branch that never runs. The parser

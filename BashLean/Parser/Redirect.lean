@@ -30,20 +30,24 @@ private def unquote (ps : Parts) : P (ByteArray × Bool) := do
     | _ => unsupported "delimiter quoting"
   return (bytes, quoted)
 
+/-- Bind one header and append the resulting document to the current queue.
+Nested substitutions may have added unrelated entries to the replay table. -/
+def enqueueHereDoc (header : HereDoc) : P HereDoc := fun s =>
+  let found := if s.replay then
+      s.documents.find? (·.delimiterWord.span == header.delimiterWord.span)
+    else some header
+  match found with
+  | none => unsupported "unresolved heredoc header" s
+  | some doc => .ok (doc, { s with pending := s.pending.push doc })
+
 /-- Record headers in lexical order. On replay, use the body found at the
 corresponding newline, even for a command that ended before that newline. -/
 def hereHeader (read : ReadParts) (stripTabs : Bool) : P HereDoc := do
   let w ← word read .delimiter
   let (delim, quoted) ← unquote w.parts
   let s ← get
-  let mut doc : HereDoc := ⟨stripTabs, w, delim, ⟨s.pos, 0⟩,
+  enqueueHereDoc ⟨stripTabs, w, delim, ⟨s.pos, 0⟩,
     if quoted then .literal ByteArray.empty else .expandable [], none⟩
-  if s.replay then
-    let some resolved := s.documents.find? (·.delimiterWord.span == w.span)
-      | unsupported "unresolved heredoc header"
-    doc := resolved
-  set { s with pending := s.pending.push doc }
-  return doc
 
 private def continued (line : ByteArray) : Bool := Id.run do
   let mut odd := false
@@ -160,5 +164,76 @@ def redirect? (read : ReadParts) : P (Option Redirection) := do
       | "<<<" => pure (.hereString w)
       | _ => unsupported "redirection"
   return some ⟨← spanFrom s.pos, fd, value⟩
+
+private theorem enqueueHereDocs_cons {s : Cursor} {header doc : HereDoc}
+    {headers docs : List HereDoc}
+    (first : (enqueueHereDoc header).run s = .ok (doc, { s with pending := s.pending.push doc }))
+    (rest : (headers.mapM enqueueHereDoc).run { s with pending := s.pending.push doc } =
+      .ok (docs, { s with pending := s.pending.push doc ++ docs.toArray })) :
+    ((header :: headers).mapM enqueueHereDoc).run s =
+      .ok (doc :: docs, { s with pending := s.pending ++ (doc :: docs).toArray }) := by
+  rw [List.mapM_cons, StateT.run_bind, first]
+  change ((headers.mapM enqueueHereDoc >>= fun ds => pure (doc :: ds)).run
+    { s with pending := s.pending.push doc }) = _
+  rw [StateT.run_bind, rest, List.toArray_cons, ← Array.append_assoc, ← Array.push_eq_append]
+  rfl
+
+/-- The first pass records the headers in encounter order, before any
+document body is read. -/
+theorem enqueueHereDocs_collect {s : Cursor} (collect : s.replay = false)
+    (headers : List HereDoc) :
+    (headers.mapM enqueueHereDoc).run s =
+      .ok (headers, { s with pending := s.pending ++ headers.toArray }) := by
+  induction headers generalizing s with
+  | nil => simp [StateT.run_pure]; rfl
+  | cons header headers ih =>
+    have first : (enqueueHereDoc header).run s =
+        .ok (header, { s with pending := s.pending.push header }) := by
+      simp [StateT.run, enqueueHereDoc, collect]
+    have rest := ih (s := { s with pending := s.pending.push header }) collect
+    exact enqueueHereDocs_cons first rest
+
+/-- A single replay step returns and queues the document identified by
+this header's span, leaving all other cursor fields unchanged. -/
+theorem enqueueHereDoc_replay {s : Cursor} {header doc : HereDoc}
+    (replay : s.replay = true) (present : doc ∈ s.documents)
+    (span : header.delimiterWord.span = doc.delimiterWord.span)
+    (unique : ∀ d ∈ s.documents, d.delimiterWord.span = doc.delimiterWord.span → d = doc) :
+    (enqueueHereDoc header).run s = .ok (doc, { s with pending := s.pending.push doc }) := by
+  simp only [StateT.run, enqueueHereDoc, replay, ↓reduceIte, span]
+  cases h : s.documents.find? (·.delimiterWord.span == doc.delimiterWord.span) with
+  | none => exact absurd (by simp) (Array.find?_eq_none.mp h doc present)
+  | some d =>
+    have same := Array.find?_some h
+    have hd := unique d (Array.mem_of_find?_eq_some h) (eq_of_beq same)
+    subst d
+    rfl
+
+/-- Replaying headers from one scope returns the resolved documents in
+header order and appends them after any pending documents. Only header
+spans must identify documents in the table. Delimiter text may repeat. -/
+theorem enqueueHereDocs_replay {s : Cursor} {headers docs : List HereDoc}
+    (replay : s.replay = true)
+    (spans : headers.map (·.delimiterWord.span) = docs.map (·.delimiterWord.span))
+    (present : ∀ d ∈ docs, d ∈ s.documents)
+    (unique : ∀ d ∈ docs, ∀ other ∈ s.documents,
+      other.delimiterWord.span = d.delimiterWord.span → other = d) :
+    (headers.mapM enqueueHereDoc).run s =
+      .ok (docs, { s with pending := s.pending ++ docs.toArray }) := by
+  induction headers generalizing docs s with
+  | nil =>
+    cases docs with
+    | nil => simp [StateT.run_pure]; rfl
+    | cons => simp at spans
+  | cons header headers ih =>
+    cases docs with
+    | nil => simp at spans
+    | cons doc docs =>
+      simp only [List.map_cons, List.cons.injEq] at spans
+      simp only [List.forall_mem_cons] at present unique
+      have first := enqueueHereDoc_replay replay present.1 spans.1 unique.1
+      have rest := ih (s := { s with pending := s.pending.push doc })
+        replay spans.2 present.2 unique.2
+      exact enqueueHereDocs_cons first rest
 
 end BashLean.Parser
