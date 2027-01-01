@@ -155,5 +155,47 @@ class WordExpansionDefaults(unittest.TestCase):
         self.assertIn("boom", proc.stderr)
 
 
+# (initial value of X, expected `${#X}` under a UTF-8 locale)
+# The Lean side of this table is the ``staticLength?`` guards in
+# tests/Redirection.lean. Bash 5.2 counts characters in a multibyte
+# locale and bytes in the C locale, so the table pins a UTF-8 locale
+# explicitly. ``None`` means X is unset.
+LENGTH_CASES = [
+    (None, 0),
+    ("", 0),
+    ("hello", 5),
+    ("héllo", 5),
+    ("日本語", 3),
+    ("a\nb", 3),
+    ("  x  ", 5),
+]
+
+
+def bash_length(value):
+    # Assign via a quoted heredoc-free form: read the value from a NUL-safe
+    # base64 payload so newlines and multibyte characters survive intact.
+    import base64
+    if value is None:
+        prefix = "unset X\n"
+    else:
+        payload = base64.b64encode(value.encode()).decode()
+        prefix = f"X=$(printf %s {payload!r} | base64 -d)\n"
+    proc = subprocess.run(
+        ["bash", "-c", prefix + 'printf "%s" "${#X}"'],
+        capture_output=True, text=True,
+        env={"LC_ALL": "en_US.utf8", "PATH": os.environ.get("PATH", "")},
+    )
+    if proc.returncode != 0:
+        raise AssertionError(f"bash failed: {proc.stderr}")
+    return proc.stdout
+
+
+class WordExpansionLength(unittest.TestCase):
+    def test_static_length_matches_lean_guards(self):
+        for value, expected in LENGTH_CASES:
+            with self.subTest(value=value):
+                self.assertEqual(bash_length(value), str(expected))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -54,10 +54,25 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
+-- Static length: character count of the decoded expansion, not byte count.
+#guard staticLength? [] (lit "hello") == some 5
+#guard staticLength? [] (lit "héllo") == some 5
+#guard staticLength? [] (lit "") == some 0
+#guard staticLength? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "HOME".toUTF8 none))]⟩ == some 5
+#guard staticLength? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .value)]⟩ == some 5
+#guard staticLength? [("X", "héllo")] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩ == some 5
+#guard staticLength? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some 0
+#guard staticLength? [] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "MISSING".toUTF8 none) .length)]⟩ == some 1
+#guard staticLength? [] ⟨⟨0, 0⟩, [.star]⟩ == none
 /-- A `${V…operand}` defaulting word. -/
 def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
     (.defaulting op colon operand))]⟩
+-- Static length through a defaulting expansion.
+#guard staticLength? [("V", "x")] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some 1
+#guard staticLength? [] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some 4
+#guard staticLength? [] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some 0
+#guard staticLength? [("V", "x")] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some 3
 
 -- Defaulting: colon tests null as well as unset; operands expand recursively.
 #guard staticWord? [] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList

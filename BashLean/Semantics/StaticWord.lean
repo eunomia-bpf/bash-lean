@@ -313,6 +313,68 @@ is dynamic or its expansion is not valid UTF-8. -/
 def staticString? (env : Env) (w : Word) : Option String :=
   (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
 
+/-- The character count of a statically determined word, in the sense of
+`${#word}`: `some` of the number of characters of its decoded expansion
+when the expansion is statically determined and valid UTF-8, and `none`
+otherwise. Characters, not bytes: a multibyte expansion counts once per
+character. -/
+def staticLength? (env : Env) (w : Word) : Option Nat :=
+  (staticString? env w).map String.length
+
+/-- The `ByteArray.toList` loop reads the array back in order: it returns
+the accumulated prefix reversed, followed by the unread suffix. -/
+private theorem toList_loop_getElem (b : ByteArray) (i : Nat) (r : List UInt8)
+    (hi : i ≤ b.size) :
+    ByteArray.toList.loop b i r = r.reverse ++ b.data.toList.drop i := by
+  have key : ∀ n, ∀ i r, i ≤ b.size → b.size - i = n →
+      ByteArray.toList.loop b i r = r.reverse ++ b.data.toList.drop i := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n hyp =>
+      rintro i r hi hn
+      have hsz : b.data.toList.length = b.size := by
+        rw [← Array.size_eq_length_toList, ByteArray.size_data]
+      have hszd : b.data.size = b.size := ByteArray.size_data
+      by_cases hlt : i < b.size
+      · unfold ByteArray.toList.loop
+        simp only [hlt, ↓reduceIte]
+        have h' := hyp (b.size - (i + 1)) (by omega) (i + 1) (b.get! i :: r) (by omega)
+          (by omega)
+        have hd : b.data.toList.drop i =
+            b.data.toList[i] :: b.data.toList.drop (i + 1) :=
+          List.drop_eq_getElem_cons (by omega)
+        have hg : b.get! i = b.data.toList[i] := by
+          have h1 : b.data.toList[i] = b.data[i] :=
+            Array.getElem_toList (by omega)
+          have h2 : b.data[i]! = b.data[i] := getElem!_pos b.data i (by omega)
+          show b.data[i]! = b.data.toList[i]
+          rw [h2, ← h1]
+        rw [h', hd, hg]
+        simp [List.reverse_cons]
+      · unfold ByteArray.toList.loop
+        simp only [Nat.not_lt.mpr (by omega : b.size ≤ i), ↓reduceIte]
+        have hb : b.data.toList.drop i = [] := by
+          rw [List.drop_eq_nil_iff.mpr]
+          omega
+        rw [hb, List.append_nil]
+  exact key (b.size - i) i r hi rfl
+
+/-- Bytes decoded from a `ByteArray` re-encode to the same `ByteArray`. -/
+theorem toByteArray_toList (b : ByteArray) : List.toByteArray b.toList = b := by
+  apply ByteArray.ext
+  rw [List.data_toByteArray]
+  have h := toList_loop_getElem b 0 [] (Nat.zero_le _)
+  have hb : b.toList = ByteArray.toList.loop b 0 [] := rfl
+  rw [hb, h]
+  simp only [List.reverse_nil, List.nil_append, List.drop_zero]
+
+/-- Decoding the bytes of a `ByteArray` and re-encoding them returns the
+original string when the bytes decode. -/
+theorem fromUTF8?_toByteArray_of (b : ByteArray) {s : String}
+    (h : String.fromUTF8? b = some s) :
+    String.fromUTF8? (List.toByteArray b.toList) = some s := by
+  rw [toByteArray_toList]; exact h
+
 /-- Decoding a string's UTF-8 bytes returns the string. -/
 theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
   unfold String.fromUTF8?
@@ -323,6 +385,62 @@ theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
 theorem fromUTF8?_toByteArray (n : String) :
     String.fromUTF8? n.toByteArray = some n :=
   fromUTF8?_toUTF8 n
+
+/-- When the static string expansion is known, the length is its
+character count. -/
+theorem staticLength?_of_staticString? {env : Env} {w : Word} {s : String}
+    (h : staticString? env w = some s) :
+    staticLength? env w = some s.length := by
+  simp [staticLength?, h]
+
+/-- A dynamic word has no static length. -/
+theorem staticLength?_none_of_staticWord?_none {env : Env} {w : Word}
+    (h : staticWord? env w = none) :
+    staticLength? env w = none := by
+  simp [staticLength?, staticString?, h]
+
+/-- The static length of a literal word is the character count of its
+decoded bytes. -/
+theorem staticLength?_literal {env : Env} {b : ByteArray} {s : String}
+    (h : String.fromUTF8? b = some s) :
+    staticLength? env ⟨⟨0, 0⟩, [.literal b]⟩ = some s.length := by
+  simp [staticLength?, staticString?, staticWord?, expandParts, expandPart,
+    toByteArray_toList, h]
+
+/-- The static length of a bare variable is the character count of its
+value, or `0` when it is unset. -/
+theorem staticLength?_bare {env : Env} {n v : String}
+    (h : Env.lookup env n = some v) :
+    staticLength? env ⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ =
+      some v.length := by
+  have hdec : String.fromUTF8? n.toUTF8 = some n := fromUTF8?_toUTF8 n
+  simp only [staticLength?, staticString?, staticWord?, expandParts, expandPart,
+    expandParam, h, hdec, List.toByteArray]
+  simp only [Option.map_some, Option.getD_some, Option.bind_some]
+  have hloop : List.toByteArray.loop (v.toByteArray.toList ++ []) ByteArray.empty = v.toByteArray := by
+    rw [List.append_nil]
+    rw [← List.toByteArray]
+    exact toByteArray_toList v.toByteArray
+  have hbytes : v.toUTF8.toList = v.toByteArray.toList := by simp
+  rw [hbytes, hloop, fromUTF8?_toByteArray]
+  rfl
+
+/-- An unset bare variable has static length `0`. -/
+theorem staticLength?_bare_unset {env : Env} {n : String}
+    (h : Env.lookup env n = none) :
+    staticLength? env ⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ =
+      some 0 := by
+  have hdec : String.fromUTF8? n.toUTF8 = some n := fromUTF8?_toUTF8 n
+  simp only [staticLength?, staticString?, staticWord?, expandParts, expandPart,
+    expandParam, h, hdec, List.toByteArray]
+  simp only [Option.map_none, Option.getD_none, Option.bind_some]
+  have hloop : List.toByteArray.loop (([] : List UInt8) ++ []) ByteArray.empty = ByteArray.empty := by
+    rw [List.append_nil, ← List.toByteArray]
+    rfl
+  rw [hloop]
+  have hdec : String.fromUTF8? ByteArray.empty = some "" := fromUTF8?_toByteArray ""
+  rw [hdec]
+  rfl
 
 theorem expandParts_nil (env : Env) : expandParts env [] = some [] := by
   simp only [expandParts]
