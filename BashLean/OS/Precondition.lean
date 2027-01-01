@@ -4,7 +4,7 @@ import BashLean.OS.Env
 # Init-time environment precondition
 
 `LiveEnvSnapshot` captures the process `environ` and the writable `PATH` dirs
-at initialization.  `checkEnvPrecondition s p` is decidable; `Ready p s w` is
+at initialization.  `checkEnvPrecondition s p` is decidable; `Ready p w` is
 an independent semantic predicate over the world.  `evalOS p s` emits concrete
 hijack events for dirty startup hooks (`LD_PRELOAD`, `BASH_ENV`, ...) and for
 untrusted writable `PATH` directories.  The refinement theorem proves that a
@@ -48,7 +48,7 @@ def envPathDirs (env : Env) : List String := pathDirs env
 /-- The writable `PATH` directories of a world, computed directly from the
 world's environment and filesystem. -/
 def World.writablePathDirs (w : World) : List String :=
-  (envPathDirs w.environ).filter fun d => w.writable (pathSegs d)
+  (envPathDirs w.environ).filter fun d => w.writable d
 
 /-- Snapshot fidelity: the snapshot matches the world's environment and its
 recorded writable dirs are exactly the writable `PATH` dirs of the world. -/
@@ -155,8 +155,7 @@ def evalWorldOS (p : Policy) (w : World) : List Event :=
 def isHijack : Event → Bool
   | .hookEvent _ => true
   | .execEvent _ => true
-  | .openEvent _ => false
-  | .writeEvent _ _ => false
+  | _ => false
 
 /-- Refinement: with a passing precondition, `evalOS` emits no hijack event. -/
 theorem evalOS_no_hijack (p : Policy) (s : LiveEnvSnapshot)
@@ -267,64 +266,64 @@ theorem bashEnv_hijack :
 
 /-! ### Worlds: clean witness and dirty counterexamples -/
 
-/-- Inode mode with owner-write set (writable). -/
-def writeMode : Mode :=
-  { ownerRead := true, ownerWrite := true, ownerExec := true,
-    groupRead := true, groupWrite := false, groupExec := true,
-    otherRead := true, otherWrite := false, otherExec := true }
-
-/-- Inode mode without owner-write (read-only). -/
-def roMode : Mode :=
-  { ownerRead := true, ownerWrite := false, ownerExec := true,
-    groupRead := true, groupWrite := false, groupExec := true,
-    otherRead := true, otherWrite := false, otherExec := true }
-
-/-- Clean world: a trusted `PATH` not present as writable, no hooks. -/
 def worldClean : World :=
-  { environ := [("PATH", "/usr/bin")], fs := [],
-    cwd := [], fd := [], nextFd := 0, uid := 0 }
+  { environ := [("PATH", "/usr/bin")] }
 
-/-- World whose `PATH` points at a writable `/tmp` directory. -/
 def worldWritablePath : World :=
-  { environ := [("PATH", "/tmp")],
-    fs := [(["tmp"],
-            { inode := { id := 2, kind := .dir, mode := writeMode },
-              content := [] })],
-    cwd := [], fd := [], nextFd := 0, uid := 0 }
+  { environ := [("PATH", "/tmp")]
+    fs := (PosixFS.execOp .linux .init 1 (.mkdir "/tmp")).1 }
 
-/-- World with a dirty `LD_PRELOAD` hook. -/
 def worldLD : World :=
-  { environ := [("PATH", "/usr/bin"), ("LD_PRELOAD", "/tmp/evil.so")],
-    fs := [], cwd := [], fd := [], nextFd := 0, uid := 0 }
+  { environ := [("PATH", "/usr/bin"), ("LD_PRELOAD", "/tmp/evil.so")] }
 
-/-- World with a dirty `BASH_ENV` hook. -/
 def worldBashEnv : World :=
-  { environ := [("PATH", "/usr/bin"), ("BASH_ENV", "/tmp/evil.sh")],
-    fs := [], cwd := [], fd := [], nextFd := 0, uid := 0 }
+  { environ := [("PATH", "/usr/bin"), ("BASH_ENV", "/tmp/evil.sh")] }
 
 /-- Snapshot capturing `worldClean`. -/
 def snapWorldClean : LiveEnvSnapshot :=
   { environ := worldClean.environ, writableDirs := [] }
 
+open PosixFS
+
 theorem worldClean_dirs : worldClean.writablePathDirs = [] := by
-  simp [World.writablePathDirs, envPathDirs, pathDirs, worldClean,
-    Env.lookup, World.writable, World.find?]
+  have hr : resolveAt OsProfile.linux.traits .init ⟨0,0,18,0,[],[]⟩ 0 "/usr/bin" true =
+      .error .ENOENT := by
+    change Except.map Prod.fst (resolveAux _ _ _ 40 0 ["usr", "bin"] true false) = _
+    rw [resolveAux]
+    rfl
+  have hp : lookupProc FSState.init 1 = .ok ⟨0,0,18,0,[],[]⟩ := rfl
+  have hw : worldClean.writable "/usr/bin" = false := by
+    simp only [worldClean, World.writable, World.resolve, hp, Bind.bind, Except.bind,
+      show "/usr/bin".isEmpty = false from rfl, Bool.false_eq_true, ↓reduceIte, hr]
+  change ["/usr/bin"].filter worldClean.writable = []
+  simp [hw]
 
-theorem worldLD_dirs : worldLD.writablePathDirs = [] := by
-  simp [World.writablePathDirs, envPathDirs, pathDirs, worldLD,
-    Env.lookup, World.writable, World.find?]
+theorem worldLD_dirs : worldLD.writablePathDirs = [] :=
+  worldClean_dirs
 
-theorem worldBashEnv_dirs : worldBashEnv.writablePathDirs = [] := by
-  simp [World.writablePathDirs, envPathDirs, pathDirs, worldBashEnv,
-    Env.lookup, World.writable, World.find?]
+theorem worldBashEnv_dirs : worldBashEnv.writablePathDirs = [] :=
+  worldClean_dirs
 
 theorem splitChar_path : splitChar ':' "/tmp" = ["/tmp"] := by decide
 
 theorem worldWritablePath_dirs :
     worldWritablePath.writablePathDirs = ["/tmp"] := by
-  unfold World.writablePathDirs envPathDirs pathDirs
-  simp only [worldWritablePath, Env.lookup, ↓reduceIte, splitChar_path]
-  decide
+  have hr : resolveAt OsProfile.linux.traits worldWritablePath.fs ⟨0,0,18,0,[],[]⟩ 0
+      "/tmp" true = .ok 1 := by
+    change Except.map Prod.fst (resolveAux _ _ _ 40 0 ["tmp"] true false) = _
+    rw [resolveAux]
+    change Except.map Prod.fst (resolveAux OsProfile.linux.traits worldWritablePath.fs
+      ⟨0,0,18,0,[],[]⟩ 40 1 [] true false) = _
+    rw [resolveAux]
+    rfl
+  have hp : lookupProc worldWritablePath.fs 1 = .ok ⟨0,0,18,0,[],[]⟩ := rfl
+  have hw : worldWritablePath.writable "/tmp" = true := by
+    simp only [World.writable, World.resolve, show worldWritablePath.pid = 1 from rfl,
+      hp, Bind.bind, Except.bind, show "/tmp".isEmpty = false from rfl,
+      Bool.false_eq_true, ↓reduceIte, hr]
+    rfl
+  change ["/tmp"].filter worldWritablePath.writable = ["/tmp"]
+  simp [hw]
 
 theorem snapWorldClean_captures : Captures snapWorldClean worldClean := by
   constructor

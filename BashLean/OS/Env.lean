@@ -11,9 +11,6 @@ roots.
 
 namespace BashLean.OS
 
-/-- Ordered process environment `NAME=value` pairs. -/
-abbrev Env := List (String × String)
-
 /-- Look up a variable (first occurrence wins). -/
 def Env.lookup : Env → String → Option String
   | [], _ => none
@@ -128,36 +125,19 @@ def pathDirs (env : Env) : List String :=
 def pathSegs (s : String) : List String :=
   (splitChar '/' s).filter (fun x => x ≠ "")
 
-/-- Is `dir` a directory containing an executable `cmd`? -/
+/-- An empty PATH component denotes the current directory. -/
+def candidate (dir cmd : String) : String :=
+  if dir.isEmpty then cmd else dir ++ "/" ++ cmd
+
 def World.hasExec (w : World) (dir cmd : String) : Bool :=
-  let segs := pathSegs dir
-  let p := segs ++ [cmd]
-  match w.find? p with
-  | some f => f.inode.kind == FileKind.file && f.inode.mode.ownerExec
-  | none => false
+  (w.executable (candidate dir cmd)).isOk
 
-/-- Resolve `cmd` through `PATH`: first directory winning. -/
+/-- A slash bypasses PATH search. Follow symlinks and check credentials in
+the same filesystem as execve. -/
 def World.pathLookup (w : World) (env : Env) (cmd : String) :
-    Option (String × FileObj) :=
-  (pathDirs env).findSome? fun dir =>
-    if w.hasExec dir cmd then
-      let segs := pathSegs dir
-      let p := segs ++ [cmd]
-      match w.find? p with
-      | some f => some (dir, f)
-      | none => none
-    else none
-
-/-- Image identity of an external command. -/
-abbrev ImageIdentity := String
-
-/-- Summary of the externally observed effects of one image. -/
-structure ExternalSemantics where
-  events : List Event := []
-deriving DecidableEq, Repr
-
-/-- External-command contracts: image identity to an optional semantics.
-Unknown images return `none` and admit arbitrary effects. -/
-abbrev Contracts := ImageIdentity → Option ExternalSemantics
+    Option (String × ImageIdentity) :=
+  let paths := if cmd.contains '/' then [cmd] else (pathDirs env).map (candidate · cmd)
+  paths.findSome? fun path =>
+    (w.executable path).toOption.map (path, ·)
 
 end BashLean.OS
