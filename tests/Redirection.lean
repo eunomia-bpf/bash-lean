@@ -1,4 +1,4 @@
-import BashLean.Semantics.Redirection
+import BashLean.Semantics.RedirectionInstall
 
 /-! Differential and unit checks for generic word expansion and
 redirection setup. Parsing tests drive `parseScript`; expansion and
@@ -361,6 +361,29 @@ def filled (n : Nat) : Result Unit × World :=
   modify fun _ => w
   call (.write 1 [72, 105]) (.okNat 2)
   call (.read 0 2) (.okBytes [72, 105])
+
+-- A multi-target open installs one shared description on both
+-- descriptors and closes the fresh descriptor, whatever descriptor
+-- the kernel returns.
+#guard passes do
+  let (res, w) := runSteps {} [.open "both" rw [1, 2]]
+  match res with | .ok _ => pure () | _ => failure
+  guard (w.fdEntry 0 == none)
+  guard (w.fdEntry 1 != none)
+  guard (w.fdEntry 2 != none)
+  modify fun _ => w
+  call (.write 1 [65, 66]) (.okNat 2)
+  call (.write 2 [67]) (.okNat 1)
+  call (.open "both" { access := .rdonly }) (.okFd 0)
+  call (.read 0 8) (.okBytes [65, 66, 67])
+#guard passes do
+  let (res, w) := runSteps {} [.open "both" rw [1]]
+  match res with | .ok _ => pure () | _ => failure
+  guard (w.fdEntry 1 != none)
+  modify fun _ => w
+  call (.write 1 [65]) (.okNat 1)
+  call (.open "both" { access := .rdonly }) (.okFd 0)
+  call (.read 0 8) (.okBytes [65])
 
 -- Forking a pipeline stage shares the parent's descriptor table and
 -- open-file table.
