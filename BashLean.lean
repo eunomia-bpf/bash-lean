@@ -1,8 +1,12 @@
 import Lean
+import BashLean.PosixFS
 import BashLean.OS.Path
 import BashLean.OS.Vfs
 import BashLean.OS.Env
 import BashLean.OS.Precondition
+import BashLean.OS.Step
+import BashLean.OS.Preservation
+import BashLean.OS.Refinement
 import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
@@ -29,7 +33,7 @@ def allowedAxioms : List Name :=
 
 /-- True for declaration names that belong to the library's audited surface. -/
 def isOwned (n : Name) : Bool :=
-  let s := n.getRoot.toString
+  let s := (Lean.privateToUserName n).getRoot.toString
   s == "BashLean" || s.startsWith "BashLean."
 
 /--

@@ -37,8 +37,13 @@ audit.
 | `BashLean.Audit.AxiomGate` | `bashlean-axioms` executable |
 | `BashLean.Audit.AxiomSelftest` | negative selftest executable |
 | `BashLean.OS.Path` | POSIX path normalization, symlinks, mounts |
-| `BashLean.OS.Vfs` | inodes, permissions, world, FD table, `OS.run`/`OS.step`, pipes |
-| `BashLean.OS.Env` | `environ`, `PATH`, startup hooks, `Contracts` |
+| `BashLean.PosixFS` | Filesystem operations, lock and crash semantics, invariant and refinement proofs |
+| `BashLean.OS.Vfs` | Process world, permissions, executable identity and typed requests |
+| `BashLean.OS.Pipes` | Shared pipe endpoints, buffering, blocking and EOF |
+| `BashLean.OS.Step` | `OS.run`, `OS.step`, process lifecycle and external image contracts |
+| `BashLean.OS.Preservation` | Filesystem well-formedness for each request |
+| `BashLean.OS.Refinement` | Syscall correspondence, descriptor inheritance, image loads and startup prefixes |
+| `BashLean.OS.Env` | `environ`, `PATH` and startup hooks |
 | `BashLean.OS.Precondition` | `LiveEnvSnapshot`, world `Ready`, `checkEnvPrecondition`, `evalOS`/`evalWorldOS` |
 | `BashLean.Syntax.Ast` | `Script`, `CommandList`, `Command`, `Word`, `Redirection` and `HereDoc` |
 | `BashLean.Syntax.Properties` | Source recovery, stage counts and ordered redirection projections |

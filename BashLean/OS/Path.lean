@@ -39,9 +39,9 @@ theorem normStep_clean (acc : List String) (seg : String)
   by_cases h1 : seg = ""
   · simp only [h1, ↓reduceIte]; exact h
   · by_cases h2 : seg = "."
-    · simp only [h1, h2, ↓reduceIte]; exact h
+    · simp only [h2, ↓reduceIte]; exact h
     · by_cases h3 : seg = ".."
-      · simp only [h1, h2, h3, ↓reduceIte]
+      · simp only [h3, ↓reduceIte]
         intro y hy
         exact h y (List.mem_of_mem_drop hy)
       · simp only [h1, h2, h3, ↓reduceIte]

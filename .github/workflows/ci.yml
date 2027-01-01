@@ -21,6 +21,10 @@ jobs:
         run: lake exe bashlean-axioms
       - name: Axiom negative selftest
         run: lake exe bashlean-selftest
+      - name: Kernel transitions and image contracts
+        run: lake env lean tests/OS.lean
+      - name: Linux filesystem differential examples
+        run: python3 tests/differential/test_posix_oracle.py
       - name: Shell syntax examples
         run: lake env lean tests/Syntax.lean
       - name: Shell parser regression cases

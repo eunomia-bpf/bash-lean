@@ -1,29 +1,58 @@
 # bash-lean
 
-**Executable Lean 4 formal semantics of GNU Bash, POSIX shell, and the Linux OS/`libc` execution environment.**
+Executable Lean 4 definitions and proofs for GNU Bash 5.2, POSIX shell and
+the Linux environment in which shell commands run. The project uses Lean
+4.35.0 with no external Lake packages.
 
-`bash-lean` is a standalone, zero-dependency Lean 4 (`v4.35.0`, no Mathlib) formalization of the Bash shell language and the ambient Linux operating-system and `libc`/`ld.so` environment in which shell commands execute.
+## Quickstart
 
-## Goals
+With the toolchain in [lean-toolchain](lean-toolchain) installed, build the
+library and parse a shell command.
 
-1. **OS, `libc`, and `ld.so` Environment Semantics (`BashLean/OS/`)**: Model VFS paths (inodes, mounts, symlinks, working directory), process `environ`, `PATH` lookup, file-descriptor tables, pipes, and startup hooks (`LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `/etc/ld.so.preload`, `GCONV_PATH`, `LOCPATH`, `TZDIR`, `HOSTALIASES`, `BASH_ENV`, `ENV`, `BASH_FUNC_*`). Provide decidable initialization-time environment precondition verification (`checkEnvPrecondition`) with machine-checked soundness theorems so real user environments (`PATH`, virtualenvs, toolchains) can be verified without crippling functionality.
-2. **POSIX 2024 + GNU Bash Syntax & Parser (`BashLean/Syntax/`, `BashLean/Parser/`)**: Structured AST and verified lexer/parser covering quoting, pipelines, lists (`;`, `&&`, `||`), redirections (`<`, `>`, `>>`, `2>&1`, `2>/dev/null`, `n>&m`), heredocs, word expansion, arithmetic, parameter expansion, command substitution, assignments, functions, and control flow (`if`, `for`, `while`, `until`, `case`).
-3. **Executable Operational Semantics (`BashLean/Expand/`, `BashLean/Eval/`)**: Executable small-step/big-step semantics for shell expansion, redirections, builtins, subshells, exit codes, and external-command interface, exported via `bashlean-eval` for direct differential testing against GNU Bash 5.2 and real-world shell corpora.
-4. **Effect-Abstraction & Proof Interface (`BashLean/Proofs/`)**: Reusable soundness theorems and axiom-audited proof interfaces (`BashLean.lean` compile-time meta-audit, `bashlean-axioms`, and negative selftest) designed for downstream verification frameworks such as [`proofbox`](https://github.com/eunomia-bpf/proofbox).
+```sh
+lake build
+.lake/build/bin/bashlean-parse -c 'echo "$HOME" >out 2>&1'
+lake env lean tests/OS.lean
+lake exe bashlean-axioms
+lake exe bashlean-selftest
+```
 
-## Parse shell input
+## Implemented
 
-Build with `lake build` and run `.lake/build/bin/bashlean-parse FILE` or pipe
-the input to the executable. See [the parser interface and corpus report](docs/parser.md)
-for the Lean entry points, syntax comparison with Bash and current limits.
+- **Shell syntax and parser**. Byte spans retain source spelling. The
+  incremental parser supports alias contexts, quoting, expansion syntax,
+  here-documents, redirections and compound commands. The CLI parses
+  input without running it.
+- **Filesystem and processes**. The in-tree POSIX filesystem library
+  includes executable syscall semantics, invariant proofs and the
+  `posix-oracle` CLI. Shell-facing requests use the same filesystem for
+  path resolution, permissions, descriptor operations, fork, pipes and
+  image loading. See the OS documentation for examples,
+  theorem premises and scope.
+- **Startup and external effects**. The snapshot precondition covers
+  writable search directories and selected environment hooks. Contracts
+  are keyed by executable identity. Unknown images allow arbitrary effects.
 
-## Trust Base & Verification Discipline
+The [syntax comparison](docs/parser.md) agreed with GNU Bash 5.2.37
+`-n` on 12,460 of 12,460 inputs across Smoosh, H2 2026, Oils and GNU
+Bash. Both accepted 11,556 and rejected 904. The comparison measures
+syntax acceptance only. The [verification guide](docs/verification.md)
+describes the separate Linux filesystem comparisons and proof audits.
 
-- Zero external Lake dependencies (`"packages": []`), zero Mathlib.
-- Zero `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, or `bv_decide` in verified modules.
-- Standard Lean 4 axioms only: `{propext, Classical.choice, Quot.sound}`, verified on every build by compile-time meta-audit, `bashlean-axioms`, and a negative selftest.
-- Differential validation against real GNU Bash 5.2 across POSIX conformance cases and real-world shell command corpora.
+## Roadmap
 
-## License
+Shell expansion and evaluation, the `bashlean-eval` executable and
+end-to-end comparisons of exit status, output and filesystem effects
+are planned. No shell execution pass rate is reported here.
+The [architecture](docs/architecture.md) describes the intended interface
+for downstream projects such as [proofbox](https://github.com/eunomia-bpf/proofbox).
 
-Apache-2.0. See [LICENSE](LICENSE).
+## Contributing and license
+
+See the [contribution guide](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md)
+and [security policy](SECURITY.md).
+
+The project uses [Apache-2.0](LICENSE). The adapted filesystem library and
+oracle from [LW-54/lean-posixfs](https://github.com/LW-54/lean-posixfs) retain
+their MIT license. See [NOTICE](NOTICE) for the license text and SibylFS
+attribution.

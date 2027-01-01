@@ -7,6 +7,7 @@
 
 ## 2. Trust-base audit
 
+Both audits include private declarations under their original namespaces.
 All declarations under `BashLean.*` reachable from `BashLean.lean` may use only
 `{propext, Classical.choice, Quot.sound}`.
 
@@ -23,8 +24,16 @@ All declarations under `BashLean.*` reachable from `BashLean.lean` may use only
 - `tests/checks/check_lines.py`: per-file line cap for modular sources.
 - `.github/scripts/check_pr_template.py`: required PR sections/template items.
 
-## 4. Differential validation (later milestone)
+## 4. Filesystem and process validation
 
-`bashlean-eval` is compared directly against GNU Bash on exit code, stdout,
-stderr, cwd, and filesystem state across POSIX conformance cases and real-world
-shell commands.
+- `lake env lean tests/OS.lean` runs the shell-facing request tests for
+  descriptor ordering and reuse, inherited offsets, process changes,
+  pipe buffering and errors, executable lookup and close-on-exec.
+- `python3 tests/differential/test_posix_oracle.py` compares the built
+  `posix-oracle` with Linux on temporary filesystem fixtures. It exercises
+  binary I/O, duplicate descriptors, symlink traversal and open inodes
+  across rename and unlink.
+
+These comparisons exercise selected cases. The formal preservation and
+refinement theorems concern the Lean transition relations. Full shell
+execution comparisons with GNU Bash require the planned `bashlean-eval`.

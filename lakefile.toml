@@ -1,6 +1,6 @@
 name = "bashlean"
 version = "0.1.0"
-defaultTargets = ["BashLean", "bashlean-axioms", "bashlean-selftest", "bashlean-parse"]
+defaultTargets = ["BashLean", "bashlean-axioms", "bashlean-selftest", "bashlean-parse", "posix-oracle"]
 
 [leanOptions]
 autoImplicit = false
@@ -22,3 +22,7 @@ root = "BashLean.Audit.AxiomSelftest"
 [[lean_exe]]
 name = "bashlean-parse"
 root = "ParseMain"
+
+[[lean_exe]]
+name = "posix-oracle"
+root = "BashLean.PosixFS.Oracle.Main"
