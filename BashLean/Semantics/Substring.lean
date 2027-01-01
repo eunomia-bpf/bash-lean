@@ -1,3 +1,5 @@
+import BashLean.Parser.Parser
+
 /-!
 # Substring bounds
 
@@ -10,12 +12,35 @@ expansion.
 
 namespace BashLean.Semantics
 
+open BashLean.Syntax BashLean.Parser
+
+/-- Can the parts of a bound be read as an integer after expansion? Word
+expansion removes single quotes and backslashes, but Bash keeps them in a
+bound and reports an arithmetic error. -/
+def boundPartsOk : List WordPart → Bool
+  | [] => true
+  | .literal _ :: ps | .continuation :: ps | .parameter (.bare _) :: ps
+  | .parameter (.braced false _ .value) :: ps => boundPartsOk ps
+  | .doubleQuoted qs :: ps
+  | .parameter (.braced false _ (.defaulting _ _ qs)) :: ps =>
+    boundPartsOk qs && boundPartsOk ps
+  | _ :: _ => false
+termination_by ps => sizeOf ps
+
+/-- Are these bounds free of quoting, with an offset present? Bash accepts
+an empty offset only before a length. -/
+def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :=
+  boundPartsOk offset && match length with
+    | none => !offset.isEmpty
+    | some ps => boundPartsOk ps
+
 /-- Whether a bound's expanded bytes are a statically determined integer:
 after trimming surrounding spaces, an optional sign followed by digits.
 A leading zero with more digits reads as octal, as in Bash arithmetic,
 and an 8 or 9 there is an error. Empty or all-space bounds are zero,
 matching Bash's arithmetic reading of a blank offset. Hex, arithmetic
-operators, names, quotes and backslashes are dynamic. -/
+operators, names, quotes and backslashes are dynamic. So is a magnitude
+of `2 ^ 63` or more, which overflows in Bash. -/
 def intBound? (bs : List UInt8) : Option Int :=
   let trimmed := (bs.dropWhile (· == 32)).reverse.dropWhile (· == 32) |>.reverse
   match trimmed with
@@ -27,7 +52,7 @@ def intBound? (bs : List UInt8) : Option Int :=
         digits.all (fun d => 48 ≤ d && d ≤ 57) then
       let base := if digits.head? == some 48 && digits.length > 1 then 8 else 10
       let mag := digits.foldl (fun acc d => acc * base + (d.toNat - 48 : Nat)) 0
-      some (if neg then -((mag : Int)) else (mag : Int))
+      if mag < 2 ^ 63 then some (if neg then -((mag : Int)) else (mag : Int)) else none
     else none
 
 /-- Take `n` characters from the front of a string, by character list. -/

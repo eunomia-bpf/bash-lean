@@ -317,6 +317,17 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord [.doubleQuoted [.literal " 1 ".toUTF8]] none)
     == some "ello".toUTF8.toList
 #guard staticWord? [("X", "hello")] (substrWord [.star] none) == none
+-- Bash keeps single quotes and backslashes in a bound, which is then an error.
+#guard staticWord? [("X", "hello")] (substrWord [.singleQuoted "1".toUTF8] none) == none
+#guard staticWord? [("X", "hello")] (substrWord [.escaped 49] none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some [.singleQuoted "1".toUTF8])) == none
+#guard staticWord? [("X", "hello")] (substrWord [] none) == none
+#guard staticWord? [("X", "hello")] (substrWord [] (some (bound "2"))) == some "he".toUTF8.toList
+-- A bound that does not fit in 64 bits overflows in Bash.
+#guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "9223372036854775807")))
+    == some "hello".toUTF8.toList
+#guard ["9223372036854775808", "18446744073709551617", "01000000000000000000000"].all fun n =>
+  staticWord? [("X", "hello")] (substrWord (bound n) none) == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "X".toUTF8 none)
     (.substring (bound "1") none))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)

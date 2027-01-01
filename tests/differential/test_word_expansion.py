@@ -296,6 +296,12 @@ SUBSTRING_CASES = [
     ("hello", "08", None, None),
     ("hello", "1.5", None, None),
     ("hello", "1", "2x", None),
+    ("hello", "'1'", None, None),
+    ("hello", "\\1", None, None),
+    ("hello", "1", "'1'", None),
+    ("hello", "", None, None),
+    ("hello", "0", "9223372036854775807", "hello"),
+    ("hello", "0", "9223372036854775808", None),
 ]
 
 
