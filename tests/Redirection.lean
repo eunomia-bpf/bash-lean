@@ -141,9 +141,36 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "'")] (trWord .quoted) == some "\\'".toUTF8.toList
 #guard staticWord? [("V", "''")] (trWord .quoted) == some "''\\'''\\'''".toUTF8.toList
 #guard staticWord? [("V", "a'")] (trWord .quoted) == some "'a'\\'''".toUTF8.toList
+-- @E decodes ANSI-C escapes in the value, as `decodeAnsiC` does.
+#guard staticWord? [("V", "a\\tb\\nc")] (trWord .escaped) == some "a\tb\nc".toUTF8.toList
+#guard staticWord? [("V", "a\\x41\\x4a\\101\\e[1m")] (trWord .escaped) ==
+  some "aAJA\x1b[1m".toUTF8.toList
+#guard staticWord? [("V", "\\u0041\\u00e9")] (trWord .escaped) == some "Aé".toUTF8.toList
+#guard staticWord? [("V", "\\U0001F600")] (trWord .escaped) == some "😀".toUTF8.toList
+#guard staticWord? [("V", "\\cz\\c?")] (trWord .escaped) == some "\x1a\x7f".toUTF8.toList
+#guard staticWord? [("V", "\\q\\xZZ\\u")] (trWord .escaped) == some "\\q\\xZZ\\u".toUTF8.toList
+#guard staticWord? [("V", "abc\\")] (trWord .escaped) == some "abc\\".toUTF8.toList
+#guard staticWord? [("V", "a\\0b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "\\x0")] (trWord .escaped) == some []
+#guard staticWord? [("V", "\\1011")] (trWord .escaped) == some "A1".toUTF8.toList
+#guard staticWord? [("V", "\\x4")] (trWord .escaped) == some "\x04".toUTF8.toList
+#guard staticWord? [("V", "abc")] (trWord .escaped) == some "abc".toUTF8.toList
+#guard staticWord? [] (trWord .escaped) == some []
+#guard staticWord? [("V", "é")] (trWord .escaped) == none
+-- @A is `name=` followed by the @Q quoting of the value.
+#guard staticWord? [("V", "abc")] (trWord .assignment) == some "V='abc'".toUTF8.toList
+#guard staticWord? [("V", "")] (trWord .assignment) == some "V=''".toUTF8.toList
+#guard staticWord? [("V", "a b")] (trWord .assignment) == some "V='a b'".toUTF8.toList
+#guard staticWord? [("V", "a'b")] (trWord .assignment) == some "V='a'\\''b'".toUTF8.toList
+#guard staticWord? [("V", "a\nb")] (trWord .assignment) == some "V=$'a\\nb'".toUTF8.toList
+#guard staticWord? [("V", "'")] (trWord .assignment) == some "V=\\'".toUTF8.toList
+#guard staticWord? [] (trWord .assignment) == some []
+#guard staticWord? [("V", "é")] (trWord .assignment) == none
 -- Other transforms and non-variable parameters stay rejected.
-#guard staticWord? [("V", "abc")] (trWord .escaped) == none
 #guard staticWord? [("V", "abc")] (trWord .promptString) == none
+#guard staticWord? [("V", "abc")] (trWord .attributes) == none
+#guard staticWord? [("V", "abc")] (trWord .quotedPairs) == none
+#guard staticWord? [("V", "abc")] (trWord .splitPairs) == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1) (.transform .upper))]⟩ == none
 
 -- Assigning and error operators have no pure expansion.
@@ -275,6 +302,21 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.changeCase true true (some [.parameter (.bare (.variable "Y".toUTF8 none))])))
     == none
+-- Indirect transforms apply the transform to the resolved variable.
+#guard staticWord? [("REF", "X"), ("X", "hello World")]
+    (indirectWord (.transform .upper)) == some "HELLO WORLD".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "a\\tb")]
+    (indirectWord (.transform .escaped)) == some "a\tb".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "a b")]
+    (indirectWord (.transform .assignment)) == some "X='a b'".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "abc")]
+    (indirectWord (.transform .quoted)) == some "'abc'".toUTF8.toList
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.transform .assignment)) == some []
+#guard staticWord? []
+    (indirectWord (.transform .escaped)) == none
+#guard staticWord? [("REF", "X"), ("X", "abc")]
+    (indirectWord (.transform .promptString)) == none
 /-- A `${X:offset}` / `${X:offset:length}` word. -/
 def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)

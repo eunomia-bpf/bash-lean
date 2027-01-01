@@ -334,6 +334,11 @@ class WordExpansionSubstring(unittest.TestCase):
 # ``None``: the Lean guards assert ``none`` for invalid referrer values.
 INDIRECT_CASES = [
     ("X", "hello", "${!REF}", "hello"),
+    ("X", "hello World", "${!REF@U}", "HELLO WORLD"),
+    ("X", "a\\tb", "${!REF@E}", "a\tb"),
+    ("X", "a b", "${!REF@A}", "X='a b'"),
+    ("X", "abc", "${!REF@Q}", "'abc'"),
+    ("X", None, "${!REF@A}", ""),
     ("X", None, "${!REF}", ""),
     ("X", "", "${!REF}", ""),
     ("X", "hello", "${!REF#h}", "ello"),
@@ -381,7 +386,12 @@ INDIRECT_CASES = [
 
 def bash_indirect(referrer, target, expr):
     prefix = f"REF={referrer!r}\n"
-    prefix += "unset X\n" if target is None else f"X={target!r}\n"
+    if target is None:
+        prefix += "unset X\n"
+    else:
+        # Octal $'...' so backslashes and control bytes survive exactly.
+        octal = "".join("\\%03o" % byte for byte in target.encode("utf-8"))
+        prefix += "X=$'%s'\n" % octal
     prefix += "_X=hi\n"
     proc = subprocess.run(
         ["bash", "--noprofile", "--norc", "-c",
@@ -462,8 +472,11 @@ if __name__ == "__main__":
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
-# ${V@Q}. ``None`` means V is unset. The expected values are the ones the
-# ``trWord`` guards in tests/Redirection.lean assert for the same inputs.
+# ${V@Q}, ${V@A} and ${V@E}. ``None`` means V is unset. The expected values
+# are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
+# same inputs. @A is ``V=`` followed by the @Q quoting of the value, and @E
+# decodes ANSI-C escapes in the value (named, \cX, octal, hex, \u/\U);
+# unknown or digit-less escapes stay literal and a NUL truncates the value.
 # The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
 # value depends on the locale, so those guards assert ``none`` and are
 # not in this table. @Q on ASCII is locale-independent: printable ASCII
@@ -493,6 +506,24 @@ TRANSFORM_CASES = [
     ("'", "Q", "\\'"),
     ("''", "Q", "''\\'''\\'''"),
     ("a'", "Q", "'a'\\'''"),
+    ("abc", "A", "V='abc'"),
+    ("", "A", "V=''"),
+    ("a b", "A", "V='a b'"),
+    ("a'b", "A", "V='a'\\''b'"),
+    ("a\nb", "A", "V=$'a\\nb'"),
+    ("'", "A", "V=\\'"),
+    (None, "A", ""),
+    ("a\\tb\\nc", "E", "a\tb\nc"),
+    ("a\\x41\\x4a\\101\\e[1m", "E", "aAJA\x1b[1m"),
+    ("\\cz\\c?", "E", "\x1a\x7f"),
+    ("\\q\\xZZ\\u", "E", "\\q\\xZZ\\u"),
+    ("abc\\", "E", "abc\\"),
+    ("a\\0b", "E", "a"),
+    ("\\x0", "E", ""),
+    ("\\1011", "E", "A1"),
+    ("\\x4", "E", "\x04"),
+    ("abc", "E", "abc"),
+    (None, "E", ""),
 ]
 
 
