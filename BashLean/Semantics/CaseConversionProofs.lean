@@ -26,22 +26,25 @@ theorem expandToggleCase_unset {env : Env} {n : String}
     expandToggleCase env (.variable n.toUTF8 none) all pattern = some [] := by
   simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
-/-- A set variable with no pattern converts the whole value when `all`
-is true. -/
+/-- A set ASCII variable with no pattern converts the whole value when
+`all` is true. -/
 theorem expandChangeCase_none_all {env : Env} {n v : String}
-    {upper : Bool} (h : Env.lookup env n = some v) :
+    {upper : Bool} (h : Env.lookup env n = some v)
+    (hv : caseSupported none v.toUTF8.toList = true) :
     expandChangeCase env (.variable n.toUTF8 none) upper true none =
       some ((if upper then upperChar else lowerChar) v.toUTF8.toList) := by
   rw [expandChangeCase.eq_def]
-  simp only [lookupVar, varName?, fromUTF8?_toUTF8, h]
+  simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, hv, ite_true]
   rw [applyCase_none_all]
 
-/-- A set variable with no pattern toggles the whole value when `all`
-is true. -/
+/-- A set ASCII variable with no pattern toggles the whole value when
+`all` is true. -/
 theorem expandToggleCase_none_all {env : Env} {n v : String}
-    (h : Env.lookup env n = some v) :
+    (h : Env.lookup env n = some v)
+    (hv : caseSupported none v.toUTF8.toList = true) :
     expandToggleCase env (.variable n.toUTF8 none) true none =
       some (toggleApply true none v.toUTF8.toList) := by
-  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, h]
+  rw [expandToggleCase.eq_def]
+  simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, hv, ite_true]
 
 end BashLean.Semantics
