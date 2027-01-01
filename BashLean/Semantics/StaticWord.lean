@@ -1,6 +1,7 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
+import BashLean.Semantics.Substring
 
 /-!
 # Static word expansion
@@ -17,7 +18,10 @@ expand statically to byte strings without glob metacharacters, quoting
 characters, backslashes or substitution syntax, and the case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 `${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), evaluated
+for the bytewise maps and single-character glob matcher), and the
+substring operators `${NAME:offset[:length]}` (see
+`BashLean.Semantics.Substring` for the bound parsing and character
+slicing), evaluated
 against an `Env` (the ordered `environ` list). Every other construct —
 command or process substitution, arithmetic, globs, tilde, brace
 expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}` and
@@ -425,8 +429,43 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
     expandReplace env p mode pattern replacement
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
+  | env, false, p, .substring offset length => expandSubstring env p offset length
   | _, _, _, _ => none
 termination_by _ _ _ op => sizeOf op + 1
+
+/-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
+expand recursively and must read as statically determined integers
+(`intBound?`); the value is then taken character-wise, a negative offset
+counts from the end, and a negative length drops that many characters
+from the end of the value. A start before the value, or an end before
+the start, rejects the word, matching Bash's error; an absent length
+runs to the end. An unset variable expands to empty. -/
+def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
+    Option (List WordPart) → Option (List UInt8)
+  | env, p, offset, length =>
+    match lookupVar p env with
+    | none => none
+    | some val =>
+      match val with
+      | none => some []
+      | some v =>
+        match expandParts env offset with
+        | none => none
+        | some obs =>
+          match intBound? obs with
+          | none => none
+          | some off =>
+            match length with
+            | none => substringOf off none v
+            | some lenParts =>
+              match expandParts env lenParts with
+              | none => none
+              | some lbs =>
+                match intBound? lbs with
+                | none => none
+                | some len => substringOf off (some len) v
+termination_by _ _ offset length => sizeOf offset + sizeOf length + 1
+
 end
 
 /-- Expand a statically determined word to bytes, or `none` when any part
