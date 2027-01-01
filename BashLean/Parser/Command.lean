@@ -169,9 +169,10 @@ private def iteration (parse : ReadList) (read : ReadParts) (kind : IterationKin
     spaces
     discard <| accept ";"
   else
-    if !nameStart (← peek) then syntaxError "expected iteration variable"
-    let name ← takeWhile nameChar
-    if !boundary (← get) then syntaxError "invalid iteration variable"
+    -- Bash checks whether the variable is assignable when the loop runs.
+    let start ← position
+    discard <| word read
+    let name ← bytesFrom start
     linebreak read
     let mut src := IterationSource.positional
     if ← accept "in" then
@@ -243,25 +244,6 @@ def compound? (parse : ReadList) (read : ReadParts) : P (Option Compound) := do
     return some (.loop (if k == "while" then .whileTrue else .untilTrue) test body)
   return none
 
-private def functionHead? (read : ReadParts) : P (Option (FunctionStyle × ByteArray)) := do
-  let s ← get
-  let keyword ← accept "function"
-  if keyword then spaces
-  let name ← token
-  if name.isEmpty || name == "<word>" || name.contains '=' || (← get).operator.isSome then
-    if keyword then syntaxError "expected function name"
-    return none
-  advance name.utf8ByteSize
-  spaces
-  let mut parens := false
-  if ← accept "(" then
-    spaces
-    parens ← accept ")"
-  if !keyword && !parens then set s; return none
-  linebreak read
-  return some (if keyword then (if parens then .keywordParens else .keyword) else .nameParens,
-    name.toUTF8)
-
 private def trailing (read : ReadParts) : P (List Redirection) := do
   let mut rs := #[]
   for _ in [:(← remaining)] do
@@ -270,6 +252,22 @@ private def trailing (read : ReadParts) : P (List Redirection) := do
     let some r ← redirect? read | set s; break
     rs := rs.push r
   return rs.toList
+
+private def functionBody (parse : ReadList) (read : ReadParts) (keyword : Bool)
+    (name : ByteArray) : P Command := do
+  spaces
+  let parens ← accept "("
+  if parens then
+    spaces
+    requireToken ")"
+  let style := if keyword then
+      (if parens then FunctionStyle.keywordParens else .keyword)
+    else .nameParens
+  linebreak read
+  let i ← position
+  let some form ← compound? parse read | syntaxError "expected function body"
+  let span ← spanFrom i
+  return .function style name ⟨span, form⟩ (← trailing read)
 
 def command (parse : ReadList) (read : ReadParts) : P (Located Command) := do
   spaces
@@ -292,12 +290,20 @@ def command (parse : ReadList) (read : ReadParts) : P (Located Command) := do
       return Command.compound form (← trailing read)
     if ["then", "elif", "else", "fi", "do", "done", "esac", "}"].contains (← token) then
       syntaxError "unexpected reserved word"
-    if let some (style, fn) ← functionHead? read then
+    if ← accept "function" then
+      spaces
       let i ← position
-      let some form ← compound? parse read | syntaxError "expected function body"
-      let span ← spanFrom i
-      return .function style fn ⟨span, form⟩ (← trailing read)
-    simple read)
+      discard <| word read
+      return ← functionBody parse read true (← bytesFrom i)
+    let cmd ← simple read
+    if let .simple ⟨.word w, []⟩ := cmd then
+      let s ← get
+      spaces
+      if (← token) == "(" then
+        let some fn := w.span.read? s.src | syntaxError "invalid function name span"
+        return ← functionBody parse read false fn
+      set s
+    return cmd)
   let result ← if coproc then pure (Command.coproc name ⟨← spanFrom bodyStart, cmd⟩)
     else pure cmd
   return ⟨← spanFrom start, result⟩

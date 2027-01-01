@@ -127,11 +127,11 @@ def bracedExpansion (read : ReadParts) : P (Expansion Parts) := do
 def nested (parse : ReadList) (tick : Bool) : P CommandList := do
   let outer ← get
   let closer := if tick then "`" else ")"
-  modify fun s => { s with backtick := tick, pending := #[] }
+  modify fun s => { s with backtick := tick, inBackquote := tick || s.inBackquote, pending := #[] }
   let body ← parse [closer] false
   expect closer
   if !(← get).pending.isEmpty then unsupported "heredoc after substitution"
-  modify fun s => { s with backtick := outer.backtick, pending := outer.pending }
+  modify fun s => { s with backtick := outer.backtick, inBackquote := outer.inBackquote, pending := outer.pending }
   return body
 
 /-- A single closing parenthesis followed by a separator can instead
@@ -213,7 +213,8 @@ def escapedPart (m : Mode) : P WordPart := do
   advance
   if (← get).done then syntaxError "trailing backslash"
   let c ← peek
-  if (m == .quoted || m == .delimiterQuote || m == .here || m == .hereStrip) && !"\\$`\n".contains c && !((m == .quoted || m == .delimiterQuote) && c == '"') then
+  let quoted := m == .quoted || m == .delimiterQuote
+  if (quoted || m == .here || m == .hereStrip) && !"\\$`\n".contains c && !(quoted && c == '"') then
     return .literal "\\".toUTF8
   advance
   if c == '\n' then return .continuation
@@ -226,7 +227,18 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
   let s ← get
   let c := s.char
   let quoted := m == .quoted || m == .delimiterQuote || m == .here || m == .hereStrip
-  if c == '\\' then return some (← escapedPart m)
+  if c == '\\' then
+    -- In the older substitution form one layer of backslash quoting
+    -- precedes the normal tokenization of the inner command.
+    if s.inBackquote && s.char 1 == '\\' && s.char 2 != '`' && s.pos + 2 < s.src.size then advance
+    return some (← escapedPart m)
+  if m == .delimiter && c == '$' && s.char 1 == '(' then
+    advance 2
+    discard <| read .arithmetic ")"
+    expect ")"
+    return some (.literal (← bytesFrom s.pos))
+  if m == .delimiter && c == '$' && s.char 1 == '\'' then
+    unsupported "ANSI-C heredoc delimiter"
   if c == '$' && m != .delimiter && m != .delimiterQuote then return some (← dollar parse read (!quoted))
   if c == '`' && m != .delimiter && m != .delimiterQuote then
     advance

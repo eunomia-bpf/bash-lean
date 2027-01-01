@@ -56,6 +56,10 @@ private def readDocument (read : ReadParts) (header : HereDoc) : P HereDoc := do
     if (← get).done then break
     if header.stripTabs then discard <| takeWhile (· == '\t')
     let line ← takeWhile (· != '\n')
+    if (← get).backtick && line == (header.delimiter.push 96) then
+      modify fun s => { s with pos := s.pos - 1 }
+      term := some (← spanFrom lineStart)
+      break
     let lf ← eat "\n"
     if lf && expand && continued line then
       joined := joined ++ line.extract 0 (line.size - 1)

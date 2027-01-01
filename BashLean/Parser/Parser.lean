@@ -63,16 +63,16 @@ def lists : Nat → ReadList
       spaces
       let k ← token
       if ![";", "\n", "&"].contains k then
-          if k.isEmpty && stops.isEmpty then
-            drain read
+        if k.isEmpty && stops.isEmpty then
+          drain read
+          return ⟨chains.toList, some chain⟩
+        if stops.contains k then
+          let compoundEnd := match chain.pipelines.getLast?.bind (·.stages.getLast?) with
+            | some ⟨_, .compound ..⟩ | some ⟨_, .function ..⟩ => true
+            | _ => false
+          if compoundEnd || [")", "`", ";;", ";&", ";;&"].contains k then
             return ⟨chains.toList, some chain⟩
-          if stops.contains k then
-            let compoundEnd := match chain.pipelines.getLast?.bind (·.stages.getLast?) with
-              | some ⟨_, .compound ..⟩ | some ⟨_, .function ..⟩ => true
-              | _ => false
-            if compoundEnd || [")", "`", ";;", ";&", ";;&"].contains k then
-              return ⟨chains.toList, some chain⟩
-          syntaxError "expected command separator"
+        syntaxError "expected command separator"
       let sep := if k == ";" then Separator.semicolon else if k == "&" then .background else .newline
       advance
       chains := chains.push (chain, sep)
@@ -119,7 +119,7 @@ def parseNext (ctx : ParseCtx) (src : ByteArray) : ParseResult :=
 def parseScript (ctx : ParseCtx) (src : ByteArray) : ParseResult :=
   checked (parseInput ctx src false)
 
-theorem checked_lossless {result : Except Diagnostic (Script × ByteArray)}
+private theorem checked_lossless {result : Except Diagnostic (Script × ByteArray)}
     {s : Script} {rest : ByteArray} (h : checked result = .parsed s rest) :
     ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = s.source := by
   unfold checked at h
@@ -131,5 +131,15 @@ theorem checked_lossless {result : Except Diagnostic (Script × ByteArray)}
       obtain ⟨fs, hf⟩ := Option.isSome_iff_exists.mp hsome
       exact ⟨fs, s.fragments_lossless fs hf⟩
     · cases h
+
+theorem parseNext_lossless {ctx : ParseCtx} {src : ByteArray}
+    {s : Script} {rest : ByteArray} (h : parseNext ctx src = .parsed s rest) :
+    ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = s.source :=
+  checked_lossless h
+
+theorem parseScript_lossless {ctx : ParseCtx} {src : ByteArray}
+    {s : Script} {rest : ByteArray} (h : parseScript ctx src = .parsed s rest) :
+    ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = s.source :=
+  checked_lossless h
 
 end BashLean.Parser

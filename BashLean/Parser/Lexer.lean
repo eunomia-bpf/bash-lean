@@ -33,6 +33,7 @@ structure Cursor where
   src : ByteArray
   pos : Nat := 0
   backtick : Bool := false
+  inBackquote : Bool := false
   active : List AliasRange := []
   pending : Array HereDoc := #[]
   documents : Array HereDoc := #[]
