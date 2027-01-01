@@ -111,13 +111,18 @@ theorem unknown_allows (k : Contracts) (id : ImageIdentity) (h : k id = none)
     ExternalPrefix k id w events w' status := by
   simp [ExternalPrefix, h]
 
-/-- An external prefix starts at an actual successful load. Startup observations
-use the post-exec environment. A failed load is already a complete OS step. -/
+/-- Include failed attempts and intermediate startup observations. Only
+successful loads consult the image contract, with the post-exec environment. -/
 inductive ExecPrefix (k : Contracts) (p : Policy) (w : World) (path : String)
     (argv : List String) (env : Env) : List Event → World → Option UInt8 → Prop where
-  | loaded {id events loadedWorld}
-      (load : OS.step w (.execve path argv env) (.ok id) events loadedWorld) :
-      ExecPrefix k p w path argv env events loadedWorld none
+  | start : ExecPrefix k p w path argv env [] w none
+  | failed {e events after}
+      (load : OS.step w (.execve path argv env) (.error e) events after) :
+      ExecPrefix k p w path argv env events after none
+  | startup {id events loadedWorld observed}
+      (load : OS.step w (.execve path argv env) (.ok id) events loadedWorld)
+      (part : observed <+: evalWorldOS p loadedWorld) :
+      ExecPrefix k p w path argv env (events ++ observed) loadedWorld none
   | run {id events loadedWorld effects finalWorld status}
       (load : OS.step w (.execve path argv env) (.ok id) events loadedWorld)
       (external : ExternalPrefix k id loadedWorld effects finalWorld status) :

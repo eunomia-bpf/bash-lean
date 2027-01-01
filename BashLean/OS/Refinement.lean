@@ -84,4 +84,23 @@ theorem OS.execve_cloexec {w w' : World} {path : String} {argv : List String}
   apply Proofs.execve_closes_cloexec (prof := .linux) hp hn hf
   simp [evalOp, lookupProc, hp]
 
+/-- The startup policy applies to the loaded world, including partial traces.
+No restriction on subsequent external effects follows from readiness alone. -/
+theorem OS.startup_no_hijack {w w' : World} {path : String} {argv : List String}
+    {env : Env} {id : ImageIdentity} {events observed : List Event}
+    {p : Policy} {s : LiveEnvSnapshot}
+    (load : OS.step w (.execve path argv env) (.ok id) events w')
+    (part : observed <+: evalWorldOS p w')
+    (capture : Captures s w') (check : checkEnvPrecondition s p = true) :
+    ∀ e ∈ events ++ observed, isHijack e = false := by
+  intro e he
+  rcases List.mem_append.mp he with h | h
+  · have trace : events = [.execve w.pid path argv env (.ok id)] := by
+      simp only [OS.step, OS.run, observe, Prod.mk.injEq] at load
+      rw [← load.2.1, load.1]
+    rw [trace, List.mem_singleton] at h
+    rw [h]
+    rfl
+  · exact evalWorldOS_no_hijack p s w' capture check e (part.subset h)
+
 end BashLean.OS
