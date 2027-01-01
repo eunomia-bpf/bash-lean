@@ -2,7 +2,7 @@ BashLean/PosixFS and BashLean/PosixFS.lean contain adapted sources from
 https://github.com/LW-54/lean-posixfs
 Revision fcdccd40a5987680d73f5110c04a484e76476869 (MIT)
 Changes include namespacing, module splits, Lean 4.35 compatibility,
-lowest-free descriptor allocation and additional pipe error codes.
+lowest-free descriptor allocation, symlink traversal and pipe error codes.
 
 MIT License
 

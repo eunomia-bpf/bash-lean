@@ -47,6 +47,22 @@ class PosixOracle(unittest.TestCase):
         self.record(f"BYTES\t{os.read(dup, 256).hex()}", "READ", 1, 1, 256)
         self.compare()
 
+    def test_intermediate_symlink_with_trailing_slash(self):
+        (self.root / "d").mkdir()
+        self.record("UNIT", "MKDIR", 1, "/d", 0o755)
+        (self.root / "d/f").touch()
+        self.record("FD\t0", "OPEN", 1, "/d/f", "creat,rdwr", 0o644)
+        os.symlink("d/", self.root / "link")
+        self.record("UNIT", "SYMLINK", 1, "d/", "/link")
+        fd = os.open(self.root / "link/f", os.O_RDONLY)
+        self.stack.callback(os.close, fd)
+        self.record("FD\t1", "OPEN", 1, "/link/f", "rdonly", 0)
+        with self.assertRaises(NotADirectoryError) as invalid:
+            os.stat(str(self.root / "link/f") + "/")
+        self.record("OUTCOMES\tERR\t" + errno.errorcode[invalid.exception.errno],
+                    "OUTCOMES", "STAT", 1, "/link/f/")
+        self.compare()
+
     def test_open_inode_survives_rename_and_unlink(self):
         name = "test % λ"
         path = self.root / name

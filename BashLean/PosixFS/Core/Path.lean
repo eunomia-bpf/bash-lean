@@ -123,7 +123,9 @@ def resolveAux (traits : OsTraits) (s : FSState) (proc : ProcState) (fuel : Nat)
                     | .ok tp =>
                       let base := if tp.isAbs then FSState.rootIno else cur
                       let expanded := tp.components ++ rest
-                      let nextMustDir := mustBeDir || tp.trailingSlash
+                      -- A slash on an intermediate link constrains the target,
+                      -- not the last component of the remaining path.
+                      let nextMustDir := mustBeDir || (isLast && tp.trailingSlash)
                       resolveAux traits s proc f base expanded followLast nextMustDir
               | .dir _ _ =>
                 resolveAux traits s proc fuel child rest followLast mustBeDir
