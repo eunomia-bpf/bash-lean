@@ -11,8 +11,8 @@ the Linux OS/`libc` execution environment.
    inodes, types, permissions, directories, symlinks, FD table, pipes, working
    directory; `environ`/`PATH` lookup; `libc`/`ld.so` and Bash startup hooks;
    decidable `checkEnvPrecondition` with soundness (`snapshot_sound`) and
-   refinement `evalOS_no_hijack`, paired with `LD_PRELOAD`/`BASH_ENV`
-   counterexamples.  See `docs/os-libc-model.md`.
+   refinement (`evalOS_no_hijack`, `evalWorldOS_no_hijack`), paired with
+   `LD_PRELOAD`/`BASH_ENV` world counterexamples.  See `docs/os-libc-model.md`.
 3. **Syntax (`BashLean/Syntax/`, planned)** — complete structured AST for
    POSIX 2024 and GNU Bash.
 4. **Parser (`BashLean/Parser/`, planned)** — lexer and parser with property
@@ -39,4 +39,4 @@ audit.
 | `BashLean.OS.Path` | POSIX path normalization, symlinks, mounts |
 | `BashLean.OS.Vfs` | inodes, permissions, world, FD table, `OS.run`/`OS.step`, pipes |
 | `BashLean.OS.Env` | `environ`, `PATH`, startup hooks, `Contracts` |
-| `BashLean.OS.Precondition` | `LiveEnvSnapshot`, `Ready`, `checkEnvPrecondition`, `evalOS` |
+| `BashLean.OS.Precondition` | `LiveEnvSnapshot`, world `Ready`, `checkEnvPrecondition`, `evalOS`/`evalWorldOS` |
