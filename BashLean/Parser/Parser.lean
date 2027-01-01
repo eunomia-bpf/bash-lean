@@ -134,15 +134,33 @@ def parseScript (ctx : ParseCtx) (src : ByteArray) : ParseResult :=
 
 private theorem checked_lossless {input s : Script} {suffixBytes rest : ByteArray}
     (h : checked input suffixBytes = .parsed s rest) :
-    s = input ∧ rest = suffixBytes ∧
+    s = input ∧ rest = suffixBytes ∧ OrderedSpans s.source.size 0 s.body.commands ∧
     ∃ fs, fs.filterMap Fragment.node? = s.body.commands ∧ render fs = s.source := by
   unfold checked at h
   split at h
   · rename_i hsome
     cases h
     obtain ⟨fs, hf⟩ := Option.isSome_iff_exists.mp hsome
-    exact ⟨rfl, rfl, fs, input.fragments_lossless fs hf⟩
+    exact ⟨rfl, rfl, (fragmentsFrom_isSome _ _ _).mp hsome, fs, input.fragments_lossless fs hf⟩
   · cases h
+
+/-- The command spans are ordered, disjoint and in bounds, even when
+aliases changed the buffer. This concerns the returned source. -/
+theorem parseNext_ordered {ctx : ParseCtx} {src : ByteArray} {s : Script} {rest : ByteArray}
+    (h : parseNext ctx src = .parsed s rest) :
+    OrderedSpans s.source.size 0 s.body.commands := by
+  unfold parseNext at h
+  split at h
+  · cases h
+  · exact (checked_lossless h).2.2.1
+
+theorem parseScript_ordered {ctx : ParseCtx} {src : ByteArray} {s : Script} {rest : ByteArray}
+    (h : parseScript ctx src = .parsed s rest) :
+    OrderedSpans s.source.size 0 s.body.commands := by
+  unfold parseScript at h
+  split at h
+  · cases h
+  · exact (checked_lossless h).2.2.1
 
 /-- Without alias rewriting, the fragments and unconsumed bytes recover the
 entire original input, including trivia and deferred documents. -/
@@ -152,7 +170,7 @@ theorem parseNext_lossless {ctx : ParseCtx} {src : ByteArray} (ha : ctx.aliases 
   unfold parseNext at h
   split at h
   · cases h
-  · obtain ⟨rfl, rfl, fs, nodes, bytes⟩ := checked_lossless h
+  · obtain ⟨rfl, rfl, _, fs, nodes, bytes⟩ := checked_lossless h
     refine ⟨fs, nodes, ?_⟩
     rw [bytes]
     simp [ha, ByteArray.extract_zero_max_size]
@@ -164,7 +182,7 @@ theorem parseScript_lossless {ctx : ParseCtx} {src : ByteArray} (ha : ctx.aliase
   unfold parseScript at h
   split at h
   · cases h
-  · obtain ⟨rfl, rfl, fs, nodes, bytes⟩ := checked_lossless h
+  · obtain ⟨rfl, rfl, _, fs, nodes, bytes⟩ := checked_lossless h
     exact ⟨rfl, fs, nodes, by simpa [ha] using bytes⟩
 
 end BashLean.Parser

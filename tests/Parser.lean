@@ -167,6 +167,39 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
     a.span.read? s.source == some "va\\\nr=1".toUTF8 &&
     w.span.read? s.source == some "${v\\\nar}".toUTF8
 
+-- GNU case.tests, with fall-through, retesting and an omitted last terminator.
+#guard parses "case foo in a|b) : ;& foo*) : ;;& (*) : ;; z) :; esac\n" fun s => Id.run do
+  let [⟨_, .compound (.caseOf _ arms) []⟩] := s.body.commands | return false
+  let [(a, .fallThrough), (b, .retest), (c, .stop)] := arms.terminated | return false
+  let [.literal _, .star] := b.patterns.first.parts | return false
+  return a.patterns.rest.length == 1 && c.parenthesized && arms.final.isSome
+
+#guard parses "for i in a b; do while x; do until y; do :; done; done; done\n" fun s => Id.run do
+  let [⟨_, .compound (.iterate .forEach i (.explicitWords [a, b]) outer) []⟩] :=
+    s.body.commands | return false
+  let [⟨_, .compound (.loop .whileTrue _ inner) []⟩] := outer.commands | return false
+  let [⟨_, .compound (.loop .untilTrue _ body) []⟩] := inner.commands | return false
+  return i == "i".toUTF8 && a.span.read? s.source == some "a".toUTF8 &&
+    b.span.read? s.source == some "b".toUTF8 && body.commands.length == 1
+
+#guard parses "a=([2]=x y); for ((i=0;i<3;i++)); do ((n+=i)); done &\n" fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment arr, []⟩⟩,
+    ⟨_, .compound (.arithmeticFor (some init) (some test) (some step) body) []⟩] :=
+    s.body.commands | return false
+  let .array [.keyed key .set _, .plain _] := arr.value.value | return false
+  let [⟨_, .compound (.arithmetic _) []⟩] := body.commands | return false
+  let [(_, .semicolon), (_, .background)] := s.body.terminated | return false
+  return [key, init, test, step].map (·.span.read? s.source) ==
+    ["2", "i=0", "i<3", "i++"].map (some ·.toUTF8)
+
+-- The non-ASCII comment and argument shift byte offsets relative to character counts.
+#guard parses "# π\necho λ \"$(printf '%s' λ)\"\n" fun s => Id.run do
+  let [⟨span, .simple ⟨_, [_, .word w]⟩⟩] := s.body.commands | return false
+  let [.doubleQuoted [.command .dollarParen inner]] := w.parts | return false
+  let [cmd] := inner.commands | return false
+  return span.start == 5 && w.span.start == 13 &&
+    cmd.span.read? s.source == some "printf '%s' λ".toUTF8
+
 -- GNU alias.tests, including a trailing blank and a cycle
 #guard Id.run do
   let ctx : ParseCtx := { aliases := [("foo", "echo "), ("bar", "baz"), ("baz", "quux")] }
