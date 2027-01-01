@@ -234,6 +234,138 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
     (some [.literal "X".toUTF8])) == some "bXXa".toUTF8.toList
 #guard staticWord? [] (replaceWord .first [.literal "l".toUTF8] (some [.literal "L".toUTF8])) ==
   some []
+-- Case conversion: hand-built words, then parsed words through `patExpand`.
+/-- A `${X^pat}` / `${X^^pat}` / `${X,pat}` / `${X,,pat}` word. -/
+def caseWord (upper all : Bool) (pat : Option (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
+    (.changeCase upper all pat))]⟩
+
+/-- A `${X~pat}` / `${X~~pat}` word. -/
+def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
+    (.toggleCase all pat))]⟩
+
+-- No pattern: every character converts when doubled, only the first when not.
+#guard staticWord? [("X", "hello")] (caseWord true true none) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "Hello")] (caseWord false true none) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true false none) == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "Hello")] (caseWord false false none) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "HeLLo")] (toggleWord true none) == some "hEllO".toUTF8.toList
+#guard staticWord? [("X", "HeLLo")] (toggleWord false none) == some "heLLo".toUTF8.toList
+#guard staticWord? [] (caseWord true true none) == some []
+#guard staticWord? [] (toggleWord true none) == some []
+#guard staticWord? [("X", "")] (caseWord true true none) == some []
+#guard staticWord? [("X", "aAbB1!x")] (caseWord true true none) == some "AABB1!X".toUTF8.toList
+#guard staticWord? [("X", "aAbB1!x")] (caseWord false true none) == some "aabb1!x".toUTF8.toList
+#guard staticWord? [("X", "aAbB1!x")] (toggleWord true none) == some "AaBb1!X".toUTF8.toList
+-- Literal patterns match one character; doubled forms convert every match.
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.literal "l".toUTF8]))
+    == some "heLLo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true false (some [.literal "l".toUTF8]))
+    == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true false (some [.literal "h".toUTF8]))
+    == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.literal "z".toUTF8]))
+    == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord false true (some [.literal "H".toUTF8]))
+    == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (toggleWord true (some [.literal "l".toUTF8]))
+    == some "heLLo".toUTF8.toList
+-- `*` and `?` match every character; a quoted `*` is a literal.
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.star]))
+    == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.question]))
+    == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "a*b")] (caseWord true true (some [.singleQuoted "*".toUTF8]))
+    == some "a*b".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.singleQuoted "l".toUTF8]))
+    == some "heLLo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true false (some [.star]))
+    == some "Hello".toUTF8.toList
+-- Bracket classes: members, ranges, negation, leading `]` and trailing `-`.
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "aeiou".toUTF8]]))
+    == some "hEllO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "a-c".toUTF8]]))
+    == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "a-z".toUTF8]]))
+    == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "^a".toUTF8]]))
+    == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "!a".toUTF8]]))
+    == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "l-o".toUTF8]]))
+    == some "heLLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "^l".toUTF8]]))
+    == some "HEllO".toUTF8.toList
+#guard staticWord? [("X", "a]b-c")] (caseWord true true (some [.bracket [.literal "]a".toUTF8]]))
+    == some "A]b-c".toUTF8.toList
+#guard staticWord? [("X", "a]b-c")] (caseWord true true (some [.bracket [.literal "a-".toUTF8]]))
+    == some "A]b-c".toUTF8.toList
+#guard staticWord? [("X", "a]b-c")] (caseWord true true (some [.bracket [.literal "-a".toUTF8]]))
+    == some "A]b-c".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "^a-c".toUTF8]]))
+    == some "HELLO".toUTF8.toList
+-- An empty pattern rejects; a dynamic operand rejects.
+#guard staticWord? [("X", "hello")] (caseWord true true (some [])) == none
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.star,
+    .command .dollarParen { terminated := [], final := none }])) == none
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.star,
+    .arithmetic .doubleParen []])) == none
+-- Parsed words: the same table through `patExpand`.
+#guard patExpand "cmd ${X^^}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X,,}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X,}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X~}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X~~}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[aeiou]}" == some "hEllO".toUTF8.toList
+#guard patExpand "cmd ${X,,[aeiou]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^*}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^?}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[a-z]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[^a]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[!a]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[a-c]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[^a-c]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[l]}" == some "heLLo".toUTF8.toList
+#guard patExpand "cmd ${X^^[^l]}" == some "HEllO".toUTF8.toList
+#guard patExpand "cmd ${X^^[!l]}" == some "HEllO".toUTF8.toList
+#guard patExpand "cmd ${X^^[l-o]}" == some "heLLO".toUTF8.toList
+#guard patExpand "cmd ${X^^}" [("X", "aAbB1!x")] == some "AABB1!X".toUTF8.toList
+#guard patExpand "cmd ${X,,}" [("X", "aAbB1!x")] == some "aabb1!x".toUTF8.toList
+#guard patExpand "cmd ${X~~}" [("X", "aAbB1!x")] == some "AaBb1!X".toUTF8.toList
+#guard patExpand "cmd ${X~~[a-z]}" [("X", "aAbB1!x")] == some "AABB1!X".toUTF8.toList
+#guard patExpand "cmd ${X~~[A-Z]}" [("X", "aAbB1!x")] == some "aabb1!x".toUTF8.toList
+#guard patExpand "cmd ${X,,}" [("X", "Hello World")] == some "hello world".toUTF8.toList
+#guard patExpand "cmd ${X~~}" [("X", "Hello World")] == some "hELLO wORLD".toUTF8.toList
+#guard patExpand "cmd ${X,,H}" [("X", "Hello")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^h}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X^l}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X~l}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^h}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X^^\"l\"}" == some "heLLo".toUTF8.toList
+#guard patExpand "cmd ${X^^l}" == some "heLLo".toUTF8.toList
+#guard patExpand "cmd ${X^^\"h\"}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X^^\\l}" == some "heLLo".toUTF8.toList
+#guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "l")] == some "heLLo".toUTF8.toList
+#guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "*")] == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^\"$P\"}" [("X", "hello"), ("P", "*")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^$P}" [("X", "ab"), ("P", "a*")] == some "Ab".toUTF8.toList
+#guard patExpand "cmd ${X^^$UNSET}" == none
+#guard patExpand "cmd ${X^^\"\"}" == none
+#guard patExpand "cmd ${X^^}" [] == some []
+#guard patExpand "cmd ${X^}" [] == some []
+#guard patExpand "cmd ${X^^}" [("X", "")] == some []
+#guard patExpand "cmd ${X^^}" [("X", "1")] == some "1".toUTF8.toList
+#guard patExpand "cmd ${X^^}" [("X", "éèê")] == some "ÉÈÊ".toUTF8.toList
+#guard patExpand "cmd ${X,,}" [("X", "éèê")] == some "éèê".toUTF8.toList
+#guard patExpand "cmd ${X~~}" [("X", "éèê")] == some "ÉÈÊ".toUTF8.toList
+#guard patExpand "cmd ${X^^}" [("X", "ÿ")] == some "ÿ".toUTF8.toList
+#guard patExpand "cmd ${X,,}" [("X", "ÿ")] == some "ÿ".toUTF8.toList
+#guard patExpand "cmd ${X^^[]a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
+#guard patExpand "cmd ${X^^[a-]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
+#guard patExpand "cmd ${X^^[-a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
+
 -- Replacement: glob, quoted, escaped, empty and dynamic operands stay rejected.
 #guard staticWord? [("X", "hello")] (replaceWord .first [.star] (some [.literal "L".toUTF8])) == none
 #guard staticWord? [("X", "hello")] (replaceWord .first [.literal "*".toUTF8]
