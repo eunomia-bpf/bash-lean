@@ -501,7 +501,7 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | env, false, p, .substring offset length => expandSubstring env p offset length
-  | _, _, _, _ => none
+  | env, false, p, .transform t => expandTransform env p t
 termination_by _ _ _ op => sizeOf op + 2
 
 /-- Is `s` a plain variable name: a letter or `_` followed by letters,
