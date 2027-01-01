@@ -206,6 +206,19 @@ def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (Li
   call (.read 3 32) (.okBytes "three\n".toUTF8.toList)
   call (.write 0 [65]) (.okNat 1)
 
+-- A body that fills the pipe is delivered whole. One more byte does not
+-- fit, and the result says so.
+def filled (n : Nat) : Result Unit × World :=
+  deliverBody {} (List.replicate n 120) 0
+
+#guard match filled pipeCapacity with
+  | (.ok (), w) => (w.syscall (.read 0 (pipeCapacity + 1))).1 ==
+      .ok (.okBytes (List.replicate pipeCapacity 120))
+  | _ => false
+#guard match filled (pipeCapacity + 1) with
+  | (.unsupported _, _) => true
+  | _ => false
+
 -- An empty heredoc reads as EOF.
 #guard passes do
   let (res, w) := runRedirs {} [] ((firstRedirs "cmd <<EOF\nEOF\n").getD [])

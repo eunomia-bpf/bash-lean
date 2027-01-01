@@ -201,18 +201,38 @@ stops the run. -/
 def runSteps (w : World) (steps : List RedirStep) : Result Unit × World :=
   steps.foldl (fun acc step => andThen acc (runStep · step)) (.ok (), w)
 
+/-- Write all of `bytes`. A short write is `unsupported`: nobody reads the
+pipe while redirections are set up, so the rest could not be delivered. -/
+def writeAll (w : World) (fd : Fd) (bytes : List UInt8) : Result Unit × World :=
+  match w.syscall (.write fd bytes) with
+  | (.ok (.okNat n), w') =>
+    if n = bytes.length then (.ok (), w') else (.unsupported "body exceeds the pipe capacity", w')
+  | (.ok _, w') => (.unsupported "write returned no count", w')
+  | (.error e, w') => (.error e, w')
+  | (.blocked, w') => (.blocked, w')
+  | (.unsupported why, w') => (.unsupported why, w')
+
+/-- Success means that the kernel accepted every byte. -/
+theorem writeAll_ok {w w' : World} {fd : Fd} {bytes : List UInt8}
+    (h : writeAll w fd bytes = (.ok (), w')) :
+    w.syscall (.write fd bytes) = (.ok (.okNat bytes.length), w') := by
+  unfold writeAll at h
+  split at h <;> simp_all
+  split at h <;> simp_all
+
 /-- Deliver a heredoc or here-string body on `dst`: open a fresh pipe,
 write the expanded bytes to the write end, close it, install the read
 end on `dst` with `dup2`, and close the read end unless it already is
 `dst`. The read end then holds exactly `bytes` from offset zero, and
 the parent keeps no pipe ends. When the pipe returns the target itself
 as its read end, the duplication is a self-duplication and the read
-end is left open. -/
+end is left open. Bash uses a temporary file for a body larger than the
+pipe; that case is `unsupported`. -/
 def deliverBody (w : World) (bytes : List UInt8) (dst : Fd) :
     Result Unit × World :=
   match w.makePipe false false with
   | (.ok (readFd, writeFd), w') =>
-    let wrote := andThen (runOp w' (.write writeFd bytes)) (runOp · (.close writeFd))
+    let wrote := andThen (writeAll w' writeFd bytes) (runOp · (.close writeFd))
     let wired := andThen wrote (runOp · (.dup2 readFd dst))
     if readFd == dst then wired else andThen wired (runOp · (.close readFd))
   | (.error e, w') => (.error e, w')
@@ -224,10 +244,10 @@ theorem deliverBody_pipe {w : World} {bytes : List UInt8} {dst : Fd}
     (hpipe : w.makePipe false false = (.ok (readFd, writeFd), w')) :
     deliverBody w bytes dst =
       if readFd == dst then
-        andThen (andThen (runOp w' (.write writeFd bytes)) (runOp · (.close writeFd)))
+        andThen (andThen (writeAll w' writeFd bytes) (runOp · (.close writeFd)))
           (runOp · (.dup2 readFd dst))
       else
-        andThen (andThen (andThen (runOp w' (.write writeFd bytes))
+        andThen (andThen (andThen (writeAll w' writeFd bytes)
             (runOp · (.close writeFd))) (runOp · (.dup2 readFd dst)))
           (runOp · (.close readFd)) := by
   simp [deliverBody, hpipe]
