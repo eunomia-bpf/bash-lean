@@ -1,0 +1,146 @@
+import BashLean.OS.Refinement
+
+/-! Exercise the public request boundary, including errors and observations. -/
+
+open BashLean.OS BashLean.PosixFS
+namespace KernelTests
+
+abbrev Test := StateT World Option Unit
+
+def expect {α : Type} [DecidableEq α] (request : Request α) (result : Result α) : Test := do
+  let w ← get
+  let (actual, events, next) := OS.run w request
+  guard (actual == result && events.length == 1)
+  match actual with
+  | .ok _ => set next
+  | _ => guard (w == next)
+
+def call (op : PosixOp) (r : PosixResult := .okUnit) : Test :=
+  expect (.syscall op) (.ok r)
+
+def passes (t : Test) : Bool := (t.run {}).isSome
+
+def rw : OpenFlags := { access := .rdwr, creat := true }
+
+-- Each table starts empty. Reuse the lowest hole even after a high dup2.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  call (.dup2 0 20) (.okFd 20)
+  call (.dup 0) (.okFd 1)
+  call (.close 0)
+  call (.open "/g" rw) (.okFd 0)
+  call (.close 1)
+  call (.dup 20) (.okFd 1)
+  call (.write 1 [0, 255]) (.okNat 2)
+  call (.lseek 20 .set 0) (.okNat 0)
+  call (.read 1 3) (.okBytes [0, 255])
+  call (.read 0 3) (.okBytes [])
+  expect (.syscall (.close 7)) (.error .EBADF)
+
+-- Reproduce the two redirection orders with one initial output description.
+def redirectOrder (fileFirst : Bool) : Test := do
+  call (.open "/original" rw) (.okFd 0)
+  call (.dup 0) (.okFd 1)
+  call (.open "/target" rw) (.okFd 2)
+  call (.dup 2) (.okFd 3)
+  if fileFirst then call (.dup2 3 1) (.okFd 1)
+  call (.dup2 1 2) (.okFd 2)
+  if !fileFirst then call (.dup2 3 1) (.okFd 1)
+  call (.write 1 [65]) (.okNat 1)
+  call (.write 2 [66]) (.okNat 1)
+  call (.pread 3 8 0) (.okBytes (if fileFirst then [65, 66] else [65]))
+  call (.pread 0 8 0) (.okBytes (if fileFirst then [] else [66]))
+
+#guard passes (redirectOrder true)
+#guard passes (redirectOrder false)
+
+-- The child has a separate cwd and descriptor table but advances the
+-- inherited open-file offset even after the name is unlinked.
+#guard passes do
+  call (.mkdir "/sub")
+  call (.open "f" rw) (.okFd 0)
+  call (.write 0 [1, 2, 3]) (.okNat 3)
+  call (.lseek 0 .set 0) (.okNat 0)
+  expect .fork (.ok 2)
+  expect (.switchTo 2) (.ok ())
+  call (.chdir "/sub")
+  call (.unlink "../f")
+  call (.read 0 2) (.okBytes [1, 2])
+  call (.close 0)
+  expect (.exitTo 1 0) (.ok ())
+  expect (.switchTo 2) (.error .EINVAL)
+  call (.read 0 1) (.okBytes [3])
+  expect (.syscall (.stat "f")) (.error .ENOENT)
+  call (.chdir "sub")
+
+-- An inherited writer prevents EOF until every duplicate is closed.
+#guard passes do
+  expect (.pipe false false) (.ok (0, 1))
+  expect (.syscall (.read 0 8)) .blocked
+  expect (.syscall (.lseek 0 .cur 0)) (.error .ESPIPE)
+  expect (.syscall (.read 1 1)) (.error .EBADF)
+  expect .fork (.ok 2)
+  call (.close 1)
+  expect (.syscall (.read 0 8)) .blocked
+  expect (.switchTo 2) (.ok ())
+  call (.dup 1) (.okFd 2)
+  call (.close 1)
+  call (.write 2 [0, 255, 9]) (.okNat 3)
+  expect (.switchTo 1) (.ok ())
+  call (.read 0 2) (.okBytes [0, 255])
+  call (.read 0 2) (.okBytes [9])
+  expect (.syscall (.read 0 1)) .blocked
+  expect (.switchTo 2) (.ok ())
+  expect (.exitTo 1 0) (.ok ())
+  call (.read 0 2) (.okBytes [])
+
+#guard passes do
+  expect (.pipe true true) (.ok (0, 1))
+  expect (.syscall (.read 0 8)) (.error .EAGAIN)
+  call (.read 0 0) (.okBytes [])
+  call (.write 1 (List.replicate (pipeCapacity - 1) 42)) (.okNat (pipeCapacity - 1))
+  expect (.syscall (.write 1 [1,2])) (.error .EAGAIN)
+  call (.write 1 [1]) (.okNat 1)
+  call (.close 0)
+  expect (.syscall (.write 1 [2])) (.error .EPIPE)
+
+-- Use the same inode for PATH, symlink and direct loads. Failed execve
+-- preserves CLOEXEC fds. A successful load replaces only the caller.
+#guard passes do
+  call (.mkdir "/bin")
+  call (.open "/bin/tool" { rw with cloexec := true }) (.okFd 0)
+  call (.write 0 [5, 6]) (.okNat 2)
+  call (.dup 0) (.okFd 1)
+  call (.symlink "/bin/tool" "/alias")
+  expect (.execve "/missing" [] []) (.error .ENOENT)
+  expect (.execve "/alias" [] []) (.error .EACCES)
+  call (.fgetfd 0) (.okBool true)
+  call (.chmod "/bin/tool" 0o755)
+  let env := [("PATH", "/absent:/bin"), ("LD_PRELOAD", "/tmp/hook")]
+  let id : ImageIdentity := ⟨2, [5, 6]⟩
+  guard ((← get).pathLookup env "tool" == some ("/bin/tool", id))
+  expect (.pipe true false) (.ok (2, 3))
+  expect .fork (.ok 2)
+  expect (.switchTo 2) (.ok ())
+  expect (.execve "/alias" ["tool", "arg"] env) (.ok id)
+  guard ((← get).argv == ["tool", "arg"])
+  guard (evalWorldOS policyUsr (← get) == [.hookEvent "LD_PRELOAD", .execEvent "/bin"])
+  expect (.syscall (.fgetfd 0)) (.error .EBADF)
+  expect (.syscall (.fgetfd 3)) (.error .EBADF)
+  call (.fgetfd 1) (.okBool false)
+  expect (.switchTo 1) (.ok ())
+  guard ((← get).environ == [] && (← get).image == none)
+  call (.fgetfd 0) (.okBool true)
+  call (.close 3)
+  call (.read 2 1) (.okBytes [])
+
+#guard Id.run do
+  let (r, trace, _) := OS.run {} (.syscall (.read 7 8))
+  return r == .error .EBADF && trace == [.syscall 1 (.read 7 8) (.error .EBADF)]
+
+-- A supplied contract can reject the same prefix an unknown image permits.
+example (id : ImageIdentity) (w : World) :
+    ¬ ExternalPrefix (fun _ => some ⟨fun _ _ _ _ => False⟩) id w [] w none := by
+  simp [ExternalPrefix]
+
+end KernelTests
