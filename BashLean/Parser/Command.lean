@@ -1,0 +1,308 @@
+import BashLean.Parser.Redirect
+
+namespace BashLean.Parser
+open BashLean.Syntax
+
+private def assignOp? : P (Option AssignOp) := do
+  if ← eat "+=" then return some .append
+  if ← eat "=" then return some .set
+  return none
+
+private def arrayElement (read : ReadParts) : P (ArrayElement Word) := do
+  let s ← get
+  if ← eat "[" then
+    let key ← word read .operand "]"
+    if ← eat "]" then
+      if let some op ← assignOp? then
+        return .keyed key op (← word read .normal "" true)
+    set s
+  return .plain (← word read)
+
+private def arrayValue (read : ReadParts) : P (AssignValue Word) := do
+  let mut elems := #[]
+  for _ in [:(← remaining)] do
+    linebreak read
+    if ← eat ")" then return .array elems.toList
+    elems := elems.push (← arrayElement read)
+  syntaxError "unterminated array"
+
+def assignment? (read : ReadParts) : P (Option SimplePart) := do
+  let s ← get
+  if !nameStart s.char then return none
+  let name ← takeWhile nameChar
+  let i ← position
+  let mut sub := none
+  if (← peek) == '[' then
+    let .ok (some idx, t) := (subscript read).run (← get) | set s; return none
+    set t
+    let w : Word := ⟨⟨i + 1, t.pos - i - 2⟩, match idx with
+      | .index key => key | .all _ => []⟩
+    sub := some (match idx with | .index _ => .index w | .all m => .all m)
+  let some op ← assignOp? | set s; return none
+  let value ← if ← eat "(" then arrayValue read else .scalar <$> word read .normal "" true
+  return some (.assignment ⟨← spanFrom s.pos, name, sub, op, value⟩)
+
+def simple (read : ReadParts) : P Command := do
+  let mut parts := #[]
+  let mut head := true
+  let mut endPos ← position
+  for _ in [:(← remaining) + 1] do
+    spaces
+    if !parts.isEmpty then expandAlias head
+    if let some r ← redirect? read then
+      parts := parts.push (.redirection r)
+    else
+      if (← get).done || (← get).operator.isSome then break
+      if let some part ← assignment? read then
+        match part with
+        | .assignment ⟨_, ⟨_, _, _, .scalar _⟩⟩ =>
+          if !head then
+            -- After a command name an assignment-shaped scalar is an argument.
+            modify fun s => { s with pos := endPos }
+            spaces
+            parts := parts.push (.word (← word read))
+          else parts := parts.push part
+        | _ => parts := parts.push part
+      else
+        parts := parts.push (.word (← word read))
+        head := false
+    endPos ← position
+  let x :: xs := parts.toList | syntaxError "expected command"
+  modify fun s => { s with pos := endPos }
+  return .simple ⟨x, xs⟩
+
+def unary? : String → Option UnaryTest
+  | "-a" => some .existsA | "-e" => some .existsE | "-b" => some .blockDevice
+  | "-c" => some .charDevice | "-d" => some .directory | "-f" => some .regular
+  | "-g" => some .setGroupId | "-h" => some .symlinkH | "-L" => some .symlinkL
+  | "-k" => some .sticky | "-p" => some .fifo | "-r" => some .readable
+  | "-s" => some .nonemptyFile | "-t" => some .terminal | "-u" => some .setUserId
+  | "-w" => some .writable | "-x" => some .executable | "-G" => some .ownedGroup
+  | "-N" => some .modified | "-O" => some .ownedUser | "-S" => some .socket
+  | "-o" => some .option | "-v" => some .variableSet | "-R" => some .nameRef
+  | "-z" => some .emptyString | "-n" => some .nonemptyString
+  | _ => none
+
+def binary? : String → Option BinaryTest
+  | "-ef" => some .sameFile | "-nt" => some .newer | "-ot" => some .older
+  | "=" => some .matchSingle | "==" => some .matchDouble | "!=" => some .noMatch
+  | "=~" => some .regex | "<" => some .before | ">" => some .after
+  | "-eq" => some .eq | "-ne" => some .ne | "-lt" => some .lt
+  | "-le" => some .le | "-gt" => some .gt | "-ge" => some .ge
+  | _ => none
+
+abbrev TestExpr := Conditional Word
+
+private def connect (read : ReadParts) (term : P TestExpr) (k : String) (op : LogicOp) :
+    P TestExpr := do
+  let mut lhs ← term
+  for _ in [:(← remaining)] do
+    linebreak read
+    if !(← accept k) then break
+    linebreak read
+    lhs := .connect op lhs (← term)
+  return lhs
+
+def condition (read : ReadParts) : Nat → P TestExpr
+  | 0 => depthError
+  | n + 1 => do
+    let term : P TestExpr := do
+      let mut neg := 0
+      for _ in [:(← remaining)] do
+        if !(← accept "!") then break
+        neg := neg + 1
+        linebreak read
+      let mut expr ← (do
+        if ← accept "(" then
+          linebreak read
+          let inner ← condition read n
+          requireToken ")"
+          return Conditional.group inner
+        let k ← token
+        if let some op := unary? k then
+          advance k.utf8ByteSize
+          spaces
+          return .unary op (← word read)
+        let lhs ← word read
+        spaces
+        let opName ← token
+        if let some op := binary? opName then
+          advance opName.utf8ByteSize
+          spaces
+          let mode := if op == .regex then Mode.regex else .testPattern
+          return .binary op lhs (← word read mode)
+        return .word lhs)
+      for _ in [:neg] do expr := .negate expr
+      return expr
+    connect read (connect read term "&&" .andThen) "||" .orElse
+
+private def block (parse : ReadList) (stop : String) : P CommandList := do
+  let body ← parse [stop] false
+  requireToken stop
+  return body
+
+private def ifThen (parse : ReadList) : P Compound := do
+  let mut branches := #[]
+  for _ in [:(← remaining) + 1] do
+    let test ← block parse "then"
+    let body ← parse ["elif", "else", "fi"] false
+    branches := branches.push (BranchF.mk test body)
+    if !(← accept "elif") then break
+  let other ← if ← accept "else" then some <$> block parse "fi"
+    else do requireToken "fi"; pure none
+  let b :: bs := branches.toList | syntaxError "missing if branch"
+  return .ifThen ⟨b, bs⟩ other
+
+private def arithmeticField (read : ReadParts) (stop : String) : P (Option Word) := do
+  let w ← word read .arithmetic stop true
+  expect stop
+  return if w.parts.isEmpty then none else some w
+
+private def iteration (parse : ReadList) (read : ReadParts) (kind : IterationKind) :
+    P Compound := do
+  spaces
+  let mut make : CommandList → Compound := CompoundF.braceGroup
+  if (← get).starts "((" && kind == .forEach then
+    advance 2
+    let init ← arithmeticField read ";"
+    let test ← arithmeticField read ";"
+    let step ← arithmeticField read ")"
+    expect ")"
+    make := CompoundF.arithmeticFor init test step
+    spaces
+    discard <| accept ";"
+  else
+    if !nameStart (← peek) then syntaxError "expected iteration variable"
+    let name ← takeWhile nameChar
+    if !boundary (← get) then syntaxError "invalid iteration variable"
+    linebreak read
+    let mut src := IterationSource.positional
+    if ← accept "in" then
+      let mut words := #[]
+      for _ in [:(← remaining)] do
+        spaces
+        if (← get).operator.isSome || (← get).done then break
+        words := words.push (← word read)
+      src := .explicitWords words.toList
+    discard <| accept ";"
+    make := CompoundF.iterate kind name src
+  linebreak read
+  if ← accept "{" then return make (← block parse "}")
+  requireToken "do"
+  return make (← block parse "done")
+
+private def caseOf (parse : ReadList) (read : ReadParts) : P Compound := do
+  spaces
+  let subject ← word read
+  linebreak read
+  requireToken "in"
+  let mut arms := #[]
+  let mut last := none
+  for _ in [:(← remaining)] do
+    linebreak read
+    if (← token) == "esac" then break
+    let parens ← accept "("
+    spaces
+    let first ← word read
+    let mut rest := #[]
+    for _ in [:(← remaining)] do
+      spaces
+      if !(← accept "|") then break
+      spaces
+      rest := rest.push (← word read)
+    requireToken ")"
+    let body ← parse [";;", ";&", ";;&", "esac"] false
+    let arm := CaseArmF.mk parens ⟨first, rest.toList⟩ body
+    if ← accept ";;" then arms := arms.push (arm, CaseEnd.stop)
+    else if ← accept ";&" then arms := arms.push (arm, .fallThrough)
+    else if ← accept ";;&" then arms := arms.push (arm, .retest)
+    else
+      last := some arm
+      break
+  requireToken "esac"
+  return .caseOf subject ⟨arms.toList, last⟩
+
+def compound? (parse : ReadList) (read : ReadParts) : P (Option Compound) := do
+  if ← eat "((" then
+    let expr ← word read .arithmetic ")" true
+    expect "))"
+    return some (.arithmetic expr)
+  if ← accept "(" then return some (.subshell (← block parse ")"))
+  if ← accept "{" then return some (.braceGroup (← block parse "}"))
+  if ← accept "[[" then
+    linebreak read
+    let expr ← condition read (← get).ctx.maxDepth
+    requireToken "]]"
+    return some (.conditional expr)
+  if ← accept "if" then return some (← ifThen parse)
+  if ← accept "for" then return some (← iteration parse read .forEach)
+  if ← accept "select" then return some (← iteration parse read .select)
+  if ← accept "case" then return some (← caseOf parse read)
+  let k ← token
+  if k == "while" || k == "until" then
+    advance k.utf8ByteSize
+    let test ← block parse "do"
+    let body ← block parse "done"
+    return some (.loop (if k == "while" then .whileTrue else .untilTrue) test body)
+  return none
+
+private def functionHead? (read : ReadParts) : P (Option (FunctionStyle × ByteArray)) := do
+  let s ← get
+  let keyword ← accept "function"
+  if keyword then spaces
+  let name ← token
+  if name.isEmpty || name == "<word>" || (← get).operator.isSome then
+    if keyword then syntaxError "expected function name"
+    return none
+  advance name.utf8ByteSize
+  spaces
+  let mut parens := false
+  if ← accept "(" then
+    spaces
+    parens ← accept ")"
+  if !keyword && !parens then set s; return none
+  linebreak read
+  return some (if keyword then (if parens then .keywordParens else .keyword) else .nameParens,
+    name.toUTF8)
+
+private def trailing (read : ReadParts) : P (List Redirection) := do
+  let mut rs := #[]
+  for _ in [:(← remaining)] do
+    let s ← get
+    spaces
+    let some r ← redirect? read | set s; break
+    rs := rs.push r
+  return rs.toList
+
+def command (parse : ReadList) (read : ReadParts) : P (Located Command) := do
+  spaces
+  expandAlias true
+  let start ← position
+  let coproc ← accept "coproc"
+  let mut name := none
+  if coproc then
+    spaces
+    let s ← get
+    if nameStart s.char then
+      let candidate ← takeWhile nameChar
+      spaces
+      if ["{", "(", "if", "for", "while", "until", "case", "[["].contains (← token) then
+        name := some candidate
+      else set s
+  let bodyStart ← position
+  let cmd ← (do
+    if let some form ← compound? parse read then
+      return Command.compound form (← trailing read)
+    if ["then", "elif", "else", "fi", "do", "done", "esac", "}"].contains (← token) then
+      syntaxError "unexpected reserved word"
+    if let some (style, fn) ← functionHead? read then
+      let i ← position
+      let some form ← compound? parse read | syntaxError "expected function body"
+      let span ← spanFrom i
+      return .function style fn ⟨span, form⟩ (← trailing read)
+    simple read)
+  let result ← if coproc then pure (Command.coproc name ⟨← spanFrom bodyStart, cmd⟩)
+    else pure cmd
+  return ⟨← spanFrom start, result⟩
+
+end BashLean.Parser

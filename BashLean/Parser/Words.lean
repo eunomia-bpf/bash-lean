@@ -7,7 +7,7 @@ abbrev Parts := List WordPart
 abbrev ReadList := List String → Bool → P CommandList
 
 inductive Mode where
-  | normal | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | delimiter | regex | pattern | bracket | brace
+  | normal | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | delimiter | regex | testPattern | pattern | bracket | brace
   deriving BEq
 
 abbrev ReadParts := Mode → String → P Parts
@@ -194,7 +194,7 @@ def bracePart (read : ReadParts) : P (Option WordPart) := do
 
 def stopWord (s : Cursor) (m : Mode) (stops : String) (depth : Nat) : Bool :=
   s.done || (depth == 0 && stops.contains s.char) ||
-    ((m == .normal || m == .brace || m == .delimiter || m == .bracket) &&
+    ((m == .normal || m == .testPattern || m == .brace || m == .delimiter || m == .bracket) &&
       boundary s && !s.processStart) ||
     (m == .regex && depth == 0 && (blank s.char || "\n)".contains s.char))
 
@@ -240,7 +240,7 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
       return some (.tilde stem)
     set s
   if m == .regex then return none
-  if s.char 1 == '(' && (s.ctx.extglob || m == .pattern) then
+  if s.char 1 == '(' && (s.ctx.extglob || m == .pattern || m == .testPattern) then
     if let some op := globOp? c then return some (← extglob read op)
   if c == '*' then advance; return some .star
   if c == '?' then advance; return some .question
