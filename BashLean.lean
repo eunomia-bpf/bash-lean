@@ -12,6 +12,8 @@ import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.Redirection
+import BashLean.Semantics.ControlFlow
+import BashLean.Semantics.ControlFlowPreservation
 
 open Lean
 
