@@ -15,6 +15,7 @@ import BashLean.Semantics.Heredoc
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.RedirectionPreservation
 import BashLean.Semantics.RedirectionExecution
+import BashLean.Semantics.DeliverBody
 
 open Lean
 

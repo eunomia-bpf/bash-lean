@@ -299,6 +299,19 @@ def files (src : String) (closed : List Fd := []) (env : Env := []) : Option (Li
   call (.read 3 32) (.okBytes "three\n".toUTF8.toList)
   call (.write 0 [65]) (.okNat 1)
 
+-- Delivering a body on an explicit descriptor installs the read end
+-- there and closes both original pipe ends; a fresh empty world
+-- returns read end 0 and write end 1 for `deliverBody` on target 3.
+#guard match deliverBody {} "x\n".toUTF8.toList 3 with
+  | (.ok (), w) => w.fdEntry 3 != none && w.fdEntry 0 == none && w.fdEntry 1 == none
+  | _ => false
+-- When the pipe returns the target itself as its read end, the
+-- delivery is a self-duplication: the read end stays open and only
+-- the write end is closed.
+#guard match deliverBody {} "x\n".toUTF8.toList 0 with
+  | (.ok (), w) => w.fdEntry 0 != none && w.fdEntry 1 == none
+  | _ => false
+
 -- A body that fills the pipe is delivered whole. One more byte does not
 -- fit, and the result says so.
 def filled (n : Nat) : Result Unit × World :=
