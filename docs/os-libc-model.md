@@ -97,7 +97,8 @@ target directory even when more path components follow.
   and the selected path yields exactly the returned inode and bytes.
   `World.pathLookup_eq_none_iff` characterizes failure of every component.
   Empty components search the current directory. An absent `PATH` supplies
-  no components in this model. Lookup does not classify failures by errno
+  no components to lookup. Shell startup handles that case separately in
+  `World.startupPathDirs`. Lookup does not classify failures by errno
   or model Bash's command hash table.
 
 ### Image contracts and refinement
@@ -126,8 +127,15 @@ partial startup traces and prefixes admitted by the loaded image.
 ### `BashLean.OS.Precondition`
 
 - `LiveEnvSnapshot` — `environ` and `writableDirs` captured at init.
-- `World.writablePathDirs` — computed directly from the world: the `PATH`
-  directories of `w.environ` whose inode in `w.fs` is writable.
+- `World.startupPathDirs` — the directories a starting shell searches. When
+  `PATH` is absent, Bash installs the path chosen when it was built, modeled
+  by `World.defaultPath`. The default is the upstream value, which ends with
+  the current directory. Set the field for a Bash built with another path.
+  An empty `PATH` is kept. `unset PATH` in a running shell is not modeled.
+- `World.writablePathDirs` — computed directly from the world: the startup
+  search directories whose inode in `w.fs` is writable.
+- `absent_path_rejected` — without `PATH`, no policy accepts a world whose
+  built-in path searches a writable current directory.
 - `Captures s w` — snapshot fidelity: `s.environ = w.environ` and the
   recorded writable dirs are exactly `w.writablePathDirs`.
 - `Ready p w` — independent semantic predicate over the world: no dirty hook

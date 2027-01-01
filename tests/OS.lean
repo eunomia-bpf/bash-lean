@@ -148,6 +148,17 @@ example {w : World} {search env : Env} {cmd path : String} {id : ImageIdentity}
   obtain ⟨_, image, args, installed, _⟩ := OS.execve_loaded load
   exact ⟨_, w', load, image, args, installed⟩
 
+-- Without PATH, Bash searches its built-in path, which ends with the working
+-- directory. An explicit PATH, even an empty one, replaces it.
+#guard passes do
+  let w ← get
+  let dirs (env : Env) (w : World) := { w with environ := env }.writablePathDirs
+  guard (dirs [] w == ["."])
+  guard (dirs [("HOME", "/")] w == ["."])
+  guard (dirs [] { w with defaultPath := "/usr/bin:/bin" } == [])
+  guard (dirs [("PATH", "/usr/bin")] w == [])
+  guard (dirs [("PATH", "")] w == [""])
+
 -- Use the same inode for PATH, symlink and direct loads. Failed execve
 -- preserves CLOEXEC fds. A successful load replaces only the caller.
 #guard passes do
