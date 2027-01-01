@@ -17,12 +17,31 @@ read end may not be `0` or `1` (the write-end install would overwrite
 it before it is duplicated), and the write end may not be `0` or `1`
 (the read-end install would overwrite it first). The self cases, where
 an end already is its target, are the empty plans of
-`planStageWire_self` and need no theorem.
+`planStageWire_self` and need no theorem. The mixed cases, where
+exactly one end already is its target, are covered by
+`runSteps_planStageWire_read_self` and
+`runSteps_planStageWire_write_self`: the self end keeps its original
+entry, CLOEXEC bit included, and only the other end is installed and
+closed.
 -/
 
 namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.OS BashLean.PosixFS
+
+/-- The mixed plan where the read end already is `0`: only the write
+end is installed on `1` and closed. -/
+theorem planStageWire_read_self (readFd writeFd : Fd)
+    (hr : readFd = 0) (hw : writeFd ≠ 1) :
+    planStageWire readFd writeFd = [.dup2 writeFd 1, .close writeFd] := by
+  simp [planStageWire, hr, hw]
+
+/-- The mixed plan where the write end already is `1`: only the read
+end is installed on `0` and closed. -/
+theorem planStageWire_write_self (readFd writeFd : Fd)
+    (hr : readFd ≠ 0) (hw : writeFd = 1) :
+    planStageWire readFd writeFd = [.dup2 readFd 0, .close readFd] := by
+  simp [planStageWire, hr, hw]
 
 /-- A failed plan keeps its world through every remaining step. -/
 theorem runSteps_foldl_nonok (rest : List RedirStep) (r : Result Unit)
@@ -173,5 +192,141 @@ theorem runSteps_planStageWire_distinct {w : World} {p : ProcState}
   · rw [AssocMap.get_erase_cases, ite_eq_right hrw, AssocMap.get_set_cases,
       ite_eq_right hr1, AssocMap.get_erase_cases, ite_eq_left rfl]
   · rw [AssocMap.get_erase_cases, ite_eq_left rfl]
+
+/-- Running a pipeline stage's wiring plan when the read end already
+is `0` and the write end is distinct from `1` succeeds. Descriptor
+`1` holds the write end's open file description with a cleared
+CLOEXEC bit and the original write end is closed; descriptor `0`
+keeps the read end's original entry, CLOEXEC bit included. The
+process id, open-file table and inodes are unchanged and the
+descriptor table differs only by the one install and the one erasure. -/
+theorem runSteps_planStageWire_read_self {w : World} {p : ProcState}
+    {readFd writeFd : Fd} {rEntry wEntry : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p)
+    (hr : p.fds.get readFd = some rEntry) (hw : p.fds.get writeFd = some wEntry)
+    (hr0 : readFd = 0) (hw1 : writeFd ≠ 1) (hrw : readFd ≠ writeFd) :
+    ∃ after : World,
+      runSteps w (planStageWire readFd writeFd) = (.ok (), after) ∧
+      after.pid = w.pid ∧
+      after.fs.procs = w.fs.procs.set w.pid
+        { p with fds := AssocMap.erase (p.fds.set 1 ⟨wEntry.ofd, false⟩) writeFd } ∧
+      after.fdEntry 0 = some rEntry ∧
+      after.fdEntry 1 = some ⟨wEntry.ofd, false⟩ ∧
+      after.fdEntry writeFd = none ∧
+      after.fs.openFiles = w.fs.openFiles ∧ after.fs.inodes = w.fs.inodes := by
+  have hw1' : (1 : Fd) ≠ writeFd := Ne.symm hw1
+  have h01 : (0 : Fd) ≠ 1 := by decide
+  have h10 : (1 : Fd) ≠ 0 := by decide
+  have hplan : planStageWire readFd writeFd =
+      [.dup2 writeFd 1, .close writeFd] :=
+    planStageWire_read_self readFd writeFd hr0 hw1
+  -- Install the write end on `1`. Descriptor `0` is untouched: it is
+  -- not the write end's target, and the install touches only `1`.
+  obtain ⟨w1, h1, _hfd1, hpid1, hprocs1, hof1, hin1⟩ :=
+    runOp_dup2_replace hp hw hw1
+  have hproc1 : w1.fs.procs.get w1.pid =
+      some { p with fds := p.fds.set 1 ⟨wEntry.ofd, false⟩ } := by
+    rw [hpid1, hprocs1]; exact AssocMap.get_set_eq _ _ _
+  have hread_in_w1 : (p.fds.set 1 ⟨wEntry.ofd, false⟩).get 0 = some rEntry := by
+    rw [hr0] at hr
+    rw [AssocMap.get_set_ne _ _ h01]; exact hr
+  have hwrite_in_w1 :
+      (p.fds.set 1 ⟨wEntry.ofd, false⟩).get writeFd = some wEntry := by
+    rw [AssocMap.get_set_ne _ _ hw1]; exact hw
+  -- Close the original write end. The read end still sits on `0`:
+  -- the install touched only `1`, and the write end is not `1`.
+  have hne1 : w1.fdEntry writeFd ≠ none := by simp [World.fdEntry, hproc1, hwrite_in_w1]
+  obtain ⟨w2, h2, hpid2, hprocs2, _hfd2, hof2, hin2⟩ :=
+    runOp_close_open hproc1 hwrite_in_w1
+  have hpid2' : w2.pid = w.pid := hpid2.trans hpid1
+  have hprocs2' : w2.fs.procs = w.fs.procs.set w.pid
+      { p with fds := AssocMap.erase (p.fds.set 1 ⟨wEntry.ofd, false⟩) writeFd } := by
+    rw [hpid1, hprocs1, AssocMap.set_set_same] at hprocs2; exact hprocs2
+  have hof2' : w2.fs.openFiles = w.fs.openFiles := hof2.trans hof1
+  have hin2' : w2.fs.inodes = w.fs.inodes := hin2.trans hin1
+  have hproc2 : w2.fs.procs.get w2.pid =
+      some { p with fds := AssocMap.erase (p.fds.set 1 ⟨wEntry.ofd, false⟩) writeFd } := by
+    rw [hpid2', hprocs2']; exact AssocMap.get_set_eq _ _ _
+  have hstep1 : runStep w (.dup2 writeFd 1) = (.ok (), w1) := h1
+  have hstep2 : runStep w1 (.close writeFd) = (.ok (), w2) := by
+    simp [runStep, hne1, h2]
+  have hexec : runSteps w (planStageWire readFd writeFd) = (.ok (), w2) := by
+    rw [hplan, runSteps_ok_cons hstep1, runSteps_ok_cons hstep2]
+    rfl
+  refine ⟨w2, hexec, hpid2', hprocs2', ?_, ?_, ?_, hof2', hin2'⟩
+  all_goals simp only [World.fdEntry, hproc2, Option.bind_some]
+  · rw [hr0] at hr hrw
+    rw [AssocMap.get_erase_ne _ hrw, AssocMap.get_set_ne _ _ h01]
+    exact hr
+  · rw [AssocMap.get_erase_ne _ hw1', AssocMap.get_set_cases, ite_eq_left rfl]
+  · rw [AssocMap.get_erase_eq]
+
+/-- Running a pipeline stage's wiring plan when the write end already
+is `1` and the read end is distinct from `0` succeeds. Descriptor `0`
+holds the read end's open file description with a cleared CLOEXEC
+bit and the original read end is closed; descriptor `1` keeps the
+write end's original entry, CLOEXEC bit included. The process id,
+open-file table and inodes are unchanged and the descriptor table
+differs only by the one install and the one erasure. -/
+theorem runSteps_planStageWire_write_self {w : World} {p : ProcState}
+    {readFd writeFd : Fd} {rEntry wEntry : FdEntry}
+    (hp : w.fs.procs.get w.pid = some p)
+    (hr : p.fds.get readFd = some rEntry) (hw : p.fds.get writeFd = some wEntry)
+    (hr0 : readFd ≠ 0) (hw1 : writeFd = 1) (hrw : readFd ≠ writeFd) :
+    ∃ after : World,
+      runSteps w (planStageWire readFd writeFd) = (.ok (), after) ∧
+      after.pid = w.pid ∧
+      after.fs.procs = w.fs.procs.set w.pid
+        { p with fds := AssocMap.erase (p.fds.set 0 ⟨rEntry.ofd, false⟩) readFd } ∧
+      after.fdEntry 0 = some ⟨rEntry.ofd, false⟩ ∧
+      after.fdEntry 1 = some wEntry ∧
+      after.fdEntry readFd = none ∧
+      after.fs.openFiles = w.fs.openFiles ∧ after.fs.inodes = w.fs.inodes := by
+  have hr0' : (0 : Fd) ≠ readFd := Ne.symm hr0
+  have h01 : (0 : Fd) ≠ 1 := by decide
+  have h10 : (1 : Fd) ≠ 0 := by decide
+  have hplan : planStageWire readFd writeFd =
+      [.dup2 readFd 0, .close readFd] :=
+    planStageWire_write_self readFd writeFd hr0 hw1
+  -- Install the read end on `0`. Descriptor `1` is untouched: it is
+  -- not the read end's target, and the install touches only `0`.
+  obtain ⟨w1, h1, _hfd1, hpid1, hprocs1, hof1, hin1⟩ :=
+    runOp_dup2_replace hp hr hr0
+  have hproc1 : w1.fs.procs.get w1.pid =
+      some { p with fds := p.fds.set 0 ⟨rEntry.ofd, false⟩ } := by
+    rw [hpid1, hprocs1]; exact AssocMap.get_set_eq _ _ _
+  have hwrite_in_w1 : (p.fds.set 0 ⟨rEntry.ofd, false⟩).get 1 = some wEntry := by
+    rw [hw1] at hw
+    rw [AssocMap.get_set_ne _ _ h10]; exact hw
+  have hread_in_w1 :
+      (p.fds.set 0 ⟨rEntry.ofd, false⟩).get readFd = some rEntry := by
+    rw [AssocMap.get_set_ne _ _ hr0]; exact hr
+  -- Close the original read end. The write end still sits on `1`:
+  -- the install touched only `0`, and the read end is not `0`.
+  have hne1 : w1.fdEntry readFd ≠ none := by simp [World.fdEntry, hproc1, hread_in_w1]
+  obtain ⟨w2, h2, hpid2, hprocs2, _hfd2, hof2, hin2⟩ :=
+    runOp_close_open hproc1 hread_in_w1
+  have hpid2' : w2.pid = w.pid := hpid2.trans hpid1
+  have hprocs2' : w2.fs.procs = w.fs.procs.set w.pid
+      { p with fds := AssocMap.erase (p.fds.set 0 ⟨rEntry.ofd, false⟩) readFd } := by
+    rw [hpid1, hprocs1, AssocMap.set_set_same] at hprocs2; exact hprocs2
+  have hof2' : w2.fs.openFiles = w.fs.openFiles := hof2.trans hof1
+  have hin2' : w2.fs.inodes = w.fs.inodes := hin2.trans hin1
+  have hproc2 : w2.fs.procs.get w2.pid =
+      some { p with fds := AssocMap.erase (p.fds.set 0 ⟨rEntry.ofd, false⟩) readFd } := by
+    rw [hpid2', hprocs2']; exact AssocMap.get_set_eq _ _ _
+  have hstep1 : runStep w (.dup2 readFd 0) = (.ok (), w1) := h1
+  have hstep2 : runStep w1 (.close readFd) = (.ok (), w2) := by
+    simp [runStep, hne1, h2]
+  have hexec : runSteps w (planStageWire readFd writeFd) = (.ok (), w2) := by
+    rw [hplan, runSteps_ok_cons hstep1, runSteps_ok_cons hstep2]
+    rfl
+  refine ⟨w2, hexec, hpid2', hprocs2', ?_, ?_, ?_, hof2', hin2'⟩
+  all_goals simp only [World.fdEntry, hproc2, Option.bind_some]
+  · rw [AssocMap.get_erase_ne _ hr0', AssocMap.get_set_cases, ite_eq_left rfl]
+  · rw [hw1] at hw hrw
+    rw [AssocMap.get_erase_ne _ (Ne.symm hrw), AssocMap.get_set_ne _ _ h10]
+    exact hw
+  · rw [AssocMap.get_erase_eq]
 
 end BashLean.Semantics
