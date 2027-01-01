@@ -368,6 +368,24 @@ def runRedir (w : World) (env : Env) (r : Redirection) : Result Unit × World :=
     | none => (.unsupported "dynamic redirection operand", w)
     | some steps => runSteps w steps
 
+/-- A static word always reaches the delivery step for a resolved
+here-string target. This includes unquoted parameters and leaves
+descriptor allocation, capacity limits and errors to `deliverBody`. -/
+theorem runRedir_hereString {w : World} {env : Env} {s : Span} {source : FdSource}
+    {word : Word} {bytes : List UInt8} {dst : Fd}
+    (ht : targetFd? .input source = some dst)
+    (hs : staticWord? env word = some bytes) :
+    runRedir w env ⟨s, source, .hereString word⟩ = deliverBody w (bytes ++ [10]) dst := by
+  simp only [runRedir, hereStringBytes_of_static hs, ht]
+
+/-- Quoting a parameter node inside a here-string changes neither the
+result nor the final world, even if expansion or delivery fails. -/
+theorem runRedir_hereString_quote_param (w : World) (env : Env) (source : FdSource)
+    (r s r' t : Span) (xs ys : List WordPart) (e : Expansion (List WordPart)) :
+    runRedir w env ⟨r, source, .hereString ⟨s, xs ++ .parameter e :: ys⟩⟩ =
+    runRedir w env ⟨r', source, .hereString ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩⟩ := by
+  simp only [runRedir, hereStringBytes_quote_param env s t xs ys e]
+
 /-- Plan and run the redirections of one command, in source order,
 stopping at the first failing redirection. -/
 def runRedirs (w : World) (env : Env) (rs : List Redirection) :

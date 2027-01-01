@@ -337,6 +337,41 @@ def filled (n : Nat) : Result Unit × World :=
   let (res2, w2) := runRedirs before [] ((firstRedirs "cmd <<<$(pwd)").getD [])
   match res2 with | .ok _ => failure | _ => guard (w2 == before)
 
+-- Here-strings expand one scalar without field splitting or filename
+-- expansion. Read the descriptor to check delivery and the final EOF.
+def checkHere (src : String) (env : Env) (fd : Fd) (expected : String) : Test := do
+  let .parsed script _ := parseScript { extglob := true } src.toUTF8 | failure
+  let [⟨_, cmd⟩] := script.body.commands | failure
+  let [r] := cmd.immediateRedirections | failure
+  let .hereString _ := r.op | failure
+  let (.ok (), w) := runRedirs (← get) env [r] | failure
+  set w
+  call (.read fd 128) (.okBytes expected.toUTF8.toList)
+  call (.read fd 1) (.okBytes [])
+
+#guard passes do
+  let value := "a::b  c\t*\nz\n"
+  let env := [("X", value), ("IFS", ":")]
+  checkHere "cmd 7<<<$X" env 7 (value ++ "\n")
+  checkHere "cmd <<<pre${X}post" env 0 ("pre" ++ value ++ "post\n")
+  checkHere "cmd <<<${#X}" env 0 "12\n"
+  checkHere "cmd <<<$X" [("X", "")] 0 "\n"
+  checkHere "cmd <<<$X" [("OTHER", "set")] 0 "\n"
+
+#guard passes do
+  let env := [("X", "a b")]
+  checkHere "cmd <<<*?[!]]" env 0 "*?[!]]\n"
+  checkHere "cmd <<<{,$X,,{b,c}}" env 0 "{,a b,,{b,c}}\n"
+  checkHere "cmd <<<{01..-03..-02}" env 0 "{01..-03..-02}\n"
+  checkHere "cmd <<<@(|\"$X\"|)" env 0 "@(|a b|)\n"
+
+-- Unsupported inner expansions must not turn into literal spelling.
+#guard passes do
+  let some [r] := firstRedirs "cmd <<<{left,$(pwd)}" | failure
+  let before ← get
+  let (.unsupported _, after) := runRedir before [] r | failure
+  guard (before == after)
+
 -- Here-strings deliver the expanded operand plus one newline, quoted
 -- parameters included, and a heredoc can follow a file redirection in
 -- source order without disturbing the file descriptor.

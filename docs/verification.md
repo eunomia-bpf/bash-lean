@@ -37,3 +37,24 @@ All declarations under `BashLean.*` reachable from `BashLean.lean` may use only
 These comparisons exercise selected cases. The formal preservation and
 refinement theorems concern the Lean transition relations. Full shell
 execution comparisons with GNU Bash require the planned `bashlean-eval`.
+
+## 5. Here-string delivery
+
+`lake env lean tests/Redirection.lean` parses here-strings, applies the
+redirections and checks the bytes and EOF on the target descriptor.
+For example, with `IFS=:` and `X='a::b  c'`, both `<<<$X` and `<<<"$X"`
+supply `a::b  c` followed by a newline. Bash treats the operand as one
+string (see [Here Strings](https://www.gnu.org/software/bash/manual/html_node/Redirections.html#Here-Strings)).
+
+`hereStringBytes_of_static` carries every successful static expansion
+through to these bytes. `runRedir_hereString_quote_param` preserves the
+result and world when one parameter node is wrapped in double quotes.
+It compares ASTs with the same parameter and surrounding parts. The
+static expander still rejects command substitutions and arithmetic.
+Delivery can still fail, including when a body exceeds pipe capacity.
+File operands retain their separate splitting and globbing checks.
+
+These results use ordinary scalar bindings from `Env`. The static
+expander counts Unicode code points for `${#X}`. For `X=λ中` that gives
+2, as in Bash 5.2.37 with `LC_ALL=C.UTF-8`. With `LC_ALL=C` the same
+Bash counts 5 bytes. The model does not track runtime locale changes.

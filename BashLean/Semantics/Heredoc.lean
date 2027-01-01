@@ -3,20 +3,16 @@ import BashLean.Semantics.StaticWord
 /-!
 # Heredoc and here-string bodies
 
-The byte content of a heredoc or here-string, in the statically
-determined fragment: literal bodies are their own bytes, and expandable
-bodies use the same generic word expansion as every other statically
-determined word (`BashLean.Semantics.StaticWord`). Anything dynamic —
-command or process substitution, arithmetic, globs, defaults, pattern
-removal — is rejected with `none` rather than approximated. Tab
-stripping for `<<-` has already happened in the parser, which discards
-leading tabs from each body line, so no stripping is repeated here.
+A literal heredoc supplies its bytes directly. An expandable heredoc
+uses `expandParts` from `BashLean.Semantics.StaticWord`. The parser
+handles tab stripping for `<<-`.
 
-A here-string operand is expanded and a trailing newline is appended,
-as in Bash. An unquoted parameter is rejected: its expansion is split
-on `IFS` and the pieces joined with single spaces before the newline,
-and `IFS` is not part of `Env`, so only quoted parameters have a known
-result.
+A Bash 5.2 here-string supplies a single string. Unquoted scalar values
+keep their whitespace, including newlines, regardless of IFS. Pattern
+and brace syntax contribute punctuation without enumerating filenames
+or alternatives. The enclosed parts still need to expand successfully.
+Command or process substitution, arithmetic and other unsupported
+expansions continue to return `none`.
 -/
 
 namespace BashLean.Semantics
@@ -29,17 +25,49 @@ def hereBodyBytes (env : Env) (doc : HereDoc) : Option (List UInt8) :=
   | .literal b => some b.toList
   | .expandable parts => expandParts env parts
 
-/-- A parameter outside quotes, whose expansion `IFS` splitting may
-change. -/
+/-- A top-level parameter node. Here-strings do not need this check. -/
 def unquotedParamPart : WordPart → Bool
   | .parameter _ => true
   | _ => false
 
-/-- The bytes a here-string operand delivers: the statically determined
-expansion plus a trailing newline. -/
+private def globMark : GlobOp → String
+  | .optional => "?"
+  | .zeroOrMore => "*"
+  | .oneOrMore => "+"
+  | .exactlyOne => "@"
+  | .except => "!"
+
+/-- In a here-string the pattern and brace punctuation is data. Retain
+the enclosed word parts for parameter expansion and quote removal. -/
+def hereStringPart : WordPart → List WordPart
+  | .star => [.literal "*".toUTF8]
+  | .question => [.literal "?".toUTF8]
+  | .bracket ps => .literal "[".toUTF8 :: ps.flatMap hereStringPart ++ [.literal "]".toUTF8]
+  | .alternatives a b rest =>
+    .literal "{".toUTF8 :: a.flatMap hereStringPart ++
+      [.literal ",".toUTF8] ++ b.flatMap hereStringPart ++
+      rest.flatMap (fun ps => .literal ",".toUTF8 :: ps.flatMap hereStringPart) ++
+      [.literal "}".toUTF8]
+  | .sequence a b step =>
+    [.literal "{".toUTF8, .literal a, .literal "..".toUTF8, .literal b] ++
+      (match step with | some c => [.literal "..".toUTF8, .literal c] | none => []) ++
+      [.literal "}".toUTF8]
+  | .extglob op ⟨first, rest⟩ =>
+    .literal ((globMark op ++ "(").toUTF8) :: first.flatMap hereStringPart ++
+      rest.flatMap (fun ps => .literal "|".toUTF8 :: ps.flatMap hereStringPart) ++
+      [.literal ")".toUTF8]
+  | p => [p]
+termination_by p => sizeOf p
+decreasing_by
+  all_goals decreasing_tactic
+  all_goals
+    have : sizeOf ps < sizeOf rest := List.sizeOf_lt_of_mem (by assumption)
+    omega
+
+/-- Here-strings undergo neither word splitting nor filename expansion.
+Append one newline even if the result is empty or already ends in one. -/
 def hereStringBytes (env : Env) (w : Word) : Option (List UInt8) :=
-  if w.parts.any unquotedParamPart then none
-  else (expandParts env w.parts).map (· ++ [10])
+  (expandParts env (w.parts.flatMap hereStringPart)).map (· ++ [10])
 
 theorem hereBodyBytes_literal (env : Env) (b : ByteArray) :
     hereBodyBytes env
@@ -58,24 +86,75 @@ theorem hereBodyBytes_glob_none (env : Env) :
       none := by
   simp [hereBodyBytes, expandParts, expandPart]
 
+/-- The ordinary static expansion, when available, is sufficient.
+In particular there is no extra premise about unquoted parameters. -/
+theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
+    (h : staticWord? env w = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
+  suffices ∀ ps : List WordPart, ∀ v, expandParts env ps = some v →
+      expandParts env (ps.flatMap hereStringPart) = some v by
+    rw [hereStringBytes, this w.parts bs h, Option.map_some]
+  intro ps
+  induction ps with
+  | nil => exact fun _ h => h
+  | cons p ps ih =>
+    intro v hv
+    cases hp : expandPart env p with
+    | none => simp [expandParts, hp] at hv
+    | some b =>
+      have keep : hereStringPart p = [p] := by
+        cases p <;> simp [expandPart, hereStringPart] at hp ⊢
+      cases hs : expandParts env ps with
+      | none => simp [expandParts, hp, hs] at hv
+      | some rest =>
+        simp only [expandParts, hp, hs, Option.some.injEq] at hv
+        rw [List.flatMap_cons, keep, ← hv]
+        exact expandParts_cons hp (ih rest hs)
+
+/-- Quoting one parameter node in any surrounding list of parts
+preserves both the resulting bytes and failure. -/
+theorem hereStringBytes_quote_param (env : Env) (s t : Span)
+    (xs ys : List WordPart) (e : Expansion (List WordPart)) :
+    hereStringBytes env ⟨s, xs ++ .parameter e :: ys⟩ =
+    hereStringBytes env ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩ := by
+  have quoted (p : WordPart) : expandPart env (.doubleQuoted [p]) = expandPart env p := by
+    rw [expandPart, expandParts, expandParts_nil]
+    cases expandPart env p <;> simp
+  have go (ps qs : List WordPart) :
+      expandParts env (ps ++ .parameter e :: qs) =
+      expandParts env (ps ++ .doubleQuoted [.parameter e] :: qs) := by
+    induction ps with
+    | nil => simp only [List.nil_append, expandParts, quoted]
+    | cons a ps ih => simp only [List.cons_append, expandParts, ih]
+  simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
+    List.singleton_append, go]
+
 theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =
       some (s.toUTF8.toList ++ [10]) := by
-  simp [hereStringBytes, expandParts, expandPart, unquotedParamPart]
+  apply hereStringBytes_of_static
+  exact staticWord?_literal env s.toUTF8
 
-/-- An unquoted parameter in a here-string has no statically known
-bytes. -/
-theorem hereStringBytes_unquotedParam_none (env : Env) :
-    hereStringBytes env
-      ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩ = none := rfl
+/-- An unquoted scalar contributes its entire value. A missing variable
+contributes no bytes, so the final newline is still present. -/
+theorem hereStringBytes_bare (env : Env) (name : String) (s : Span) :
+    hereStringBytes env ⟨s, [.parameter (.bare (.variable name.toUTF8 none))]⟩ =
+      some (((Env.lookup env name).getD "").toUTF8.toList ++ [10]) := by
+  apply hereStringBytes_of_static
+  have decode : String.fromUTF8? name.toByteArray = some name := by
+    rw [String.fromUTF8?, dite_eq_left name.isValidUTF8]
+    rfl
+  cases h : Env.lookup env name <;>
+    simp [staticWord?, expandParts, expandPart, expandParam, decode, h]
 
 theorem hereStringBytes_quotedParam (val : String) :
     hereStringBytes [("X", val)]
       ⟨⟨0, 0⟩,
         [.doubleQuoted [.parameter (.bare (.variable "X".toUTF8 none))]]⟩ =
       some (val.toUTF8.toList ++ [10]) := by
-  have hX : String.fromUTF8? "X".toByteArray = some "X" := by decide
-  simp [hereStringBytes, expandParts, expandPart, expandParam, Env.lookup, hX,
-    unquotedParamPart]
+  have h := hereStringBytes_quote_param [("X", val)] ⟨0, 0⟩ ⟨0, 0⟩ [] []
+    (.bare (.variable "X".toUTF8 none))
+  simp only [List.nil_append] at h
+  rw [← h, hereStringBytes_bare]
+  simp [Env.lookup]
 
 end BashLean.Semantics
