@@ -7,7 +7,8 @@ abbrev Parts := List WordPart
 abbrev ReadList := List String → Bool → P CommandList
 
 inductive Mode where
-  | normal | hereString | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | delimiter | regex | testPattern | pattern | bracket | brace
+  | normal | hereString | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | defaultWord
+  | delimiter | regex | testPattern | pattern | bracket | brace
   deriving BEq
 
 abbrev ReadParts := Mode → String → P Parts
@@ -72,7 +73,7 @@ def parameterOp (read : ReadParts) : P (Except SubstitutionError (ParamOp Parts)
     let op := match c with
       | '-' => DefaultOp.useDefault | '+' => .useAlternate
       | '=' => .assignDefault | _ => .errorIfUnset
-    return .ok (.defaulting op colon (← read .operand "}"))
+    return .ok (.defaulting op colon (← read .defaultWord "}"))
   if colon then
     let offset ← read .arithmetic ":}"
     let len ← if ← eat ":" then some <$> read .arithmetic "}" else pure none
@@ -331,18 +332,36 @@ private def hereTilde? (m : Mode) : P (Option WordPart) := do
       stem := stem.push t.char.toNat.toUInt8
       t := t.nextJoined
     else break
-  if "/:".contains t.char || (m != .pattern && boundary t && !t.processStart) then
+  let wordEnd := if m == .operand then t.char == '}'
+    else m != .pattern && boundary t && !t.processStart
+  if "/:".contains t.char || wordEnd then
     set t
     return some (.tilde stem)
   return none
 
-private def readPartsIn (parse : ReadList) : Nat → Bool → ReadParts
+/-- A default operand inherits the outer quotes. In POSIX mode a
+colon introduces another prefix in the here-string itself but not
+in a default operand. Braces and patterns remain in the same word. -/
+private inductive TildeContext where
+  | ordinary | hereString | defaultWord | quoted
+  deriving BEq
+
+private def tildeContext (parent : TildeContext) (m : Mode) : TildeContext :=
+  if m == .hereString then .hereString
+  else if parent == .ordinary then .ordinary
+  else if m == .quoted then .quoted
+  else if m == .defaultWord && parent != .quoted then .defaultWord
+  else if m == .defaultWord || m == .brace || m == .pattern || m == .bracket then parent
+  else .ordinary
+
+private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
   | 0 => fun _ _ _ => depthError
   | fuel + 1 => fun inside m stops => do
-    let inString := m == .hereString || (inside && (m == .pattern || m == .bracket || m == .brace))
-    let mut tildeStart := m == .hereString
-    let m := if m == .hereString then .normal else m
-    let read := readPartsIn parse fuel inString
+    let ctx := tildeContext inside m
+    let mut tildeStart := m == .hereString || (m == .defaultWord && ctx == .defaultWord)
+    let afterColon := ctx == .hereString || (ctx == .defaultWord && !(← get).ctx.posix)
+    let m := if m == .hereString then .normal else if m == .defaultWord then .operand else m
+    let read := readPartsIn parse fuel ctx
     let mut ps : Array WordPart := #[]
     let mut start ← position
     let initial := start
@@ -365,8 +384,8 @@ private def readPartsIn (parse : ReadList) : Nat → Bool → ReadParts
       if (m == .arithmetic || m == .regex) && s.char == ')' then depth := depth - 1
       if m == .arithmetic && stops == "]" && s.char == '[' then depth := depth + 1
       if m == .arithmetic && stops == "]" && s.char == ']' then depth := depth - 1
-      let part ← if inString && tildeStart && s.char == '~' then hereTilde? m
-        else part? parse read m (!inString && ps.isEmpty && start == s.pos)
+      let part ← if tildeStart && s.char == '~' then hereTilde? m
+        else part? parse read m (ctx == .ordinary && ps.isEmpty && start == s.pos)
       if let some part := part then
         -- Quoted, escaped and expanded colons cannot start a new prefix.
         tildeStart := match part with | .continuation => tildeStart | _ => false
@@ -374,13 +393,13 @@ private def readPartsIn (parse : ReadList) : Nat → Bool → ReadParts
         ps := ps.push part
         start ← position
       else
-        tildeStart := s.char == ':'
+        tildeStart := afterColon && s.char == ':'
         advance
     if start < (← position) then ps := ps.push (.literal (← bytesFrom start))
     return ps.toList
 
 def readParts (parse : ReadList) (fuel : Nat) : ReadParts :=
-  readPartsIn parse fuel false
+  readPartsIn parse fuel .ordinary
 
 def word (read : ReadParts) (mode : Mode := .normal) (stops : String := "")
     (allowEmpty := false) : P Word := do

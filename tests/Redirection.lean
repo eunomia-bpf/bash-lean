@@ -391,6 +391,24 @@ def checkHere (src : String) (env : Env) (fd : Fd) (expected : String) : Test :=
   let .hereString w := r.op | return false
   return hereStringBytes [("HOME", "/h")] w == some "x:/h/dir\n".toUTF8.toList
 
+-- Check the parsed operand independently of default branch selection.
+-- The ordinary parameter expander decides which operand to evaluate.
+def defaultParts (src : String) (posix : Bool) : Option (List WordPart) := do
+  let .parsed script _ := parseScript { posix } src.toUTF8 | none
+  let [⟨_, cmd⟩] := script.body.commands | none
+  let [r] := cmd.immediateRedirections | none
+  let .hereString w := r.op | none
+  let ps := match w.parts with | [.doubleQuoted q] => q | ps => ps
+  let [.parameter (.braced _ _ (.defaulting _ _ operand))] := ps | none
+  return operand
+
+#guard Id.run do
+  let src := "cmd <<<${U-a:~}"
+  let some [.literal a, .tilde stem] := defaultParts src false | return false
+  let some [.literal b] := defaultParts src true | return false
+  let some [.literal c] := defaultParts "cmd <<<\"${U-~}\"" false | return false
+  return a == "a:".toUTF8 && stem.isEmpty && b == "a:~".toUTF8 && c == "~".toUTF8
+
 -- The shell can consult a user database if HOME is unset.
 #guard passes do
   let some [r] := firstRedirs "cmd <<<$X:~" | failure

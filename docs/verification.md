@@ -61,6 +61,10 @@ newline. Given a HOME binding, `hereStringBytes_home` replaces a home
 prefix with that literal value in arbitrary surrounding parts.
 `~+` and `~-` use PWD and OLDPWD. Resolving user names, a missing
 HOME or directory stack indices requires state outside this model.
+Inside an unquoted default operand such as `${U-a:~}`, Bash 5.2.37
+recognizes the prefix after the colon in ordinary mode only. The
+parser marks it accordingly. The parameter expander still determines
+whether that operand is selected and which operators it supports.
 
 These results use ordinary scalar bindings from `Env`. The static
 expander counts Unicode code points for `${#X}`. For `X=λ中` that gives

@@ -40,17 +40,35 @@ private def globMark : GlobOp → String
   | .exactlyOne => "@"
   | .except => "!"
 
+private def tildeValue (env : Env) (stem : ByteArray) : WordPart :=
+  if stem.isEmpty then
+    match Env.lookup env "HOME" with
+    | some home => .literal home.toUTF8
+    | none => .tilde stem
+  else if stem == "+".toUTF8 then .literal ((Env.lookup env "PWD").getD "~+").toUTF8
+  else if stem == "-".toUTF8 then .literal ((Env.lookup env "OLDPWD").getD "~-").toUTF8
+  else .tilde stem
+
+/-- Resolve marked prefixes inside default operands. Leave selection of
+the operand and all dynamic failures to the ordinary parameter expander. -/
+private def resolveTildes (env : Env) : WordPart → WordPart
+  | .tilde stem => tildeValue env stem
+  | .parameter (.braced i p (.defaulting op colon ps)) =>
+    .parameter (.braced i p (.defaulting op colon (ps.map (resolveTildes env))))
+  | .doubleQuoted ps => .doubleQuoted (ps.map (resolveTildes env))
+  | .localized ps => .localized (ps.map (resolveTildes env))
+  | p => p
+termination_by p => sizeOf p
+decreasing_by all_goals decreasing_tactic
+
+/-- A skipped default may itself contain a dynamic operand. Keep that
+successful expansion intact without inspecting its operand. -/
+private def prepareHerePart (env : Env) (p : WordPart) : WordPart :=
+  if (expandPart env p).isSome then p else resolveTildes env p
+
 /-- In a here-string the pattern and brace punctuation is data. Retain
 the enclosed word parts for parameter expansion and quote removal. -/
 def hereStringPart (env : Env) : WordPart → List WordPart
-  | .tilde stem =>
-    if stem.isEmpty then
-      match Env.lookup env "HOME" with
-      | some home => [.literal home.toUTF8]
-      | none => [.tilde stem]
-    else if stem == "+".toUTF8 then [.literal ((Env.lookup env "PWD").getD "~+").toUTF8]
-    else if stem == "-".toUTF8 then [.literal ((Env.lookup env "OLDPWD").getD "~-").toUTF8]
-    else [.tilde stem]
   | .star => [.literal "*".toUTF8]
   | .question => [.literal "?".toUTF8]
   | .bracket ps => .literal "[".toUTF8 :: ps.flatMap (hereStringPart env) ++ [.literal "]".toUTF8]
@@ -67,7 +85,7 @@ def hereStringPart (env : Env) : WordPart → List WordPart
     .literal ((globMark op ++ "(").toUTF8) :: first.flatMap (hereStringPart env) ++
       rest.flatMap (fun ps => .literal "|".toUTF8 :: ps.flatMap (hereStringPart env)) ++
       [.literal ")".toUTF8]
-  | p => [p]
+  | p => [prepareHerePart env p]
 termination_by p => sizeOf p
 decreasing_by
   all_goals decreasing_tactic
@@ -113,7 +131,8 @@ theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
     | none => simp [expandParts, hp] at hv
     | some b =>
       have keep : hereStringPart env p = [p] := by
-        cases p <;> simp [expandPart, hereStringPart] at hp ⊢
+        have same : prepareHerePart env p = p := by simp [prepareHerePart, hp]
+        cases p <;> simp [expandPart, hereStringPart, same] at hp ⊢
       cases hs : expandParts env ps with
       | none => simp [expandParts, hp, hs] at hv
       | some rest =>
@@ -128,7 +147,9 @@ theorem hereStringBytes_home (env : Env) (s : Span) (xs ys : List WordPart)
     hereStringBytes env ⟨s, xs ++ .tilde ByteArray.empty :: ys⟩ =
     hereStringBytes env ⟨s, xs ++ .literal home.toUTF8 :: ys⟩ := by
   have e : ByteArray.empty.isEmpty = true := rfl
-  simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart, e, h, ↓reduceIte]
+  simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
+    prepareHerePart, expandPart, Option.isSome_none, Option.isSome_some, resolveTildes,
+    tildeValue, e, h, ↓reduceIte, Bool.false_eq_true]
 
 /-- Quoting one parameter node in any surrounding list of parts
 preserves both the resulting bytes and failure. -/
@@ -139,14 +160,19 @@ theorem hereStringBytes_quote_param (env : Env) (s t : Span)
   have quoted (p : WordPart) : expandPart env (.doubleQuoted [p]) = expandPart env p := by
     rw [expandPart, expandParts, expandParts_nil]
     cases expandPart env p <;> simp
-  have go (ps qs : List WordPart) :
-      expandParts env (ps ++ .parameter e :: qs) =
-      expandParts env (ps ++ .doubleQuoted [.parameter e] :: qs) := by
+  have prep (p : WordPart) :
+      prepareHerePart env (.doubleQuoted [p]) = .doubleQuoted [prepareHerePart env p] := by
+    simp only [prepareHerePart, quoted]
+    cases expandPart env p <;> simp [resolveTildes]
+  have go (p : WordPart) (ps qs : List WordPart) :
+      expandParts env (ps ++ p :: qs) =
+      expandParts env (ps ++ .doubleQuoted [p] :: qs) := by
     induction ps with
     | nil => simp only [List.nil_append, expandParts, quoted]
     | cons a ps ih => simp only [List.cons_append, expandParts, ih]
   simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
-    List.singleton_append, go]
+    List.singleton_append, prep]
+  rw [go (prepareHerePart env (.parameter e))]
 
 theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =
