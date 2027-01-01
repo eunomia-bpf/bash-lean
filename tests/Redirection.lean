@@ -110,7 +110,7 @@ def hereBytes (src : String) : Option (List UInt8) := do
 #guard staticWord? [("V", "x")] (dfltWord .assignDefault false [.literal "dflt".toUTF8]) == none
 #guard staticWord? [] (dfltWord .errorIfUnset true [.literal "boom".toUTF8]) == none
 #guard staticWord? [("V", "x")] (dfltWord .errorIfUnset false [.literal "boom".toUTF8]) == none
--- Non-variable parameters and indirect expansions stay rejected.
+-- Non-variable parameters stay rejected; an unset indirect referrer is rejected too.
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
     (.defaulting .useDefault true [.literal "dflt".toUTF8]))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "V".toUTF8 none)
@@ -121,6 +121,65 @@ def hereBytes (src : String) : Option (List UInt8) := do
 #guard staticWord? [] ⟨⟨0, 0⟩, [.doubleQuoted [.literal "x".toUTF8,
   .parameter (.bare (.variable "V".toUTF8 none))]]⟩ == some "x".toUTF8.toList
 
+/-- A `${!REF…}` indirect word. -/
+def indirectWord (op : ParamOp (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "REF".toUTF8 none) op)]⟩
+
+-- Indirect: one level of resolution, through the direct expanders.
+#guard staticWord? [("REF", "X"), ("X", "hello")] (indirectWord .value) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indirectWord .value) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello"), ("REF2", "REF")]
+    (indirectWord .value) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "REF"), ("REF2", "REF")] ⟨⟨0, 0⟩, [.parameter (.braced true
+    (.variable "REF2".toUTF8 none) .value)]⟩ == some "REF".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "héllo")] (indirectWord .length) == some "5".toUTF8.toList
+#guard staticWord? [("REF", "X")] (indirectWord .length) == some "0".toUTF8.toList
+#guard staticWord? [] (indirectWord .value) == none
+#guard staticWord? [("REF", "")] (indirectWord .value) == none
+#guard staticWord? [("REF", "1X")] (indirectWord .value) == none
+#guard staticWord? [("REF", "X Y"), ("X", "hello")] (indirectWord .value) == none
+#guard staticWord? [("REF", "_X"), ("_X", "hi")] (indirectWord .value) == some "hi".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.defaulting .useDefault true [.literal "dflt".toUTF8])) == some "hello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "")]
+    (indirectWord (.defaulting .useDefault true [.literal "dflt".toUTF8])) == some "dflt".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "")]
+    (indirectWord (.defaulting .useDefault false [.literal "dflt".toUTF8])) == some []
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.defaulting .useDefault true [.literal "dflt".toUTF8])) == some "dflt".toUTF8.toList
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.defaulting .useAlternate true [.literal "alt".toUTF8])) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.defaulting .useAlternate true [.literal "alt".toUTF8])) == some "alt".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "")]
+    (indirectWord (.defaulting .useAlternate true [.literal "alt".toUTF8])) == some []
+#guard staticWord? [("REF", "X"), ("X", "")]
+    (indirectWord (.defaulting .useAlternate false [.literal "alt".toUTF8])) == some "alt".toUTF8.toList
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.defaulting .assignDefault true [.literal "dflt".toUTF8])) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.defaulting .errorIfUnset true [.literal "boom".toUTF8])) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.remove .start false [.literal "h".toUTF8])) == some "ello".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.remove .finish true [.literal "lo".toUTF8])) == some "hel".toUTF8.toList
+#guard staticWord? [("REF", "X")]
+    (indirectWord (.remove .start false [.literal "h".toUTF8])) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.replace .first [.literal "l".toUTF8] (some [.literal "L".toUTF8]))) ==
+      some "heLlo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.replace .all [.literal "l".toUTF8] (some [.literal "L".toUTF8]))) ==
+      some "heLLo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.replace .first [.literal "l".toUTF8] none)) == some "helo".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.replace .first [.star] (some [.literal "L".toUTF8]))) == none
+-- Indirect substring and case conversion stay rejected until their slices.
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "1".toUTF8] none)) == none
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.changeCase true false none)) == none
 /-- A `${X:offset}` / `${X:offset:length}` word. -/
 def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
@@ -245,6 +304,14 @@ def lastWord (src : String) : Option Word := Id.run do
 
 def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt8) :=
   (lastWord src).bind (staticWord? env)
+
+-- Parsed indirect forms agree with the hand-built words.
+#guard patExpand "cmd ${!REF}" [("REF", "X"), ("X", "hello")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${!REF}" [("REF", "X")] == some []
+#guard patExpand "cmd ${!REF}" [] == none
+#guard patExpand "cmd ${!REF#h}" [("REF", "X"), ("X", "hello")] == some "ello".toUTF8.toList
+#guard patExpand "cmd ${!REF:-dflt}" [("REF", "X")] == some "dflt".toUTF8.toList
+
 
 -- Pattern removal: shortest and longest literal prefix / suffix.
 #guard staticWord? [("X", "hello")] (removeWord .start false [.literal "h".toUTF8]) == some "ello".toUTF8.toList

@@ -319,5 +319,59 @@ class WordExpansionSubstring(unittest.TestCase):
                 self.assertEqual(bash_substring(value, offset, length), expected)
 
 
+
+
+# (referrer value, target state, expression, expected)
+# The Lean side is the ``indirectWord`` / parsed ``${!REF…}`` ``#guard``
+# suite in tests/Redirection.lean. ``target`` is ``None`` (target unset),
+# ``""`` (empty) or a value. An error (nonzero exit) is recorded as
+# ``None``: the Lean guards assert ``none`` for invalid referrer values.
+INDIRECT_CASES = [
+    ("X", "hello", "${!REF}", "hello"),
+    ("X", None, "${!REF}", ""),
+    ("X", "", "${!REF}", ""),
+    ("X", "hello", "${!REF#h}", "ello"),
+    ("X", "hello", "${!REF%o}", "hell"),
+    ("X", "hello", "${!REF/l/L}", "heLlo"),
+    ("X", "hello", "${!REF//l/L}", "heLLo"),
+    ("X", "hello", "${!REF/l/}", "helo"),
+    ("X", "hello", "${!REF:-dflt}", "hello"),
+    ("X", "", "${!REF:-dflt}", "dflt"),
+    ("X", "", "${!REF-dflt}", ""),
+    ("X", None, "${!REF:-dflt}", "dflt"),
+    ("X", "hello", "${!REF:+alt}", "alt"),
+    ("X", "", "${!REF:+alt}", ""),
+    ("X", "", "${!REF+alt}", "alt"),
+    ("X", None, "${!REF+alt}", ""),
+    ("X", "hello", "${!REF#z}", "hello"),
+    ("_X", "hi", "${!REF}", "hi"),
+    ("", "hello", "${!REF}", None),
+    ("1X", "hello", "${!REF}", None),
+    ("X Y", "hello", "${!REF}", None),
+    # ${!REF} with REF="X[0]" reads X[0], the array element (unset here
+    # means empty); arrays are not modelled, so the Lean side rejects it.
+    ("X[0]", None, "${!REF}", ""),
+]
+
+
+def bash_indirect(referrer, target, expr):
+    prefix = f"REF={referrer!r}\n"
+    prefix += "unset X\n" if target is None else f"X={target!r}\n"
+    prefix += "_X=hi\n"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    return None if proc.returncode != 0 else proc.stdout
+
+
+class WordExpansionIndirect(unittest.TestCase):
+    def test_indirect_matches_lean_guards(self):
+        for referrer, target, expr, expected in INDIRECT_CASES:
+            with self.subTest(referrer=referrer, target=target, expr=expr):
+                self.assertEqual(bash_indirect(referrer, target, expr), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
