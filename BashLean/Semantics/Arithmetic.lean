@@ -302,9 +302,11 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
     | none => none
 
 /-- Evaluate a variable's text recursively, bounded by fuel. Unset,
-empty and unparseable values evaluate to `0`, as in Bash. -/
+empty and unparseable values evaluate to `0`, as in Bash. Running out
+of fuel rejects with `none`, so a self-referential variable errors
+instead of reading as `0`. -/
 def evalVarText : Nat → Env → String → Option (Int × Env)
-  | 0, env, _ => some (0, env)
+  | 0, _, _ => none
   | fuel + 1, env, text =>
     match parseArith text with
     | none => none

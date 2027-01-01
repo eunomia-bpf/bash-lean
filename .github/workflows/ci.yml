@@ -31,6 +31,8 @@ jobs:
         run: lake env lean tests/Parser.lean
       - name: Redirection and pipeline setup
         run: lake env lean tests/Redirection.lean
+      - name: Arithmetic expansion
+        run: lake env lean tests/Arithmetic.lean
       - name: Parser CLI and binary frames
         run: python3 tests/parser/test_cli.py
       - name: Proof escapes check

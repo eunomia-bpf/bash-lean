@@ -67,10 +67,29 @@ def twoOps : List String :=
 def oneOps : List String :=
   ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ","]
 
+/-- Skip spaces; `true` when the first non-space character is a digit. -/
+def startsWithDigit : List Char → Bool
+  | [] => false
+  | c :: rest => if isSpaceC c then startsWithDigit rest else isDigitC c
+
+/-- Skip spaces; `true` when the first non-space characters are a
+run of `+`/`-` signs followed by a digit (`x++ ++1` is `x++ + +1`,
+`x+++++1` is `x++ + + + 1`). -/
+def pairThenDigit : List Char → Bool
+  | c :: rest =>
+    if isSpaceC c then pairThenDigit rest
+    else if c == '+' || c == '-' then pairThenDigit rest || startsWithDigit rest
+    else false
+  | _ => false
+
 mutual
 /-- Lex a list of characters into tokens. Numbers run over digits
 and letters (`0xFF`, `16#ff`, `2#1010`); names over letters, digits
-and `_`. Any other character must start a known operator. -/
+and `_`. Any other character must start a known operator. After an
+operand, a run of `+`/`-` characters splits into single signs: Bash
+lexes `++`/`--` only where a unary operator can follow, so `1--1` is
+`1 - -1` and `1---x` is `1 - --x`, while `++x` after a binary
+operator still binds to the name. -/
 def tokenizeChars : List Char → Option (List Tok)
   | [] => some []
   | c :: rest =>
@@ -84,6 +103,11 @@ def tokenizeChars : List Char → Option (List Tok)
       | d :: e :: rest' =>
         if ["<<=", ">>="].contains (String.ofList [c, d, e]) then
           (tokenizeChars rest').map fun ts => .op (String.ofList [c, d, e]) :: ts
+        else if (c == '+' && d == '+' && e == '+') || (c == '-' && d == '-' && e == '-') then
+          -- A run of three or more identical signs groups its pairs
+          -- from the right: `---y` is `- --y` and `----y` is
+          -- `- - --y`, so emit one single sign and re-lex the rest.
+          (tokenizeChars (d :: e :: rest')).map fun ts => .op (c.toString) :: ts
         else if twoOps.contains (String.ofList [c, d]) then
           (tokenizeChars (e :: rest')).map fun ts => .op (String.ofList [c, d]) :: ts
         else if oneOps.contains (c.toString) then
@@ -98,27 +122,117 @@ def tokenizeChars : List Char → Option (List Tok)
       | [] =>
         if oneOps.contains (c.toString) then some [.op (c.toString)] else none
 
-/-- Accumulate a number token, then continue lexing. -/
+/-- Accumulate a number token, then continue lexing. The trailing
+`+`/`-` run is lexed as single signs, so `1--1` and `1---x` split
+into binary and unary signs rather than a `++`/`--` operator. -/
 def scanNum : List Char → List Char → Option (List Tok)
   | acc, [] => some [.num (String.ofList acc)]
   | acc, c :: rest =>
-    if isAlnumC c || c == '#' then scanNum (acc ++ [c]) rest
+    if isAlnumC c || c == '#' || c == '@' || c == '_' then scanNum (acc ++ [c]) rest
+    else if c == '+' || c == '-' then
+      (tokenizeSigns (c :: rest)).map fun ts => .num (String.ofList acc) :: ts
     else (tokenizeChars (c :: rest)).map fun ts => .num (String.ofList acc) :: ts
 
-/-- Accumulate a name token, then continue lexing. -/
+/-- Lex a run of `+`/`-` characters (and the space between them) as
+single-sign tokens, then hand the rest to `tokenizeChars`. Bash splits
+the run greedily into binary and unary signs; a `++`/`--` token is
+never produced here, so a following name is not incremented. -/
+def tokenizeSigns : List Char → Option (List Tok)
+  | [] => some []
+  | c :: rest =>
+    if isSpaceC c then
+      tokenizeSigns rest
+    else if c == '+' || c == '-' then
+      (tokenizeSigns rest).map fun ts => .op (c.toString) :: ts
+    else
+      tokenizeChars (c :: rest)
+
+/-- Accumulate a name token, then continue lexing. A following `++`
+or `--` stays a single operator token for the postfix forms, and a
+following `+=`/`-=`/`*=`/`/=`/`%=`/`&=`/`^=`/`|=` stays a compound
+assignment token. Any other `+`/`-` run is lexed as single signs, so
+`x++1` is `x++` followed by `1`, `x++ +1` is `x++ + 1`, and `x+=2`
+is `x` `+=` `2`. -/
 def scanName : List Char → List Char → Option (List Tok)
   | acc, [] => some [.name (String.ofList acc)]
-  | acc, c :: rest =>
-    if isAlnumC c then scanName (acc ++ [c]) rest
-    else (tokenizeChars (c :: rest)).map fun ts => .name (String.ofList acc) :: ts
+  | acc, c :: d :: e :: f :: tail =>
+    if isAlnumC c then scanName (acc ++ [c]) (d :: e :: f :: tail)
+    else if (c == '+' && d == '+') || (c == '-' && d == '-') then
+      -- The first pair is the postfix. A further run of signs is
+      -- lexed as single signs when a number follows it
+      -- (`x+++++1` is `x++ + + + 1`, `x++ ++1` is `x++ + + 1`).
+      -- Before a name, exactly one further pair is an error
+      -- (`x++++x`), while three or more further signs are a single
+      -- sign followed by a prefix pair (`x+++++x` is `x++ + ++x`).
+      if pairThenDigit (e :: f :: tail) then
+        (tokenizeSigns (e :: f :: tail)).map
+          fun ts => .name (String.ofList acc) :: .op (String.ofList [c, d]) :: ts
+      else if (e == '+' || e == '-') && !(f == '+' || f == '-') then
+        (tokenizeChars (f :: tail)).map
+          fun ts => .name (String.ofList acc) :: .op (String.ofList [c, d]) :: .op (e.toString) :: ts
+      else if (e == '+' || e == '-') && (f == '+' || f == '-') &&
+          match tail with
+          | [] => true
+          | h :: _ => isAlphaC h || isSpaceC h then
+        none
+      else if (e == '+' || e == '-') && (f == '+' || f == '-') then
+        -- Three or more further signs: one single sign, then the
+        -- rest (`x+++++x` is `x++ + ++x`).
+        (tokenizeChars (f :: tail)).map
+          fun ts => .name (String.ofList acc) :: .op (String.ofList [c, d]) :: .op (e.toString) :: ts
+      else (tokenizeChars (c :: d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else if ((c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+        c == '&' || c == '^' || c == '|') && d == '=') then
+      (tokenizeChars (c :: d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else if c == '+' || c == '-' then
+      (tokenizeSigns (c :: d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else (tokenizeChars (c :: d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: ts
+  | acc, c :: d :: e :: tail =>
+    if isAlnumC c then scanName (acc ++ [c]) (d :: e :: tail)
+    else if (c == '+' && d == '+') || (c == '-' && d == '-') then
+      (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else if ((c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+        c == '&' || c == '^' || c == '|') && d == '=') then
+      (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else if c == '+' || c == '-' then
+      (tokenizeSigns (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
+  | acc, c :: d :: tail =>
+    if isAlnumC c then scanName (acc ++ [c]) (d :: tail)
+    else if (c == '+' && d == '+') || (c == '-' && d == '-') then
+      -- A pair directly before a number splits into two signs:
+      -- `x++ ++1` is `x++ + +1`, and so is `x++ ++ 1` (spaces do
+      -- not change which token the pair is).
+      if pairThenDigit tail then
+        (tokenizeSigns tail).map
+          fun ts => .name (String.ofList acc) :: .op (String.ofList [c, d]) :: ts
+      else (tokenizeChars (c :: d :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else if ((c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+        c == '&' || c == '^' || c == '|') && d == '=') then
+      (tokenizeChars (c :: d :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else if c == '+' || c == '-' then
+      (tokenizeSigns (c :: d :: tail)).map fun ts => .name (String.ofList acc) :: ts
+    else (tokenizeChars (c :: d :: tail)).map fun ts => .name (String.ofList acc) :: ts
+  | acc, [c] =>
+    if isAlnumC c then some [.name (String.ofList (acc ++ [c]))]
+    else if c == '+' || c == '-' then
+      (tokenizeSigns [c]).map fun ts => .name (String.ofList acc) :: ts
+    else (tokenizeChars [c]).map fun ts => .name (String.ofList acc) :: ts
 
 end
 
-/-- Value of one base-`base` digit, or `none` for a non-digit. -/
-def digitValue (c : Char) : Option Int :=
+/-- Value of one base-`base` digit, or `none` for a non-digit.
+Decimal digits are 0-9, lowercase letters 10-35, and uppercase
+letters 10-35 in bases up to 36 but 36-61 above base 36, as in Bash.
+`@` and `_` are the digits 62 and 63. Digits at or above the base are
+rejected by `digitValueList`. -/
+def digitValue (base : Nat) (c : Char) : Option Int :=
   if '0' ≤ c && c ≤ '9' then some (c.toNat - 48)
   else if 'a' ≤ c && c ≤ 'z' then some (c.toNat - 87)
-  else if 'A' ≤ c && c ≤ 'Z' then some (c.toNat - 55)
+  else if 'A' ≤ c && c ≤ 'Z' then
+    some (if base ≤ 36 then c.toNat - 55 else c.toNat - 29)
+  else if c == '@' then some 62
+  else if c == '_' then some 63
   else none
 
 /-- Accumulate a digit string left to right in `base`, rejecting
@@ -126,7 +240,7 @@ digits at or above the base. -/
 def digitValueList : Nat → Int → List Char → Option Int
   | _, acc, [] => some acc
   | base, acc, c :: rest =>
-    match digitValue c with
+    match digitValue base c with
     | some d => if d < base then digitValueList base (acc * base + d) rest else none
     | none => none
 
@@ -304,6 +418,11 @@ where
               | some (rhs, st2) => go fuel (mk lhs rhs) st2
               | none => none
           | none => some (lhs, st)
+        else if o = "++" || o = "--" then
+          -- A `++`/`--` directly after an operand is not an operator:
+          -- Bash splits it into two signs (`x++ ++ 1` is `x++ + +1`),
+          -- so a `++` token here is a lexing artifact, not a postfix.
+          none
         else some (lhs, st)
       | _ => some (lhs, st)
 

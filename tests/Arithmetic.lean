@@ -183,6 +183,51 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard evalArithTextString [] "1 + 2" = some ("3", [])
 #guard evalArithTextString [] "x=41+1" = some ("42", [("x", "42")])
 
+-- Bases above 36: uppercase letters are digits 36-61, lowercase
+-- stay 10-35, and `@`/`_` are 62/63.
+#guard evalArithText [] "62#A" = some (36, [])
+#guard evalArithText [] "62#Z" = some (61, [])
+#guard evalArithText [] "37#Z" = none
+#guard evalArithText [] "37#A" = some (36, [])
+#guard evalArithText [] "63#@" = some (62, [])
+#guard evalArithText [] "64#_" = some (63, [])
+#guard evalArithText [] "62#@" = none
+#guard evalArithText [] "62#AA" = some (2268, [])
+#guard parseNumber "64#@" = some 62
+#guard parseNumber "64#_" = some 63
+#guard parseNumber "62#A" = some 36
+
+-- A variable whose text names itself does not recurse forever.
+#guard inEnv [("self", "self")] "self" = none
+
+-- Prefix sign runs group their pairs from the right.
+#guard inEnv [("y", "-3")] "---y" = some (4, [("y", "-4")])
+#guard inEnv [("y", "5")] "---y" = some (-4, [("y", "4")])
+#guard inEnv [("y", "5")] "----y" = some (4, [("y", "4")])
+#guard inEnv [("y", "5")] "++-y" = some (-5, [("y", "5")])
+#guard inEnv [("y", "5")] "--++y" = some (6, [("y", "6")])
+
+-- Sign runs after a number split into binary and unary signs.
+#guard inEnv [] "1--1" = some (2, [])
+#guard inEnv [] "1++1" = some (2, [])
+#guard inEnv [] "1---1" = some (0, [])
+
+-- A doubled postfix before a number splits into signs.
+#guard inEnv [("x", "5")] "x+++++0x1F" = some (36, [("x", "6")])
+#guard inEnv [("x", "5")] "x++++1" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x++ ++1" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x++ ++ 1" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x++ + ++x" = some (12, [("x", "7")])
+#guard inEnv [("x", "5")] "x++++" = none
+#guard inEnv [("x", "5")] "x+++" = none
+#guard inEnv [("x", "5")] "x++ ++ x" = none
+#guard inEnv [("x", "5")] "x++++x" = none
+
+-- Exponentiation wraps and survives huge exponents.
+#guard evalArithText [] "2 ** 63" = some (-9223372036854775808, [])
+#guard evalArithText [] "3 ** 41" = some (-420491770248316829, [])
+#guard evalArithText [] "2 ** 9223372036854775807" = some (0, [])
+
 -- Direct number and parse checks.
 #guard parseNumber "0x10" = some 16
 #guard parseNumber "08" = none

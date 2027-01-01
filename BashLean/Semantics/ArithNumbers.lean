@@ -28,6 +28,11 @@ Semantics, all generic (no per-command cases):
 
 The parser and evaluator report `none` on any input outside the
 grammar rather than approximating it.
+
+Intentionally unsupported, and reported as `none`: array elements
+such as `x[0]` (the grammar has plain names only), and the `let`
+builtin forms. Everything else in the operator grammar above is
+covered.
 -/
 
 namespace BashLean.Semantics
@@ -205,23 +210,23 @@ def shl (a n : Int) : Int := wrap64 (a * 2 ^ shiftCount n)
 /-- Arithmetic right shift: floor division by `2 ^ (count mod 64)`. -/
 def shr (a n : Int) : Int := wrap64 (a / 2 ^ shiftCount n)
 
-/-- Exponentiation by repeated multiplication. -/
-def powNat (base : Int) : Nat → Int
-  | 0 => 1
-  | e + 1 => base * powNat base e
+/-- Square-and-multiply loop: `base ^ exp` by repeated squaring,
+wrapping at every step. The fuel bounds the loop to 64 iterations
+(halving an exponent below `2^64` takes at most 64 steps), so a
+huge exponent finishes instead of recursing once per step. -/
+def powLoop : Int → Nat → Int → Int → Nat → Int
+  | _, 0, acc, _, _ => acc
+  | _, _, acc, _, 0 => acc
+  | base, e, acc, b, fuel + 1 =>
+    powLoop base (e / 2)
+      (if e % 2 = 1 then wrap64 (acc * b) else acc) (wrap64 (b * b)) fuel
 
-theorem powNat_eq (base : Int) (e : Nat) : powNat base e = base ^ e := by
-  induction e with
-  | zero => simp [powNat]
-  | succ e ih =>
-    show base * powNat base e = base ^ (e + 1)
-    rw [ih, Int.pow_succ]
-    exact Int.mul_comm _ _
+def powNat (base : Int) (exp : Nat) : Int := powLoop base exp 1 base 64
 
 /-- Exponentiation with a signed exponent: negative exponents are an
 error, represented by `none`. -/
 def powOpt (base exp : Int) : Option Int :=
-  if exp < 0 then none else some (wrap64 (powNat base exp.toNat))
+  if exp < 0 then none else some (powNat base exp.toNat)
 
 
 end BashLean.Semantics
