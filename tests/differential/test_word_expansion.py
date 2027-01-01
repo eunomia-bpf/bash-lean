@@ -120,6 +120,90 @@ class WordExpansionPatterns(unittest.TestCase):
         self.assertEqual(bash_pattern("hello", r'${X/\\l/L}'), "hello")
 
 
+# (environment assignments, expression, expected expansion)
+# The Lean side of this table is the ``caseWord`` / ``toggleWord`` /
+# ``patExpand`` case-conversion ``#guard`` suite in
+# tests/Redirection.lean. UNSET is unset explicitly so the result does
+# not depend on the ambient environment.
+CASE_CONVERSION_CASES = [
+    ({"X": "hello"}, "${X^^}", "HELLO"),
+    ({"X": "hello"}, "${X,,}", "hello"),
+    ({"X": "hello"}, "${X^}", "Hello"),
+    ({"X": "hello"}, "${X,}", "hello"),
+    ({"X": "hello"}, "${X~}", "Hello"),
+    ({"X": "hello"}, "${X~~}", "HELLO"),
+    ({"X": "hello"}, "${X^^[aeiou]}", "hEllO"),
+    ({"X": "hello"}, "${X,,[aeiou]}", "hello"),
+    ({"X": "hello"}, "${X^^*}", "HELLO"),
+    ({"X": "hello"}, "${X^^?}", "HELLO"),
+    ({"X": "hello"}, "${X^^[a-z]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[^a]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[!a]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[a-c]}", "hello"),
+    ({"X": "hello"}, "${X^^[^a-c]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[l]}", "heLLo"),
+    ({"X": "hello"}, "${X^^[^l]}", "HEllO"),
+    ({"X": "hello"}, "${X^^[!l]}", "HEllO"),
+    ({"X": "hello"}, "${X^^[l-o]}", "heLLO"),
+    ({"X": "aAbB1!x"}, "${X^^}", "AABB1!X"),
+    ({"X": "aAbB1!x"}, "${X,,}", "aabb1!x"),
+    ({"X": "aAbB1!x"}, "${X~~}", "AaBb1!X"),
+    ({"X": "aAbB1!x"}, "${X~~[a-z]}", "AABB1!X"),
+    ({"X": "aAbB1!x"}, "${X~~[A-Z]}", "aabb1!x"),
+    ({"X": "Hello World"}, "${X,,}", "hello world"),
+    ({"X": "Hello World"}, "${X~~}", "hELLO wORLD"),
+    ({"X": "Hello"}, "${X,,H}", "hello"),
+    ({"X": "hello"}, "${X^h}", "Hello"),
+    ({"X": "hello"}, "${X^l}", "hello"),
+    ({"X": "hello"}, "${X~l}", "hello"),
+    ({"X": "hello"}, "${X^^h}", "Hello"),
+    ({"X": "hello"}, r'${X^^"l"}', "heLLo"),
+    ({"X": "hello"}, "${X^^l}", "heLLo"),
+    ({"X": "hello"}, r'${X^^"h"}', "Hello"),
+    ({"X": "hello"}, r"${X^^\l}", "heLLo"),
+    ({"X": "hello", "P": "l"}, "${X^^$P}", "heLLo"),
+    ({"X": "hello", "P": "*"}, "${X^^$P}", "HELLO"),
+    ({"X": "hello", "P": "*"}, r'${X^^"$P"}', "hello"),
+    ({"X": "ab", "P": "a*"}, "${X^^$P}", "Ab"),
+    ({"X": ""}, "${X^^}", ""),
+    ({"X": "1"}, "${X^^}", "1"),
+    ({"X": "éèê"}, "${X^^}", "ÉÈÊ"),
+    ({"X": "éèê"}, "${X,,}", "éèê"),
+    ({"X": "éèê"}, "${X~~}", "ÉÈÊ"),
+    ({"X": "a]b-c"}, "${X^^[]a]}", "A]b-c"),
+    ({"X": "a]b-c"}, "${X^^[a-]}", "A]b-c"),
+    ({"X": "a]b-c"}, "${X^^[-a]}", "A]b-c"),
+    ({}, "${X^^}", ""),
+    ({}, "${X^}", ""),
+]
+
+
+def bash_case(env, expr):
+    assignments = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "unset X P UNSET\n" + assignments + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k not in ("X", "P", "UNSET")})
+    return proc.stdout
+
+
+class WordExpansionCaseConversion(unittest.TestCase):
+    def test_case_conversion_matches_lean_guards(self):
+        for env, expr, expected in CASE_CONVERSION_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_case(env, expr), expected)
+
+    def test_empty_patterns_are_not_static(self):
+        # Bash 5.2 distinguishes the two empty forms: an unquoted
+        # expansion that yields nothing acts like no pattern at all,
+        # while a quoted empty pattern matches nothing. The fragment
+        # rejects both as unstatically determined; the Lean guards
+        # assert ``none`` for ``$UNSET`` and ``""`` patterns.
+        self.assertEqual(bash_case({"X": "hello"}, "${X^^$UNSET}"), "HELLO")
+        self.assertEqual(bash_case({"X": "hello"}, r'${X^^""}'), "hello")
+
+
 class WordExpansionDefaults(unittest.TestCase):
     def test_defaulting_matches_lean_guards(self):
         for value, op, colon, expected in CASES:

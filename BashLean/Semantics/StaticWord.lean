@@ -1,5 +1,6 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
+import BashLean.Semantics.CaseConversion
 
 /-!
 # Static word expansion
@@ -13,11 +14,14 @@ pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
 `${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
 expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, evaluated against an `Env`
-(the ordered `environ` list). Every other construct — command or process
-substitution, arithmetic, globs, tilde, brace expansion, glob patterns,
-case conversion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
-and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
+characters, backslashes or substitution syntax, and the case-conversion
+operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
+`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
+for the bytewise maps and single-character glob matcher), evaluated
+against an `Env` (the ordered `environ` list). Every other construct —
+command or process substitution, arithmetic, globs, tilde, brace
+expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}` and
+the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), positional and special parameters,
 subscripts — is rejected with `none` rather than approximated. This is the
 boundary at which the redirection and pipeline layer below takes over: a
@@ -333,11 +337,133 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
         | none => none
 termination_by _ _ _ pattern replacement => sizeOf pattern + sizeOf replacement + 1
 
+/-- Compile a case-conversion pattern operand into glob tokens.
+Literals, continuations, escapes and quoted pieces are literal bytes;
+`star`, `question` and `bracket` parts are glob operators. An
+unquoted expansion expands first and its bytes are then read as glob
+syntax again, as Bash re-parses the expanded pattern; a quoted
+expansion expands first and is literal bytes. Any other part — a
+command substitution, arithmetic, tilde, brace or extglob — is
+dynamic and rejects the pattern. -/
+def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
+  | [] => some []
+  | .literal b :: ps =>
+    match compilePattern env ps with
+    | none => none
+    | some rest => some (b.toList.map GlobTok.lit ++ rest)
+  | .escaped b :: ps =>
+    match compilePattern env ps with
+    | none => none
+    | some rest => some (.lit b :: rest)
+  | .continuation :: ps => compilePattern env ps
+  | .singleQuoted b :: ps =>
+    match compilePattern env ps with
+    | none => none
+    | some rest => some (b.toList.map GlobTok.lit ++ rest)
+  | .ansiCQuoted spelling :: ps =>
+    match decodeAnsiC spelling with
+    | .error _ => none
+    | .ok b =>
+      match compilePattern env ps with
+      | none => none
+      | some rest => some (b.toList.map GlobTok.lit ++ rest)
+  | .doubleQuoted parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compilePattern env ps with
+      | none => none
+      | some rest => some (bs.map GlobTok.lit ++ rest)
+  | .localized parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compilePattern env ps with
+      | none => none
+      | some rest => some (bs.map GlobTok.lit ++ rest)
+  | .parameter (.bare p) :: ps =>
+    match expandParam env p with
+    | none => none
+    | some bs =>
+      match compileBytes bs with
+      | none => none
+      | some toks =>
+        match compilePattern env ps with
+        | none => none
+        | some rest => some (toks ++ rest)
+  | .parameter (.braced false p op) :: ps =>
+    match expandBraced env false p op with
+    | none => none
+    | some bs =>
+      match compileBytes bs with
+      | none => none
+      | some toks =>
+        match compilePattern env ps with
+        | none => none
+        | some rest => some (toks ++ rest)
+  | .star :: ps =>
+    match compilePattern env ps with
+    | none => none
+    | some rest => some (.all :: rest)
+  | .question :: ps =>
+    match compilePattern env ps with
+    | none => none
+    | some rest => some (.any :: rest)
+  | .bracket parts :: ps =>
+    match compilePattern env ps with
+    | none => none
+    | some rest => some (bracketTok parts :: rest)
+  | _ :: _ => none
+termination_by ps => sizeOf ps
+
+/-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
+`${NAME,,pat}` for a named variable. An empty compiled pattern — an
+empty operand, or one that expands to nothing unquoted — matches
+nothing in Bash and rejects the word. -/
+def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
+    Option (List WordPart) → Option (List UInt8)
+  | env, p, upper, all, pattern =>
+    match lookupVar p env with
+    | none => none
+    | some val =>
+      match val with
+      | none => some []
+      | some v =>
+        match pattern with
+        | none => some (applyCase upper all none v.toUTF8.toList)
+        | some patParts =>
+          match compilePattern env patParts with
+          | some toks => if toks.isEmpty then none
+                         else some (applyCase upper all (some toks) v.toUTF8.toList)
+          | none => none
+termination_by _ _ _ _ pattern => sizeOf pattern + 1
+
+/-- Expand `${NAME~pat}` / `${NAME~~pat}` for a named variable,
+toggling the case of matching characters. -/
+def expandToggleCase : Env → Parameter (List WordPart) → Bool →
+    Option (List WordPart) → Option (List UInt8)
+  | env, p, all, pattern =>
+    match lookupVar p env with
+    | none => none
+    | some val =>
+      match val with
+      | none => some []
+      | some v =>
+        match pattern with
+        | none => some (toggleApply all none v.toUTF8.toList)
+        | some patParts =>
+          match compilePattern env patParts with
+          | some toks => if toks.isEmpty then none
+                         else some (toggleApply all (some toks) v.toUTF8.toList)
+          | none => none
+termination_by _ _ _ pattern => sizeOf pattern + 1
+
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
-default forms handled by `expandDefaulting`, and the literal pattern
+default forms handled by `expandDefaulting`, the literal pattern
 removal and replacement forms handled by `expandRemove` and
-`expandReplace`. -/
+`expandReplace`, and the case-conversion forms handled by
+`expandChangeCase` and `expandToggleCase`. -/
 def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | _, true, _, _ => none
@@ -350,6 +476,8 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
   | env, false, p, .replace mode pattern replacement =>
     expandReplace env p mode pattern replacement
+  | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
+  | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | _, _, _, _ => none
 termination_by _ _ _ op => sizeOf op + 1
 end
