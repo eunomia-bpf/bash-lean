@@ -6,18 +6,23 @@ import BashLean.OS.Env
 
 The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, and the non-assigning, non-aborting
-default operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, evaluated against an
-`Env` (the ordered `environ` list). Every other construct — command or
-process substitution, arithmetic, globs, tilde, brace expansion, pattern
-removal and replacement, case conversion, the assigning defaults
-`${NAME=word}` / `${NAME:=word}` and the aborting `${NAME?word}` /
-`${NAME:?word}` (both change state or exit, so no pure expansion exists),
-positional and special parameters, subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
+operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
+`${NAME:+word}` with recursively expanded operands, and the literal
+pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
+`${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
+`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
+expand statically to byte strings without glob metacharacters, quoting
+characters, backslashes or substitution syntax, evaluated against an `Env`
+(the ordered `environ` list). Every other construct — command or process
+substitution, arithmetic, globs, tilde, brace expansion, glob patterns,
+case conversion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
+and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
+exit, so no pure expansion exists), positional and special parameters,
+subscripts — is rejected with `none` rather than approximated. This is the
+boundary at which the redirection and pipeline layer below takes over: a
+redirect operand is only acted on when its expansion is statically
+determined.
 -/
 
 namespace BashLean.Semantics
@@ -93,6 +98,116 @@ def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
     Option (List UInt8) :=
   if quotedPartsOk parts then bytes else none
 
+/-- A literal pattern's match at the head of the value. -/
+def hasPrefix (pat value : List UInt8) : Bool :=
+  match pat, value with
+  | [], _ => true
+  | _ :: _, [] => false
+  | b :: ps, c :: cs => b == c && hasPrefix ps cs
+
+theorem hasPrefix_length {pat value : List UInt8} (h : hasPrefix pat value = true) :
+    pat.length ≤ value.length := by
+  induction pat generalizing value with
+  | nil => simp
+  | cons b ps ih =>
+    cases value with
+    | nil => simp [hasPrefix] at h
+    | cons c cs =>
+      simp only [hasPrefix, Bool.and_eq_true] at h
+      have hle := ih h.2
+      simp only [List.length_cons]
+      omega
+
+/-- Remove a literal pattern as a prefix of `value`: the shortest prefix
+for `${NAME#pat}`, the longest for `${NAME##pat}`. An empty pattern or a
+non-match leaves the value unchanged. -/
+def removePrefix : Bool → List UInt8 → List UInt8 → List UInt8
+  | longest, pat, value =>
+    if pat.isEmpty || !hasPrefix pat value then value
+    else if longest then removePrefix true pat (value.drop pat.length)
+    else value.drop pat.length
+termination_by _ _ value => value.length
+decreasing_by
+  rename_i hguard _hflag
+  have hnotempty : pat.isEmpty = false := by
+    cases he : pat.isEmpty with
+    | false => rfl
+    | true => rw [he] at hguard; simp at hguard
+  have hpre : hasPrefix pat value = true := by
+    cases hp : hasPrefix pat value with
+    | true => rfl
+    | false => rw [hp] at hguard; simp at hguard
+  have hpos : pat.length ≥ 1 := by
+    cases pat with
+    | nil => simp at hnotempty
+    | cons _ _ => simp
+  have hlen := hasPrefix_length hpre
+  rw [List.length_drop]
+  omega
+
+/-- Remove a literal pattern as a suffix of `value`: the shortest suffix
+for `${NAME%pat}`, the longest for `${NAME%%pat}`. An empty pattern or a
+non-match leaves the value unchanged. -/
+def removeSuffix : Bool → List UInt8 → List UInt8 → List UInt8
+  | longest, pat, value =>
+    if pat.isEmpty || !hasPrefix pat.reverse value.reverse then value
+    else if longest then removeSuffix true pat (value.take (value.length - pat.length))
+    else value.take (value.length - pat.length)
+termination_by _ _ value => value.length
+decreasing_by
+  rename_i hguard _hflag
+  have hnotempty : pat.isEmpty = false := by
+    cases he : pat.isEmpty with
+    | false => rfl
+    | true => rw [he] at hguard; simp at hguard
+  have hpre : hasPrefix pat.reverse value.reverse = true := by
+    cases hp : hasPrefix pat.reverse value.reverse with
+    | true => rfl
+    | false => simp [hp] at hguard
+  have hpos : pat.length ≥ 1 := by
+    cases pat with
+    | nil => simp at hnotempty
+    | cons _ _ => simp
+  have hlen := hasPrefix_length hpre
+  rw [List.length_reverse, List.length_reverse] at hlen
+  rw [List.length_take, Nat.min_eq_left (by omega)]
+  omega
+
+/-- Replace the first occurrence of a literal pattern in `value` with
+`repl`; the value is unchanged when the pattern does not occur. -/
+def replaceFirst (pat repl : List UInt8) : List UInt8 → List UInt8
+  | [] => []
+  | b :: bs => if hasPrefix pat (b :: bs) then repl ++ bs.drop (pat.length - 1)
+               else b :: replaceFirst pat repl bs
+
+/-- Replace every non-overlapping occurrence of a literal pattern in
+`value` with `repl`, scanning left to right. An empty pattern leaves the
+value unchanged. -/
+def replaceAll : List UInt8 → List UInt8 → List UInt8 → List UInt8
+  | [], _, value => value
+  | _ :: _, _, [] => []
+  | pat@(_ :: _), repl, b :: bs =>
+    if hasPrefix pat (b :: bs) then repl ++ replaceAll pat repl (bs.drop (pat.length - 1))
+    else b :: replaceAll pat repl bs
+termination_by _ _ value => value.length
+decreasing_by
+  · rw [List.length_drop]
+    simp only [List.length_cons]
+    omega
+  · simp only [List.length_cons]
+    omega
+
+/-- Replace a literal pattern according to the mode: the first occurrence,
+every occurrence, or the occurrence anchored at the start or end. -/
+def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → List UInt8
+  | .first, pat, repl, value => replaceFirst pat repl value
+  | .all, pat, repl, value => replaceAll pat repl value
+  | .anchored .start, pat, repl, value =>
+    if hasPrefix pat value then repl ++ value.drop pat.length else value
+  | .anchored .finish, pat, repl, value =>
+    if pat.length ≤ value.length && hasPrefix pat (value.drop (value.length - pat.length))
+    then value.take (value.length - pat.length) ++ repl else value
+
 mutual
 /-- Expand one statically determined word part. Dynamic parts return
 `none`. -/
@@ -110,6 +225,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | _ => none
+termination_by p => sizeOf p
 
 /-- Expand a sequence of statically determined word parts, in order. -/
 def expandParts (env : Env) : List WordPart → Option (List UInt8)
@@ -121,6 +237,7 @@ def expandParts (env : Env) : List WordPart → Option (List UInt8)
       match expandParts env ps with
       | none => none
       | some rest => some (v ++ rest)
+termination_by ps => sizeOf ps
 
 /-- Expand a defaulting parameter `${NAME…word}`. Without a colon, only an
 unset variable triggers the default or suppresses the alternate; with a
@@ -130,39 +247,111 @@ operand containing dynamic parts does not reject the word. The assigning
 operators `=` / `:=` mutate the environment and the error operators `?` /
 `:?` abort the shell, so neither has a pure expansion and both return
 `none`. -/
-def expandDefaulting (env : Env) (p : Parameter (List WordPart))
-    (op : DefaultOp) (testNull : Bool) (operand : List WordPart) :
-    Option (List UInt8) :=
-  match lookupVar p env with
-  | none => none
-  | some val =>
-    match op with
-    | .useDefault =>
+def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool →
+    List WordPart → Option (List UInt8)
+  | env, p, op, testNull, operand =>
+    match lookupVar p env with
+    | none => none
+    | some val =>
+      match op with
+      | .useDefault =>
+        match val with
+        | some v => if testNull && v.isEmpty then expandParts env operand
+                    else some v.toUTF8.toList
+        | none => expandParts env operand
+      | .useAlternate =>
+        match val with
+        | some v => if testNull && v.isEmpty then some []
+                    else expandParts env operand
+        | none => some []
+      | .assignDefault | .errorIfUnset => none
+termination_by _ _ _ _ operand => sizeOf operand + 1
+
+/-- Whether a pattern or replacement byte string is a plain literal: no
+glob metacharacters, quoting characters, backslashes or substitution
+syntax. Any other byte stays legal in the pattern language but would need
+matching against a glob or against quoting rules this fragment does not
+model, so it is rejected. -/
+def literalBytesOk : List UInt8 → Bool
+  | [] => true
+  | b :: bs => !([42, 63, 91, 93, 92, 39, 34, 36, 96].contains b) && literalBytesOk bs
+
+/-- Whether a pattern or replacement operand is built only from unquoted
+literals and continuations: a quoted or escaped piece expands to the same
+bytes as the plain literal, but Bash keeps the quote or backslash in the
+pattern and matches that byte, so such operands are rejected rather than
+matched literally. -/
+def literalPartsOk : List WordPart → Bool
+  | [] => true
+  | .literal _ :: ps => literalPartsOk ps
+  | .continuation :: ps => literalPartsOk ps
+  | _ :: _ => false
+
+/-- Expand pattern removal `${NAME#pat}` / `${NAME##pat}` / `${NAME%pat}` /
+`${NAME%%pat}` for a named variable. -/
+def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
+    Option (List UInt8)
+  | env, p, side, longest, pattern =>
+    match lookupVar p env with
+    | none => none
+    | some val =>
       match val with
-      | some v => if testNull && v.isEmpty then expandParts env operand
-                  else some v.toUTF8.toList
-      | none => expandParts env operand
-    | .useAlternate =>
-      match val with
-      | some v => if testNull && v.isEmpty then some []
-                  else expandParts env operand
       | none => some []
-    | .assignDefault | .errorIfUnset => none
+      | some v =>
+        match expandParts env pattern with
+        | some bs => if !bs.isEmpty && literalBytesOk bs && literalPartsOk pattern
+                     then some (match side with
+                      | .start => removePrefix longest bs v.toUTF8.toList
+                      | .finish => removeSuffix longest bs v.toUTF8.toList)
+                     else none
+        | none => none
+termination_by _ _ _ _ pattern => sizeOf pattern + 1
+
+/-- Expand replacement `${NAME/pat/repl}`, `${NAME//pat/repl}`,
+`${NAME/#pat/repl}` and `${NAME/%pat/repl}` for a named variable. An
+absent replacement deletes the matched bytes. -/
+def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List WordPart →
+    Option (List WordPart) → Option (List UInt8)
+  | env, p, mode, pattern, replacement =>
+    match lookupVar p env with
+    | none => none
+    | some val =>
+      match val with
+      | none => some []
+      | some v =>
+        match expandParts env pattern with
+        | some pat => if !pat.isEmpty && literalBytesOk pat && literalPartsOk pattern
+                      then match replacement with
+                      | none => some (replaceMode mode pat [] v.toUTF8.toList)
+                      | some replParts =>
+                        match expandParts env replParts with
+                        | some repl => if literalBytesOk repl && literalPartsOk replParts
+                                       then some (replaceMode mode pat repl v.toUTF8.toList)
+                                       else none
+                        | none => none
+                      else none
+        | none => none
+termination_by _ _ _ pattern replacement => sizeOf pattern + sizeOf replacement + 1
 
 /-- Expand a statically determined braced parameter: the plain value form
-`${NAME}`, the length form `${#NAME}`, and the non-assigning, non-aborting
-default forms handled by `expandDefaulting`. -/
-def expandBraced (env : Env) (indirect : Bool) (p : Parameter (List WordPart))
-    (op : ParamOp (List WordPart)) : Option (List UInt8) :=
-  if indirect then none
-  else match op with
-    | .value => expandParam env p
-    | .length =>
-      match varName? p with
-      | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
-      | none => none
-    | .defaulting op testNull operand => expandDefaulting env p op testNull operand
-    | _ => none
+`${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
+default forms handled by `expandDefaulting`, and the literal pattern
+removal and replacement forms handled by `expandRemove` and
+`expandReplace`. -/
+def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
+    Option (List UInt8)
+  | _, true, _, _ => none
+  | env, false, p, .value => expandParam env p
+  | env, false, p, .length =>
+    match varName? p with
+    | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+    | none => none
+  | env, false, p, .defaulting op testNull operand => expandDefaulting env p op testNull operand
+  | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
+  | env, false, p, .replace mode pattern replacement =>
+    expandReplace env p mode pattern replacement
+  | _, _, _, _ => none
+termination_by _ _ _ op => sizeOf op + 1
 end
 
 /-- Expand a statically determined word to bytes, or `none` when any part
@@ -305,5 +494,174 @@ theorem staticWord?_useAlternate_set (env : Env) (operand : List WordPart)
   simp only [staticWord?, expandParts, expandPart, expandBraced,
     expandDefaulting_useAlternate_set h (by decide)]
   cases expandParts env operand <;> simp
+
+/-- A matching literal prefix is removed by `${NAME#pat}`. -/
+theorem removePrefix_of_hasPrefix {pat value : List UInt8}
+    (h : hasPrefix pat value = true) :
+    removePrefix false pat value = value.drop pat.length := by
+  cases he : pat.isEmpty with
+  | true => simp [List.isEmpty_iff] at he; subst he; simp [removePrefix, h]
+  | false => simp [removePrefix, he, h]
+
+/-- A non-matching literal prefix leaves the value unchanged. -/
+theorem removePrefix_of_not_hasPrefix {pat value : List UInt8}
+    (h : hasPrefix pat value = false) :
+    removePrefix false pat value = value := by
+  simp [removePrefix, h]
+
+/-- An empty pattern removes nothing. -/
+theorem removePrefix_empty (value : List UInt8) :
+    removePrefix false [] value = value := by
+  simp [removePrefix]
+
+/-- A matching literal suffix is removed by `${NAME%pat}`. -/
+theorem removeSuffix_of_hasPrefix {pat value : List UInt8}
+    (h : hasPrefix pat.reverse value.reverse = true) :
+    removeSuffix false pat value = value.take (value.length - pat.length) := by
+  cases he : pat.isEmpty with
+  | true => simp [List.isEmpty_iff] at he; subst he; simp [removeSuffix, h]
+  | false => simp [removeSuffix, he, h]
+
+/-- A non-matching literal suffix leaves the value unchanged. -/
+theorem removeSuffix_of_not_hasPrefix {pat value : List UInt8}
+    (h : hasPrefix pat.reverse value.reverse = false) :
+    removeSuffix false pat value = value := by
+  simp [removeSuffix, h]
+
+/-- An empty pattern removes nothing. -/
+theorem removeSuffix_empty (value : List UInt8) :
+    removeSuffix false [] value = value := by
+  simp [removeSuffix]
+
+/-- A match at the head replaces the head with the replacement. -/
+theorem replaceFirst_of_hasPrefix {pat repl value : List UInt8} (hne : pat ≠ [])
+    (h : hasPrefix pat value = true) :
+    replaceFirst pat repl value = repl ++ value.drop pat.length := by
+  cases value with
+  | nil =>
+    have hpat : pat = [] := by
+      cases pat with
+      | nil => rfl
+      | cons _ _ => simp [hasPrefix] at h
+    exact absurd hpat hne
+  | cons b bs =>
+    simp only [replaceFirst, h]
+    congr 1
+    cases pat with
+    | nil => simp at hne
+    | cons _ _ => simp [List.drop_cons]
+
+/-- An empty pattern is the identity for `replaceAll`. -/
+theorem replaceAll_empty (repl value : List UInt8) :
+    replaceAll [] repl value = value := by
+  simp [replaceAll]
+
+/-- A match at the head consumes the pattern and recurses. -/
+theorem replaceAll_of_hasPrefix {pat repl : List UInt8} {b : UInt8} {bs : List UInt8}
+    (hne : pat ≠ []) (h : hasPrefix pat (b :: bs) = true) :
+    replaceAll pat repl (b :: bs) =
+      repl ++ replaceAll pat repl (bs.drop (pat.length - 1)) := by
+  cases pat with
+  | nil => exact absurd rfl hne
+  | cons _ _ => simp [replaceAll, h]
+
+/-- A non-match at the head recurses on the tail. -/
+theorem replaceAll_of_not_hasPrefix {pat repl : List UInt8} {b : UInt8} {bs : List UInt8}
+    (hne : pat ≠ []) (h : hasPrefix pat (b :: bs) = false) :
+    replaceAll pat repl (b :: bs) = b :: replaceAll pat repl bs := by
+  cases pat with
+  | nil => exact absurd rfl hne
+  | cons _ _ => simp [replaceAll, h]
+
+/-- An unset variable expands to empty under pattern removal. -/
+theorem expandRemove_unset {env : Env} {n : String} {side : Side}
+    {longest : Bool} {pattern : List WordPart} (h : Env.lookup env n = none) :
+    expandRemove env (.variable n.toUTF8 none) side longest pattern = some [] := by
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h]
+
+/-- An unset variable expands to empty under replacement. -/
+theorem expandReplace_unset {env : Env} {n : String} {mode : ReplaceMode}
+    {pattern : List WordPart} {replacement : Option (List WordPart)}
+    (h : Env.lookup env n = none) :
+    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = some [] := by
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h]
+
+/-- A set variable with a statically literal pattern expands under removal. -/
+theorem expandRemove_of_literal {env : Env} {n v : String}
+    {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
+    (h : Env.lookup env n = some v)
+    (hp : expandParts env pattern = some pat)
+    (hl : pat ≠ [] ∧ literalBytesOk pat = true)
+    (hparts : literalPartsOk pattern = true) :
+    expandRemove env (.variable n.toUTF8 none) side longest pattern =
+      some (match side with
+        | .start => removePrefix longest pat v.toUTF8.toList
+        | .finish => removeSuffix longest pat v.toUTF8.toList) := by
+  have hempty : pat.isEmpty = false := by
+    cases he : pat.isEmpty with
+    | false => rfl
+    | true => rw [List.isEmpty_iff] at he; exact absurd he hl.1
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts]
+
+/-- A set variable with a statically literal pattern and replacement expands
+under replacement. -/
+theorem expandReplace_of_literal {env : Env} {n v : String}
+    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
+    {pat : List UInt8} (h : Env.lookup env n = some v)
+    (hp : expandParts env pattern = some pat)
+    (hl : pat ≠ [] ∧ literalBytesOk pat = true)
+    (hparts : literalPartsOk pattern = true)
+    (hr : ∀ replParts, replacement = some replParts →
+      ∃ repl, expandParts env replParts = some repl ∧ literalBytesOk repl = true ∧
+        literalPartsOk replParts = true) :
+    (∃ repl, expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
+      some (replaceMode mode pat repl v.toUTF8.toList)) ∨
+      (replacement = none ∧ expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
+        some (replaceMode mode pat [] v.toUTF8.toList)) := by
+  have hempty : pat.isEmpty = false := by
+    cases he : pat.isEmpty with
+    | false => rfl
+    | true => rw [List.isEmpty_iff] at he; exact absurd he hl.1
+  cases replacement with
+  | none => exact Or.inr ⟨rfl, by simp [expandReplace, lookupVar, varName?,
+      fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts]⟩
+  | some replParts =>
+    obtain ⟨repl, hre, hok, hparts'⟩ := hr replParts rfl
+    exact Or.inl ⟨repl, by simp [expandReplace, lookupVar, varName?,
+      fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts, hre, hok, hparts']⟩
+
+/-- A glob metacharacter in the pattern rejects removal. -/
+theorem expandRemove_glob_none {env : Env} {n v : String}
+    {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
+    (h : Env.lookup env n = some v)
+    (hp : expandParts env pattern = some pat)
+    (hbad : literalBytesOk pat = false) :
+    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
+
+/-- A glob metacharacter in the pattern rejects replacement. -/
+theorem expandReplace_glob_none {env : Env} {n v : String}
+    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
+    {pat : List UInt8} (h : Env.lookup env n = some v)
+    (hp : expandParts env pattern = some pat)
+    (hbad : literalBytesOk pat = false) :
+    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
+
+/-- An empty pattern rejects removal. -/
+theorem expandRemove_empty_none {env : Env} {n v : String}
+    {side : Side} {longest : Bool} {pattern : List WordPart}
+    (h : Env.lookup env n = some v)
+    (hp : expandParts env pattern = some []) :
+    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
+
+/-- An empty pattern rejects replacement. -/
+theorem expandReplace_empty_none {env : Env} {n v : String}
+    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
+    (h : Env.lookup env n = some v)
+    (hp : expandParts env pattern = some []) :
+    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
 
 end BashLean.Semantics
