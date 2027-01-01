@@ -159,6 +159,66 @@ example {w : World} {search env : Env} {cmd path : String} {id : ImageIdentity}
   guard (dirs [("PATH", "/usr/bin")] w == [])
   guard (dirs [("PATH", "")] w == [""])
 
+-- Startup lookup uses the exact entries checked by the policy, including
+-- the build default. The environment installed by execve is independent.
+#guard passes do
+  call (.mkdir "/usr")
+  call (.mkdir "/usr/first")
+  call (.mkdir "/work")
+  call (.chdir "/work")
+  for path in ["/usr/tool", "tool"] do
+    call (.open path rw) (.okFd 0)
+    call (.close 0)
+    call (.chmod path 0o755)
+  let inherited := [("HOME", "/work"), ("LANG", "C")]
+  let system : ImageIdentity := ⟨4, []⟩
+  let here : ImageIdentity := ⟨5, []⟩
+  modify fun w => { w with defaultPath := "/usr/first:/usr", environ := inherited }
+  let w ← get
+  let passesCheck (v : World) :=
+    checkEnvPrecondition ⟨v.environ, v.writablePathDirs⟩ policyUsr
+  let lookup (v : World) (cmd : String) := v.pathLookup v.startupSearchEnv cmd
+  guard (w.pathLookup w.environ "tool" == none)
+  guard (Env.lookup w.startupSearchEnv "HOME" == some "/work")
+  guard (w.writablePathDirs == ["/usr/first", "/usr"] && passesCheck w)
+  let some (path, id) := lookup w "tool" | failure
+  guard (path == "/usr/tool" && id == system)
+  guard (lookup w "./tool" == some ("./tool", here))
+  guard (lookup w "missing" == none)
+  let first := { w with defaultPath := ".:/usr" }
+  guard (lookup first "tool" == some ("./tool", here) && !passesCheck first)
+  let empty := { w with environ := ("PATH", "") :: inherited }
+  guard (lookup empty "tool" == some ("tool", here))
+  let explicit := { first with environ := ("PATH", "/usr") :: inherited }
+  guard (explicit.startupSearchEnv == explicit.environ && lookup explicit "tool" == some (path, id))
+  -- An untrusted but non-writable directory can still yield a hit.
+  let some proc := w.fs.procs.get w.pid | failure
+  let user := { first with fs := w.fs.setProc w.pid { proc with uid := 1000, gid := 1000 } }
+  guard (passesCheck user && !user.writable "." && !trustedDir policyUsr ".")
+  guard (lookup user "tool" == some ("./tool", here))
+  expect (.execve path ["tool"] inherited) (.ok id)
+  guard ((← get).environ == inherited)
+  expect (.execve path ["tool"] empty.environ) (.ok id)
+  let loaded ← get
+  guard (lookup loaded "tool" == some ("tool", here) && !passesCheck loaded)
+
+-- The trust condition applies to the pre-exec search. The loaded image
+-- starts with the caller's choice of arguments and environment.
+example {w : World} {s : LiveEnvSnapshot} {p : Policy} {cmd path : String}
+    {id : ImageIdentity} (capture : Captures s w) (check : checkEnvPrecondition s p = true)
+    (bare : cmd.contains '/' = false)
+    (hit : w.pathLookup w.startupSearchEnv cmd = some (path, id))
+    (args : List String) (env : Env) (k : Contracts) :
+    ∃ dir, ∃ loaded : World, candidate dir cmd = path ∧
+      (w.writable dir = true → trustedDir p dir = true) ∧ loaded.environ = env ∧
+      ExecPrefix k p w path args env
+        ([.execve w.pid path args env (.ok id)] ++ evalWorldOS p loaded) loaded none := by
+  obtain ⟨_, dir, _, _, selected, _, _, trusted⟩ := startup_lookup_trusted capture check bare hit
+  obtain ⟨loaded, step⟩ := OS.execve_of_pathLookup hit args env
+  obtain ⟨_, _, _, installed, _, _⟩ := OS.execve_loaded step
+  exact ⟨dir, loaded, selected, trusted dir (by simp), installed,
+    ExecPrefix.startup step (List.prefix_refl _)⟩
+
 -- Use the same inode for PATH, symlink and direct loads. Failed execve
 -- preserves CLOEXEC fds. A successful load replaces only the caller.
 #guard passes do

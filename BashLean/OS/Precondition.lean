@@ -30,6 +30,20 @@ def World.startupPathDirs (w : World) : List String :=
   | some _ => pathDirs w.environ
   | none => splitChar ':' w.defaultPath
 
+/-- Environment for searching at Bash startup. A missing PATH gets the
+build default for lookup only. Keep using the actual export list for execve. -/
+def World.startupSearchEnv (w : World) : Env :=
+  match Env.lookup w.environ "PATH" with
+  | some _ => w.environ
+  | none => ("PATH", w.defaultPath) :: w.environ
+
+/-- Lookup and the startup policy agree on the entire ordered list,
+including duplicates and empty components. -/
+theorem World.pathDirs_startupSearchEnv (w : World) :
+    pathDirs w.startupSearchEnv = w.startupPathDirs := by
+  unfold startupSearchEnv startupPathDirs
+  cases Env.lookup w.environ "PATH" <;> rfl
+
 /-- The writable search directories of a world at shell startup, computed directly from the
 world's environment and filesystem. -/
 def World.writablePathDirs (w : World) : List String :=
@@ -78,6 +92,27 @@ theorem snapshot_sound (p : Policy) (s : LiveEnvSnapshot) (w : World)
     have hd' : d ∈ s.writableDirs := (hcap.2 d).mpr hd
     exact hDirsSnap d hd'
   exact ⟨hHooks, hDirs⟩
+
+/-- A successful bare-name lookup splits the search path at its first
+hit. With a faithful passing snapshot, each writable entry through that
+hit has a trusted spelling. -/
+theorem startup_lookup_trusted {s : LiveEnvSnapshot} {w : World} {p : Policy}
+    {cmd path : String} {id : ImageIdentity} (capture : Captures s w)
+    (check : checkEnvPrecondition s p = true) (bare : cmd.contains '/' = false)
+    (hit : w.pathLookup w.startupSearchEnv cmd = some (path, id)) :
+    ∃ before dir after, w.startupPathDirs = before ++ dir :: after ∧
+      candidate dir cmd = path ∧ w.executable path = .ok id ∧
+      (∀ d ∈ before, w.hasExec d cmd = false) ∧
+      ∀ d ∈ before ++ [dir], w.writable d = true → trustedDir p d = true := by
+  obtain ⟨before, dir, after, dirs, rfl, image, earlier⟩ :=
+    (World.pathLookup_eq_some_iff bare).mp hit
+  rw [World.pathDirs_startupSearchEnv] at dirs
+  refine ⟨before, dir, after, dirs, rfl, image, earlier, ?_⟩
+  intro d probed writable
+  apply (snapshot_sound p s w capture check).2
+  rw [World.writablePathDirs, List.mem_filter, dirs]
+  have part : before ++ [dir] <+: before ++ dir :: after := ⟨after, by simp⟩
+  exact ⟨part.subset probed, writable⟩
 
 /-- Startup-hook events emitted by `evalOS`. -/
 def hookEvents (p : Policy) : Env → List Event
