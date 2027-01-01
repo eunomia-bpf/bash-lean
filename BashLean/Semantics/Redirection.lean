@@ -233,6 +233,12 @@ theorem planDup_copy {env : Env} {dir : Direction} {source : FdSource}
     planDup env dir source (.copy src) = some [.dup2 src dst] := by
   simp [planDup, ht, different]
 
+/-- A move of another descriptor plans to a `dup2` and a close of the source. -/
+theorem planDup_move {env : Env} {dir : Direction} {source : FdSource}
+    {src dst : Fd} (ht : targetFd? dir source = some dst) (different : src ≠ dst) :
+    planDup env dir source (.move src) = some [.dup2 src dst, .close src] := by
+  simp [planDup, ht, different]
+
 /-- A dynamic `{varname}` source never plans. -/
 theorem planRedir_variable_source_none {env : Env} {op : FileOp} {w : Word} :
     planRedir env ⟨⟨0, 0⟩, .variable "fd".toUTF8, .file op w⟩ = none := by
@@ -378,13 +384,23 @@ theorem runRedir_hereString {w : World} {env : Env} {s : Span} {source : FdSourc
     runRedir w env ⟨s, source, .hereString word⟩ = deliverBody w (bytes ++ [10]) dst := by
   simp only [runRedir, hereStringBytes_of_static hs, ht]
 
-/-- Quoting a parameter node inside a here-string changes neither the
-result nor the final world, even if expansion or delivery fails. -/
+/-- For quote-safe operands the same parameter node can be wrapped in
+double quotes without changing the result or final world, even on failure. -/
 theorem runRedir_hereString_quote_param (w : World) (env : Env) (source : FdSource)
-    (r s r' t : Span) (xs ys : List WordPart) (e : Expansion (List WordPart)) :
+    (r s r' t : Span) (xs ys : List WordPart) (e : Expansion (List WordPart))
+    (ok : quotedPartOk (.parameter e) = true) :
     runRedir w env ⟨r, source, .hereString ⟨s, xs ++ .parameter e :: ys⟩⟩ =
     runRedir w env ⟨r', source, .hereString ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩⟩ := by
-  simp only [runRedir, hereStringBytes_quote_param env s t xs ys e]
+  simp only [runRedir, hereStringBytes_quote_param env s t xs ys e ok]
+
+/-- Quoting a plain scalar variable preserves the entire redirection. -/
+theorem runRedir_hereString_quote_bare (w : World) (env : Env) (source : FdSource)
+    (r s r' t : Span) (xs ys : List WordPart) (name : String) :
+    let p : WordPart := .parameter (.bare (.variable name.toUTF8 none))
+    runRedir w env ⟨r, source, .hereString ⟨s, xs ++ p :: ys⟩⟩ =
+    runRedir w env ⟨r', source, .hereString ⟨t, xs ++ .doubleQuoted [p] :: ys⟩⟩ :=
+  runRedir_hereString_quote_param w env source r s r' t xs ys
+    (.bare (.variable name.toUTF8 none)) rfl
 
 /-- Plan and run the redirections of one command, in source order,
 stopping at the first failing redirection. -/

@@ -26,7 +26,7 @@ open BashLean.Syntax BashLean.OS
 def hereBodyBytes (env : Env) (doc : HereDoc) : Option (List UInt8) :=
   match doc.body with
   | .literal b => some b.toList
-  | .expandable parts => expandParts env parts
+  | .expandable parts => whenQuotedOk parts (expandParts env parts)
 
 /-- A top-level parameter node. Here-strings do not need this check. -/
 def unquotedParamPart : WordPart → Bool
@@ -103,17 +103,19 @@ theorem hereBodyBytes_literal (env : Env) (b : ByteArray) :
       ⟨false, ⟨⟨0, 0⟩, []⟩, ByteArray.empty, ⟨0, 0⟩, .literal b, none⟩ =
       some b.toList := rfl
 
-theorem hereBodyBytes_expandable (env : Env) (parts : List WordPart) :
+theorem hereBodyBytes_expandable (env : Env) (parts : List WordPart)
+    (ok : quotedPartsOk parts = true) :
     hereBodyBytes env
       ⟨false, ⟨⟨0, 0⟩, []⟩, ByteArray.empty, ⟨0, 0⟩, .expandable parts, none⟩ =
-      expandParts env parts := rfl
+      expandParts env parts := by
+  simp [hereBodyBytes, whenQuotedOk, ok]
 
 /-- A dynamic body part rejects the whole heredoc. -/
 theorem hereBodyBytes_glob_none (env : Env) :
     hereBodyBytes env
       ⟨false, ⟨⟨0, 0⟩, []⟩, ByteArray.empty, ⟨0, 0⟩, .expandable [.star], none⟩ =
       none := by
-  simp [hereBodyBytes, expandParts, expandPart]
+  simp [hereBodyBytes, whenQuotedOk, expandParts, expandPart]
 
 /-- The ordinary static expansion, when available, is sufficient.
 In particular there is no extra premise about unquoted parameters. -/
@@ -151,28 +153,58 @@ theorem hereStringBytes_home (env : Env) (s : Span) (xs ys : List WordPart)
     prepareHerePart, expandPart, Option.isSome_none, Option.isSome_some, resolveTildes,
     tildeValue, e, h, ↓reduceIte, Bool.false_eq_true]
 
-/-- Quoting one parameter node in any surrounding list of parts
-preserves both the resulting bytes and failure. -/
+private theorem resolveTildes_ok (env : Env) (p : WordPart) :
+    quotedPartOk (resolveTildes env p) = quotedPartOk p := by
+  have parts (ps : List WordPart)
+      (h : ∀ x ∈ ps, quotedPartOk (resolveTildes env x) = quotedPartOk x) :
+      quotedPartsOk (ps.map (resolveTildes env)) = quotedPartsOk ps := by
+    induction ps with
+    | nil => rfl
+    | cons a ps ih =>
+      rw [List.map_cons, quotedPartsOk, quotedPartsOk, h a (by simp),
+        ih (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+  fun_induction resolveTildes env p with
+  | case1 stem => unfold tildeValue; repeat' first | rfl | split
+  | case2 _ _ _ _ ps ih => simpa only [quotedPartOk] using parts ps ih
+  | case3 ps ih => simpa only [quotedPartOk] using parts ps ih
+  | case4 => rfl
+  | case5 => rfl
+
+/-- Quoting the same parameter node preserves both bytes and failure
+when the operand passes the static expander's double-quote check. -/
 theorem hereStringBytes_quote_param (env : Env) (s t : Span)
-    (xs ys : List WordPart) (e : Expansion (List WordPart)) :
+    (xs ys : List WordPart) (e : Expansion (List WordPart))
+    (ok : quotedPartOk (.parameter e) = true) :
     hereStringBytes env ⟨s, xs ++ .parameter e :: ys⟩ =
     hereStringBytes env ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩ := by
-  have quoted (p : WordPart) : expandPart env (.doubleQuoted [p]) = expandPart env p := by
-    rw [expandPart, expandParts, expandParts_nil]
+  have quoted (p : WordPart) (h : quotedPartOk p = true) :
+      expandPart env (.doubleQuoted [p]) = expandPart env p := by
+    rw [expandPart, whenQuotedOk, ite_eq_left (by simp [quotedPartsOk, h]),
+      expandParts, expandParts_nil]
     cases expandPart env p <;> simp
-  have prep (p : WordPart) :
+  have prep (p : WordPart) (h : quotedPartOk p = true) :
       prepareHerePart env (.doubleQuoted [p]) = .doubleQuoted [prepareHerePart env p] := by
-    simp only [prepareHerePart, quoted]
+    simp only [prepareHerePart, quoted p h]
     cases expandPart env p <;> simp [resolveTildes]
-  have go (p : WordPart) (ps qs : List WordPart) :
+  have go (p : WordPart) (h : quotedPartOk p = true) (ps qs : List WordPart) :
       expandParts env (ps ++ p :: qs) =
       expandParts env (ps ++ .doubleQuoted [p] :: qs) := by
     induction ps with
-    | nil => simp only [List.nil_append, expandParts, quoted]
+    | nil => simp only [List.nil_append, expandParts, quoted p h]
     | cons a ps ih => simp only [List.cons_append, expandParts, ih]
+  have prepared : quotedPartOk (prepareHerePart env (.parameter e)) = true := by
+    unfold prepareHerePart
+    split <;> simp only [resolveTildes_ok, ok]
   simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
-    List.singleton_append, prep]
-  rw [go (prepareHerePart env (.parameter e))]
+    List.singleton_append, prep _ ok, go _ prepared]
+
+/-- Plain scalar variables always pass the quote check. -/
+theorem hereStringBytes_quote_bare (env : Env) (s t : Span)
+    (xs ys : List WordPart) (name : String) :
+    let p : WordPart := .parameter (.bare (.variable name.toUTF8 none))
+    hereStringBytes env ⟨s, xs ++ p :: ys⟩ =
+    hereStringBytes env ⟨t, xs ++ .doubleQuoted [p] :: ys⟩ :=
+  hereStringBytes_quote_param env s t xs ys (.bare (.variable name.toUTF8 none)) rfl
 
 theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =
@@ -197,8 +229,7 @@ theorem hereStringBytes_quotedParam (val : String) :
       ⟨⟨0, 0⟩,
         [.doubleQuoted [.parameter (.bare (.variable "X".toUTF8 none))]]⟩ =
       some (val.toUTF8.toList ++ [10]) := by
-  have h := hereStringBytes_quote_param [("X", val)] ⟨0, 0⟩ ⟨0, 0⟩ [] []
-    (.bare (.variable "X".toUTF8 none))
+  have h := hereStringBytes_quote_bare [("X", val)] ⟨0, 0⟩ ⟨0, 0⟩ [] [] "X"
   simp only [List.nil_append] at h
   rw [← h, hereStringBytes_bare]
   simp [Env.lookup]

@@ -47,10 +47,16 @@ supply `a::b  c` followed by a newline. Bash treats the operand as one
 string (see [Here Strings](https://www.gnu.org/software/bash/manual/html_node/Redirections.html#Here-Strings)).
 
 `hereStringBytes_of_static` carries every successful static expansion
-through to these bytes. `runRedir_hereString_quote_param` preserves the
-result and world when one parameter node is wrapped in double quotes.
-It compares ASTs with the same parameter and surrounding parts. The
-static expander still rejects command substitutions and arithmetic.
+through to these bytes. For a parameter node `p` with
+`quotedPartOk p = true`, `runRedir_hereString_quote_param` preserves the
+result and world when that node is wrapped in double quotes. The
+`runRedir_hereString_quote_bare` corollary needs no hypothesis for a
+plain scalar variable. These statements compare ASTs with the same
+parameter and surrounding parts. Re-parsing the source can change the
+operand. For instance, with U unset, Bash keeps the single quotes in
+`<<<"${U-'q'}"` and removes them in `<<<${U-'q'}`. The model rejects
+the quoted version. It also rejects selected command substitutions
+and arithmetic.
 Delivery can still fail, including when a body exceeds pipe capacity.
 File operands retain their separate splitting and globbing checks.
 

@@ -54,7 +54,64 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
-#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.defaulting .useDefault false []))]⟩ == none
+/-- A `${V…operand}` defaulting word. -/
+def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
+    (.defaulting op colon operand))]⟩
+
+-- Defaulting: colon tests null as well as unset; operands expand recursively.
+#guard staticWord? [] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
+#guard staticWord? [] (dfltWord .useDefault false [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
+#guard staticWord? [] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some []
+#guard staticWord? [] (dfltWord .useAlternate false [.literal "alt".toUTF8]) == some []
+#guard staticWord? [("V", "")] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
+#guard staticWord? [("V", "")] (dfltWord .useDefault false [.literal "dflt".toUTF8]) == some []
+#guard staticWord? [("V", "")] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some []
+#guard staticWord? [("V", "")] (dfltWord .useAlternate false [.literal "alt".toUTF8]) == some "alt".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "x".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useDefault false [.literal "dflt".toUTF8]) == some "x".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some "alt".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useAlternate false [.literal "alt".toUTF8]) == some "alt".toUTF8.toList
+-- Nested defaults and operand expansion.
+#guard staticWord? [] (dfltWord .useDefault true
+    [.parameter (.braced false (.variable "W".toUTF8 none)
+      (.defaulting .useDefault true [.literal "/fallback".toUTF8]))]) == some "/fallback".toUTF8.toList
+#guard staticWord? [("W", "x")] (dfltWord .useDefault true
+    [.parameter (.braced false (.variable "W".toUTF8 none)
+      (.defaulting .useDefault true [.literal "/fallback".toUTF8]))]) == some "x".toUTF8.toList
+#guard staticWord? [("HOME", "/work")] (dfltWord .useDefault true
+    [.parameter (.bare (.variable "HOME".toUTF8 none))]) == some "/work".toUTF8.toList
+-- An unselected operand is not expanded, so dynamic parts in it are harmless.
+#guard staticWord? [("V", "x")] (dfltWord .useDefault true [.star]) == some "x".toUTF8.toList
+#guard staticWord? [] (dfltWord .useAlternate true [.star]) == some []
+-- Inside double quotes and heredocs, Bash keeps some quotes of the operand.
+-- Those operands are rejected. The rest expand as they do unquoted.
+def hereBytes (src : String) : Option (List UInt8) := do
+  let [r] ← firstRedirs src | none
+  match r.op with
+  | .hereString w => staticWord? [("E", ""), ("X", "a b")] w
+  | .hereDoc doc => hereBodyBytes [("E", ""), ("X", "a b")] doc
+  | _ => none
+
+#guard ["'q'", "'$X'", "\\a", "\\*", "\\'", "$'q'", "${V-'q'}"].all fun w =>
+  hereBytes ("cat <<<\"${E:-" ++ w ++ "}\"") == none &&
+  hereBytes ("cat <<EOF\n${E:-" ++ w ++ "}\nEOF\n") == none &&
+  (hereBytes ("cat <<<${E:-" ++ w ++ "}")).isSome
+#guard [("q", "q"), ("$X", "a b"), ("\"$X\"", "a b"), ("\"a'b\"", "a'b"), ("\\$X", "$X"),
+    ("\\\\", "\\"), ("\\}", "}"), ("${V-\"q\"}", "q")].all fun (w, out) =>
+  hereBytes ("cat <<<\"${E:-" ++ w ++ "}\"") == some out.toUTF8.toList &&
+  hereBytes ("cat <<EOF\n${E:-" ++ w ++ "}\nEOF\n") == some (out ++ "\n").toUTF8.toList
+
+-- Assigning and error operators have no pure expansion.
+#guard staticWord? [] (dfltWord .assignDefault true [.literal "dflt".toUTF8]) == none
+#guard staticWord? [("V", "x")] (dfltWord .assignDefault false [.literal "dflt".toUTF8]) == none
+#guard staticWord? [] (dfltWord .errorIfUnset true [.literal "boom".toUTF8]) == none
+#guard staticWord? [("V", "x")] (dfltWord .errorIfUnset false [.literal "boom".toUTF8]) == none
+-- Non-variable parameters and indirect expansions stay rejected.
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
+    (.defaulting .useDefault true [.literal "dflt".toUTF8]))]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "V".toUTF8 none)
+    (.defaulting .useDefault true [.literal "dflt".toUTF8]))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (Parameter.positional 1))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.star]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.ansiCQuoted "\\n".toUTF8]⟩ == some [10]
@@ -394,7 +451,7 @@ def checkHere (src : String) (env : Env) (fd : Fd) (expected : String) : Test :=
 -- Check the parsed operand independently of default branch selection.
 -- The ordinary parameter expander decides which operand to evaluate.
 def defaultParts (src : String) (posix : Bool) : Option (List WordPart) := do
-  let .parsed script _ := parseScript { posix } src.toUTF8 | none
+  let .parsed script _ := parseScript { posix, extglob := true } src.toUTF8 | none
   let [⟨_, cmd⟩] := script.body.commands | none
   let [r] := cmd.immediateRedirections | none
   let .hereString w := r.op | none
@@ -407,7 +464,42 @@ def defaultParts (src : String) (posix : Bool) : Option (List WordPart) := do
   let some [.literal a, .tilde stem] := defaultParts src false | return false
   let some [.literal b] := defaultParts src true | return false
   let some [.literal c] := defaultParts "cmd <<<\"${U-~}\"" false | return false
+  let some [.extglob ..] := defaultParts "cmd <<<${U-@(a|b)}" false | return false
   return a == "a:".toUTF8 && stem.isEmpty && b == "a:~".toUTF8 && c == "~".toUTF8
+
+-- A failed pattern scan at the nesting limit is still a parser error.
+#guard Id.run do
+  let ctx : ParseCtx := { extglob := true, maxDepth := 2 }
+  let .failed d := parseScript ctx "cmd <<<${U-@(a|b)}".toUTF8 | return false
+  return d.kind == .unsupported && d.message == "nesting limit"
+
+-- The first unquoted closing brace ends the operand, even if a
+-- closing bracket follows it. An escaped brace stays in the operand.
+#guard passes do
+  let env := [("X", "a b"), ("HOME", "/h")]
+  checkHere "cmd <<<${X-[}]:~" env 0 "a b]:/h\n"
+  checkHere "cmd <<<${X-[\\}]}" env 0 "a b\n"
+  checkHere "cmd <<<${X-[${U-q}]}" env 0 "a b\n"
+  checkHere "cmd <<<\"${U-~/${X-[}]}}\"" env 0 "~/a b]}\n"
+  checkHere "cmd <<<\"${X-@([}])tail}\"" env 0 "a b])tail}\n"
+  checkHere "cmd <<<\"${X-@(a|${U-q})}\"" env 0 "a b\n"
+  checkHere "cmd <<<\"${U-~/[a]*?@(a|b)}\"" env 0 "~/[a]*?@(a|b)\n"
+  checkHere "cmd <<<${U-a:~}" env 0 "a:/h\n"
+  checkHere "cmd <<<${X-~unknown}" env 0 "a b\n"
+  checkHere "cmd <<<${U-'q'}" env 0 "q\n"
+
+-- A rejected quoted operand cannot be made safe by resolving a tilde.
+-- A command substitution outside a skipped operand is still dynamic.
+#guard passes do
+  let env := [("X", "a b"), ("HOME", "/h")]
+  for src in ["cmd <<<\"${U-'q'}\"", "cmd <<<\"${U-~/'$X'}\"", "cmd <<<${X-[}]$(printf q)}",
+      "cmd <<<\"${U-~/${X-@(})$(printf q)}}\"", "cmd <<<\"${U-~/${X-['}']}}\""] do
+    let .parsed script _ := parseScript { extglob := true } src.toUTF8 | failure
+    let [⟨_, cmd⟩] := script.body.commands | failure
+    let [r] := cmd.immediateRedirections | failure
+    let before ← get
+    let (.unsupported _, after) := runRedir before env r | failure
+    guard (before == after)
 
 -- The shell can consult a user database if HOME is unset.
 #guard passes do
@@ -540,6 +632,38 @@ def wires (readFd writeFd : Fd) (closed : List Fd) : Test := do
   call (.write 2 [68]) (.okNat 1)
   call (.open "self1" { access := .rdonly }) (.okFd 0)
   call (.read 0 8) (.okBytes [68])
+
+-- Duplication plans, run from the parsed redirection. Descriptor 0 is a file and
+-- 5 is closed.
+def dups (src : String) (expected : Result Unit) : Test := do
+  call (.open "/f" rw) (.okFd 0)
+  let before ← get
+  let (res, w) := runRedirs before [] ((firstRedirs src).getD [])
+  guard (res == expected)
+  set w
+
+-- A copy leaves the source open. Both descriptors share one offset.
+#guard passes do
+  dups "cmd 2>&0" (.ok ())
+  call (.write 2 [65]) (.okNat 1)
+  call (.write 0 [66]) (.okNat 1)
+  call (.open "/f" { access := .rdonly }) (.okFd 1)
+  call (.read 1 8) (.okBytes [65, 66])
+-- A move closes it, so 0 is free again.
+#guard passes do
+  dups "cmd 2>&0-" (.ok ())
+  call (.write 2 [65]) (.okNat 1)
+  call (.open "/f" { access := .rdonly }) (.okFd 0)
+  call (.read 0 8) (.okBytes [65])
+-- Onto itself, nothing changes, even for a closed descriptor.
+#guard ["cmd 0>&0", "cmd 0>&0-", "cmd 5>&5", "cmd 5>&5-"].all fun src => passes do
+  dups src (.ok ())
+  call (.write 0 [65]) (.okNat 1)
+  guard ((← get).fdEntry 5 == none)
+-- From a closed descriptor to another one.
+#guard ["cmd 1>&5", "cmd 1>&5-"].all fun src => passes do
+  dups src (.error .EBADF)
+  guard ((← get).fdEntry 1 == none)
 
 -- Forking a pipeline stage shares the parent's descriptor table and
 -- open-file table.

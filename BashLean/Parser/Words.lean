@@ -8,7 +8,7 @@ abbrev ReadList := List String → Bool → P CommandList
 
 inductive Mode where
   | normal | hereString | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | defaultWord
-  | delimiter | regex | testPattern | pattern | bracket | brace
+  | quotedDefault | delimiter | regex | testPattern | pattern | bracket | brace
   deriving BEq
 
 abbrev ReadParts := Mode → String → P Parts
@@ -298,9 +298,20 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     if boundary (← get) || "/:".contains (← peek) || (← peek) == '}' then
       return some (.tilde stem)
     set s
-  if m == .regex then return none
+  -- Pattern punctuation in a double-quoted default is literal. Leave
+  -- quotes and substitutions visible to the quoted operand check.
+  if m == .regex || m == .quotedDefault then return none
   if s.char 1 == '(' && (s.ctx.extglob || m == .pattern || m == .testPattern) then
-    if let some op := globOp? c then return some (← extglob read op)
+    if let some op := globOp? c then
+      if m != .defaultWord then return some (← extglob read op)
+      -- A default word may end before the closing parenthesis.
+      -- In that case read the opening punctuation as ordinary parts.
+      match (extglob read op).run s with
+      | .ok (part, t) =>
+        set t
+        return some part
+      | .error d =>
+        if d.kind != .error || ({ s with pos := d.offset } : Cursor).char != '}' then throw d
   if c == '*' then advance; return some .star
   if c == '?' then advance; return some .question
   if c == '[' then
@@ -332,7 +343,7 @@ private def hereTilde? (m : Mode) : P (Option WordPart) := do
       stem := stem.push t.char.toNat.toUInt8
       t := t.nextJoined
     else break
-  let wordEnd := if m == .operand then t.char == '}'
+  let wordEnd := if m == .defaultWord then t.char == '}'
     else m != .pattern && boundary t && !t.processStart
   if "/:".contains t.char || wordEnd then
     set t
@@ -360,8 +371,15 @@ private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
     let ctx := tildeContext inside m
     let mut tildeStart := m == .hereString || (m == .defaultWord && ctx == .defaultWord)
     let afterColon := ctx == .hereString || (ctx == .defaultWord && !(← get).ctx.posix)
-    let m := if m == .hereString then .normal else if m == .defaultWord then .operand else m
-    let read := readPartsIn parse fuel ctx
+    let m := if m == .hereString then .normal
+      else if m == .defaultWord && ctx == .quoted then .quotedDefault
+      else m
+    -- Pattern scans must not consume the closing brace of a default
+    -- operand. Quotes and nested substitutions have their own stops.
+    let bounded := m == .defaultWord || (m == .pattern && stops.contains '}')
+    let read : ReadParts := fun mode ends =>
+      let guardBrace := bounded && (mode == .bracket || mode == .pattern)
+      readPartsIn parse fuel ctx mode (if guardBrace then ends.push '}' else ends)
     let mut ps : Array WordPart := #[]
     let mut start ← position
     let initial := start
