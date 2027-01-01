@@ -77,11 +77,19 @@ private def readDocument (read : ReadParts) (header : HereDoc) : P HereDoc := do
   let mut content := HereBody.literal body
   if expand then
     -- Limit word scanning to the body while retaining absolute byte offsets.
-    set { after with src := after.src.extract 0 stop, pos := start }
-    let ps ← read (if header.stripTabs then .hereStrip else .here) ""
-    if (← get).src.size != stop then unsupported "alias in heredoc substitution"
-    let docs := (← get).documents
-    set { after with documents := docs }
+    let initial := { after with src := after.src.extract 0 stop, pos := start }
+    let scan := read (if header.stripTabs then .hereStrip else .here) ""
+    set initial
+    let mut ps ← scan
+    let resolved ← get
+    if !after.ctx.aliases.isEmpty && resolved.src != initial.src then
+      unsupported "alias in heredoc substitution"
+    -- A substitution in this body can itself queue documents. Outer replay
+    -- jumps over the body, so attach those documents here, innermost first.
+    if resolved.documents.size > after.documents.size then
+      set { initial with documents := resolved.documents, replay := true }
+      ps ← scan
+    set { after with documents := resolved.documents }
     content := .expandable ps
   return { header with bodySpan := ⟨start, stop - start⟩, body := content, terminator := term }
 

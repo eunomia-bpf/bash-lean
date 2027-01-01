@@ -45,6 +45,23 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
   let .literal b := doc.body | return false
   return b == "one\ntwo\n".toUTF8 && doc.delimiter == "EOF2".toUTF8
 
+-- Oils here-doc.test.sh, nested documents. The inner header must refer
+-- to the resolved document even when replay skips the entire outer body.
+#guard Id.run do
+  let src := "cat <<- EOF\n\toutside\n\t$(cat <<- INSIDE\n\t\tinside\nINSIDE\n)\nEOF\n"
+  let .parsed s rest := parseNext {} (src ++ "next\n").toUTF8 | return false
+  let [cmd] := s.body.commands | return false
+  let [outer] := hereDocs cmd.value.immediateRedirections | return false
+  let .expandable [.literal before, .command .dollarParen sub, .literal after] :=
+    outer.body | return false
+  let [inner] := sub.commands | return false
+  let [doc] := hereDocs inner.value.immediateRedirections | return false
+  let .expandable [.literal inside] := doc.body | return false
+  return s.source == src.toUTF8 && rest == "next\n".toUTF8 &&
+    before == "outside\n".toUTF8 && after == "\n".toUTF8 && inside == "inside\n".toUTF8 &&
+    doc.bodySpan.read? s.source == some "\t\tinside\n".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "INSIDE\n".toUTF8
+
 -- GNU exp.tests, two layers of backslash quoting
 #guard parses "recho `echo \\\\\\\\`\n" fun s => Id.run do
   let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
