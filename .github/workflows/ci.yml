@@ -25,6 +25,8 @@ jobs:
         run: lake env lean tests/Syntax.lean
       - name: Shell parser regression cases
         run: lake env lean tests/Parser.lean
+      - name: Parser CLI and binary frames
+        run: python3 tests/parser/test_cli.py
       - name: Proof escapes check
         run: python3 tests/checks/check_proofs.py
       - name: Line limit check

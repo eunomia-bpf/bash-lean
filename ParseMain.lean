@@ -24,20 +24,26 @@ private def readBytes (input : IO.FS.Stream) (size : Option Nat) : IO ByteArray 
     bytes := bytes ++ part
   return bytes
 
+private def options (ctx : ParseCtx) : List String → ParseCtx × List String
+  | "--posix" :: rest => options { ctx with posix := true } rest
+  | "--extglob" :: rest => options { ctx with extglob := true } rest
+  | rest => (ctx, rest)
+
 def main (args : List String) : IO UInt32 := do
   let input ← IO.getStdin
-  let ctx : ParseCtx := { posix := args.contains "--posix", extglob := args.contains "--extglob" }
-  match args.filter (fun s => s != "--posix" && s != "--extglob") with
+  let (ctx, operands) := options {} args
+  match operands with
   | ["--batch"] =>
     repeat
       let header ← input.getLine
       if header.isEmpty then break
-      let some size := header.trimAscii.toString.toNat? | throw (IO.userError "invalid frame size")
+      unless header.endsWith "\n" do throw (IO.userError "truncated frame header")
+      let some size := (header.dropEnd 1).toString.toNat? | throw (IO.userError "invalid frame size")
       discard <| report ctx (← readBytes input (some size))
     return 0
   | [] | ["-"] => report ctx (← readBytes input none)
   | ["-c", src] => report ctx src.toUTF8
-  | [file] => report ctx (← IO.FS.readBinFile file)
+  | [file] | ["--", file] => report ctx (← IO.FS.readBinFile file)
   | _ =>
     IO.eprintln "usage: bashlean-parse [--posix] [--extglob] [FILE | -c SOURCE | --batch]"
     return 1
