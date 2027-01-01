@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: lake build
+      - name: Axiom gate
+        run: lake exe bashlean-axioms
+      - name: Axiom negative selftest
+        run: lake exe bashlean-selftest
+      - name: Proof escapes check
+        run: python3 tests/checks/check_proofs.py
+      - name: Line limit check
+        run: python3 tests/checks/check_lines.py
