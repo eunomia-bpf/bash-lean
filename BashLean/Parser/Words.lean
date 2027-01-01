@@ -181,27 +181,31 @@ def extglob (read : ReadParts) (op : GlobOp) : P WordPart := do
   expect ")"
   return .extglob op ⟨first, rest.toList⟩
 
-def bracePart (read : ReadParts) : P (Option WordPart) := do
+private def sequence? (raw : ByteArray) : Option WordPart := do
+  let str ← String.fromUTF8? raw
+  let a :: b :: tail := str.splitOn ".." | none
+  let valid := (a.toInt?.isSome && b.toInt?.isSome) ||
+    (a.length == 1 && b.length == 1 && a.toList.all Char.isAlpha && b.toList.all Char.isAlpha)
+  guard (valid && tail.length ≤ 1 && tail.all (·.toInt?.isSome))
+  return .sequence a.toUTF8 b.toUTF8 (tail.head?.map String.toUTF8)
+
+/-- Keep already-scanned inner words when the braces turn out to be literal.
+This avoids repeated descent through nested, non-expanding braces. -/
+def braceParts (read : ReadParts) : P Parts := do
   advance
   let start ← position
   let first ← read .brace ",}"
-  if ← eat "," then
-    let second ← read .brace ",}"
-    let mut rest := #[]
-    for _ in [:(← remaining)] do
-      if !(← eat ",") then break
-      rest := rest.push (← read .brace ",}")
-    if ← eat "}" then return some (.alternatives first second rest.toList)
-  else
-    let raw ← bytesFrom start
-    if ← eat "}" then
-      let some str := String.fromUTF8? raw | return none
-      let a :: b :: tail := str.splitOn ".." | return none
-      let valid := (a.toInt?.isSome && b.toInt?.isSome) ||
-        (a.length == 1 && b.length == 1 && a.toList.all Char.isAlpha && b.toList.all Char.isAlpha)
-      if valid && tail.length ≤ 1 && tail.all (·.toInt?.isSome) then
-        return some (.sequence a.toUTF8 b.toUTF8 (tail.head?.map String.toUTF8))
-  return none
+  let mut others := #[]
+  for _ in [:(← remaining)] do
+    if !(← eat ",") then break
+    others := others.push (← read .brace ",}")
+  let raw ← bytesFrom start
+  let closed ← eat "}"
+  if closed then
+    if let second :: rest := others.toList then return [.alternatives first second rest]
+    if let some seq := sequence? raw then return [seq]
+  let tail := others.toList.flatMap (fun ps => WordPartF.literal ",".toUTF8 :: ps)
+  return .literal "{".toUTF8 :: first ++ tail ++ (if closed then [.literal "}".toUTF8] else [])
 
 def stopWord (s : Cursor) (m : Mode) (stops : String) (depth : Nat) : Bool :=
   s.done || (depth == 0 && stops.contains s.char) ||
@@ -220,8 +224,7 @@ def escapedPart (m : Mode) : P WordPart := do
   if c == '\n' then return .continuation
   return .escaped c.toNat.toUInt8
 
-/-- Return none for ordinary bytes. Speculative brace and bracket expressions
-roll back when no syntactic closing delimiter exists. -/
+/-- Return none for ordinary bytes, including unmatched pattern brackets. -/
 def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     P (Option WordPart) := do
   let s ← get
@@ -278,9 +281,6 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
         set { t with pos := t.pos + 1 }
         return some (.bracket (if pre.size == 0 then ps else .literal pre :: ps))
     set s
-  if c == '{' && !s.ctx.posix && (m == .normal || m == .brace) then
-    if let some part ← bracePart read then return some part
-    set s
   return none
 
 def readParts (parse : ReadList) : Nat → ReadParts
@@ -293,6 +293,11 @@ def readParts (parse : ReadList) : Nat → ReadParts
     for _ in [:(← remaining)] do
       let s ← get
       if stopWord s m stops depth then break
+      if s.char == '{' && !s.ctx.posix && (m == .normal || m == .brace) then
+        if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
+        ps := ps ++ (← braceParts (readParts parse fuel)).toArray
+        start ← position
+        continue
       if m == .hereStrip && s.char == '\t' && (s.pos == initial || s.src[s.pos - 1]? == some 10) then
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
         discard <| takeWhile (· == '\t')

@@ -50,6 +50,15 @@ def lists : Nat → ReadList
     let mut chains := #[]
     linebreak read
     for _ in [:(← remaining) + 1] do
+      -- Recheck the list boundary when an alias removes a whole command.
+      expandAlias true
+      if (← peek) == '\n' then
+        if oneLine then
+          advance
+          drain read
+          return ⟨chains.toList, none⟩
+        linebreak read
+        continue
       let s ← get
       if s.done then
         if !stops.isEmpty then syntaxError "unterminated command list"

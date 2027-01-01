@@ -75,6 +75,11 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
 #guard parses "qfoo\n" (fun s => s.body.commands.length == 1)
   { aliases := [("qfoo", "qbar"), ("qbar", "qbaz"), ("qbaz", "quux"), ("quux", "qfoo")] }
 
+-- Smoosh builtin.alias.empty.test, after installation of the empty alias
+#guard Id.run do
+  let .parsed s rest := parseNext { aliases := [("empty", "")] } "empty\n".toUTF8 | return false
+  return s.body.commands.isEmpty && rest.size == 0
+
 -- Smoosh semantics.return.or.test, input boundary after a multiline function
 #guard Id.run do
   let fn := "f() {\n  return 5 || echo fail passthrough\n}\n"
