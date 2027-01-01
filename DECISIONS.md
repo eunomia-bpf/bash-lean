@@ -33,6 +33,12 @@ verified modules; the only exception is the selftest module.
 sources; `tests/checks/check_lines.py` enforces a per-file line cap;
 `.github/scripts/check_pr_template.py` enforces the pull-request template.
 
+## D6 — Allowlisted requirement citations
+
+Every PR body cites at least one allowlisted requirement ID from
+`docs/REQUIREMENTS_ALLOWLIST.md`; `.github/scripts/check_pr_template.py`
+rejects unknown IDs and PRs without citations.
+
 ## D5 — Model the real OS environment
 
 The OS model tracks VFS paths, `environ`, `PATH`, file descriptors, pipes, and

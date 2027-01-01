@@ -1,4 +1,8 @@
 import Lean
+import BashLean.OS.Path
+import BashLean.OS.Vfs
+import BashLean.OS.Env
+import BashLean.OS.Precondition
 
 open Lean
 
