@@ -1,4 +1,5 @@
 import BashLean.Parser.Words
+import BashLean.Parser.AnsiC
 
 namespace BashLean.Parser
 open BashLean.Syntax
@@ -12,7 +13,13 @@ private def unquote (ps : Parts) : P (ByteArray × Bool) := do
     | .continuation => continue
     | .singleQuoted b => quoted := true; bytes := bytes ++ b
     | .escaped b => quoted := true; bytes := bytes.push b
-    | .doubleQuoted parts =>
+    | .ansiCQuoted spelling =>
+      quoted := true
+      match decodeAnsiC spelling with
+      | .ok b => bytes := bytes ++ b
+      | .error why => unsupported why
+    -- In the absence of a message catalog the localized spelling is unchanged.
+    | .localized parts | .doubleQuoted parts =>
       quoted := true
       for inner in parts do
         match inner with

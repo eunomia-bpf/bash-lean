@@ -263,8 +263,16 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     discard <| read .arithmetic ")"
     expect ")"
     return some (.literal (← bytesFrom s.pos))
-  if m == .delimiter && c == '$' && s.char 1 == '\'' then
-    unsupported "ANSI-C heredoc delimiter"
+  if m == .delimiter && c == '$' && s.nextJoined.char == '\'' then
+    modify Cursor.nextJoined
+    advance
+    return some (.ansiCQuoted (← singleQuote true))
+  if m == .delimiter && c == '$' && s.nextJoined.char == '"' then
+    modify Cursor.nextJoined
+    advance
+    let ps ← read .delimiterQuote "\""
+    expect "\""
+    return some (.localized ps)
   if c == '$' && m != .delimiter && m != .delimiterQuote then return some (← dollar parse read (!quoted))
   if c == '`' && m != .delimiter && m != .delimiterQuote then
     advance

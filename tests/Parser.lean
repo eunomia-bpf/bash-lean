@@ -83,6 +83,34 @@ def parses (src : String) (test : Script → Bool) (ctx : ParseCtx := {}) : Bool
     doc.bodySpan.read? s.source == some "\t\tinside\n".toUTF8 &&
     (doc.terminator.bind (·.read? s.source)) == some "INSIDE\n".toUTF8
 
+-- Quote removal on the delimiter is needed during parsing, before any
+-- ordinary word expansion. Preserve the spelling separately from its bytes.
+#guard parses "cat <<-$'E\\x4e\\104'\n\t${v}\n\tEND\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal b := doc.body | return false
+  let [.ansiCQuoted raw] := doc.delimiterWord.parts | return false
+  return doc.stripTabs && b == "${v}\n".toUTF8 && raw == "E\\x4e\\104".toUTF8 &&
+    doc.delimiter == "END".toUTF8 &&
+    doc.delimiterWord.span.read? s.source == some "$'E\\x4e\\104'".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some "\tEND\n".toUTF8
+
+#guard parses "cat <<$\"EOF\"\n$v\nEOF\n" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal body := doc.body | return false
+  return body == "$v\n".toUTF8 && doc.delimiter == "EOF".toUTF8
+
+#guard Id.run do
+  let .ok b := decodeAnsiC "\\u03bb\\cA\\t\\q\\xFF\\000more".toUTF8 | return false
+  return b == ("λ".toUTF8.push 1 ++ "\t\\q".toUTF8).push 255
+
+#guard parses "x >-" fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [r] := cmd.value.immediateRedirections | return false
+  let .file .write ⟨_, [.literal path]⟩ := r.op | return false
+  return path == "-".toUTF8
+
 -- GNU exp.tests, two layers of backslash quoting
 #guard parses "recho `echo \\\\\\\\`\n" fun s => Id.run do
   let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
