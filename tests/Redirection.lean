@@ -54,7 +54,46 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
-#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.defaulting .useDefault false []))]⟩ == none
+/-- A `${V…operand}` defaulting word. -/
+def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
+    (.defaulting op colon operand))]⟩
+
+-- Defaulting: colon tests null as well as unset; operands expand recursively.
+#guard staticWord? [] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
+#guard staticWord? [] (dfltWord .useDefault false [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
+#guard staticWord? [] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some []
+#guard staticWord? [] (dfltWord .useAlternate false [.literal "alt".toUTF8]) == some []
+#guard staticWord? [("V", "")] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
+#guard staticWord? [("V", "")] (dfltWord .useDefault false [.literal "dflt".toUTF8]) == some []
+#guard staticWord? [("V", "")] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some []
+#guard staticWord? [("V", "")] (dfltWord .useAlternate false [.literal "alt".toUTF8]) == some "alt".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "x".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useDefault false [.literal "dflt".toUTF8]) == some "x".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useAlternate true [.literal "alt".toUTF8]) == some "alt".toUTF8.toList
+#guard staticWord? [("V", "x")] (dfltWord .useAlternate false [.literal "alt".toUTF8]) == some "alt".toUTF8.toList
+-- Nested defaults and operand expansion.
+#guard staticWord? [] (dfltWord .useDefault true
+    [.parameter (.braced false (.variable "W".toUTF8 none)
+      (.defaulting .useDefault true [.literal "/fallback".toUTF8]))]) == some "/fallback".toUTF8.toList
+#guard staticWord? [("W", "x")] (dfltWord .useDefault true
+    [.parameter (.braced false (.variable "W".toUTF8 none)
+      (.defaulting .useDefault true [.literal "/fallback".toUTF8]))]) == some "x".toUTF8.toList
+#guard staticWord? [("HOME", "/work")] (dfltWord .useDefault true
+    [.parameter (.bare (.variable "HOME".toUTF8 none))]) == some "/work".toUTF8.toList
+-- An unselected operand is not expanded, so dynamic parts in it are harmless.
+#guard staticWord? [("V", "x")] (dfltWord .useDefault true [.star]) == some "x".toUTF8.toList
+#guard staticWord? [] (dfltWord .useAlternate true [.star]) == some []
+-- Assigning and error operators have no pure expansion.
+#guard staticWord? [] (dfltWord .assignDefault true [.literal "dflt".toUTF8]) == none
+#guard staticWord? [("V", "x")] (dfltWord .assignDefault false [.literal "dflt".toUTF8]) == none
+#guard staticWord? [] (dfltWord .errorIfUnset true [.literal "boom".toUTF8]) == none
+#guard staticWord? [("V", "x")] (dfltWord .errorIfUnset false [.literal "boom".toUTF8]) == none
+-- Non-variable parameters and indirect expansions stay rejected.
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
+    (.defaulting .useDefault true [.literal "dflt".toUTF8]))]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "V".toUTF8 none)
+    (.defaulting .useDefault true [.literal "dflt".toUTF8]))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (Parameter.positional 1))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.star]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.ansiCQuoted "\\n".toUTF8]⟩ == some [10]
