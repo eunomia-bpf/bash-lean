@@ -4,7 +4,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ## Explicit Allowlist Policy
 
-- **Allowlisted (generated directly from conversation history, `43` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
+- **Allowlisted (generated directly from conversation history, `45` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
 - **Excluded from public Git by policy**: Operational chatter, internal development-tooling references, cluster/account administration, and unrelated topics. Where a message mixes an operational clause with a core technical directive, only the exact verbatim technical clauses are included (`clause-allowlisted`).
 - **Automated verification**: Every entry is machine-checked to be a literal substring of the original human request and free of internal tooling, host, credential, or personal-account identifiers.
 
@@ -55,6 +55,8 @@ This document records the project sponsor's verbatim technical, architectural, v
 | `V-091` | `2027-01-01T04:58:23Z` | `7f76c9c54b9df07c` | `clause-allowlisted` | Phase 1 Goal: 100% Coverage of H2-2026 Trajectory Commands, Bash & Python Semantics, Full Replay & End-to-End Proof |
 | `V-092` | `2027-01-01T04:58:46Z` | `5279f1a947f43db5` | `full-verbatim` | Zero Hand-Written Per-Command Semantics: Generic Verified Bash Interpreter & End-to-End General Verification |
 | `V-094` | `2027-01-01T05:09:13Z` | `cd592421d6c26f7c` | `full-verbatim` | Authoritative Large Bash Test Suites & Real Execution Model (Non-Ad-Hoc) |
+| `V-097` | `2027-01-01T05:39:02Z` | `3fee7e5c77cf17b2` | `full-verbatim` | Direct Vendoring of License-Compatible Open-Source Lean Proof Code (Bash, OS Environment, Syscall, Python) With Upstream License Headers |
+| `V-098` | `2027-01-01T05:39:13Z` | `5a60c7437ff2d467` | `full-verbatim` | No External Third-Party Dependencies: Copy Compatible Upstream Code Directly In-Tree |
 
 ## Verbatim Entries
 
@@ -231,3 +233,11 @@ This document records the project sponsor's verbatim technical, architectural, v
 ### V-094 — Authoritative Large Bash Test Suites & Real Execution Model (Non-Ad-Hoc) (`2027-01-01T05:09:13Z`, `full-verbatim`)
 
 > 除了这个，还有什么比较大的 bash 环境，然后可以来做科里拉里的测试？不要 ad-hoc 地做，而是去真正实现整个 bash 的真实硬件模式吧。 
+
+### V-097 — Direct Vendoring of License-Compatible Open-Source Lean Proof Code (Bash, OS Environment, Syscall, Python) With Upstream License Headers (`2027-01-01T05:39:02Z`, `full-verbatim`)
+
+> 你也可以看看有什么能复用的代码，就是别人已经做过的一部分证明代码，可以进一步搜索一下。只要 license 不冲突，可以把它的代码直接复制进来，当然 license 头要加上，就是我们直接开始继续，就是可以节省一些我们的精力。可以找找。 比如说别人对 bash 有没有做一些 lean 的建模，比如说别人对系统环境有没有做一些 lean 的建模，别人对 syscall 有什么建模，这些东西。 
+
+### V-098 — No External Third-Party Dependencies: Copy Compatible Upstream Code Directly In-Tree (`2027-01-01T05:39:13Z`, `full-verbatim`)
+
+> 不要 share the party，直接复制进来。 
