@@ -1,32 +1,27 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
+import BashLean.Semantics.SubAndTransform
 
 /-!
 # Static word expansion
 
-The statically determined fragment of word expansion: literals, backslash
-escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
-operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, and the literal
-pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
-`${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
-`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
-expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, and the case-conversion
-operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
-`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), evaluated
-against an `Env` (the ordered `environ` list). Every other construct —
-command or process substitution, arithmetic, globs, tilde, brace
-expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}` and
-the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
-exit, so no pure expansion exists), positional and special parameters,
-subscripts — is rejected with `none` rather than approximated. This is the
-boundary at which the redirection and pipeline layer below takes over: a
-redirect operand is only acted on when its expansion is statically
-determined.
+The statically determined fragment of word expansion: literals, escapes,
+quotes, continuations, bare `$NAME` / `${NAME}` / `${#NAME}` lookups,
+non-assigning, non-aborting defaults `${NAME-word}` / `${NAME:-word}` /
+`${NAME+word}` / `${NAME:+word}`, literal pattern removal and replacement
+`${NAME#pat}`, `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}`,
+`${NAME/pat/repl}`, `${NAME//pat/repl}`, `${NAME/#pat/repl}`,
+`${NAME/%pat/repl}`, case conversion `${NAME^pat}` / `${NAME^^pat}` /
+`${NAME,pat}` / `${NAME,,pat}` / `${NAME~pat}` / `${NAME~~pat}` (see
+`BashLean.Semantics.CaseConversion`), substring
+`${NAME:offset[:length]}` and the `@U` / `@L` / `@u` / `@Q` transforms
+(see `BashLean.Semantics.SubAndTransform`), against an `Env`. Every
+other construct — command or process substitution, arithmetic, globs,
+tilde, brace expansion, assigning or aborting defaults, positional and
+special parameters, subscripts — is rejected with `none` rather than
+approximated. This is the boundary at which the redirection and pipeline
+layer below takes over.
 -/
 
 namespace BashLean.Semantics
@@ -409,8 +404,11 @@ termination_by _ _ _ pattern => sizeOf pattern + 1
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
 default forms handled by `expandDefaulting`, the literal pattern
 removal and replacement forms handled by `expandRemove` and
-`expandReplace`, and the case-conversion forms handled by
-`expandChangeCase` and `expandToggleCase`. -/
+`expandReplace`, the case-conversion forms handled by
+`expandChangeCase` and `expandToggleCase`, the substring form
+handled by `expandSubstring`, and the `@U` / `@L` / `@u` / `@Q`
+transforms handled by `expandTransform` (both in
+`BashLean.Semantics.SubAndTransformProofs`). -/
 def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | _, true, _, _ => none
@@ -425,7 +423,8 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
     expandReplace env p mode pattern replacement
   | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
-  | _, _, _, _ => none
+  | env, false, p, .substring offset length => expandSubstring env p offset length
+  | env, false, p, .transform op => expandTransform env p op
 termination_by _ _ _ op => sizeOf op + 1
 end
 
