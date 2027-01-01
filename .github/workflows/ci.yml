@@ -29,6 +29,8 @@ jobs:
         run: lake env lean tests/Syntax.lean
       - name: Shell parser regression cases
         run: lake env lean tests/Parser.lean
+      - name: Redirection and pipeline setup
+        run: lake env lean tests/Redirection.lean
       - name: Parser CLI and binary frames
         run: python3 tests/parser/test_cli.py
       - name: Proof escapes check

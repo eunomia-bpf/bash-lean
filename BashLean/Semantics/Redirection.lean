@@ -16,8 +16,8 @@ or a dynamic descriptor is rejected with `none` rather than approximated.
 a list of primitive descriptor steps. `runSteps` executes those steps in
 order, threading the world, and stops at the first non-successful step,
 leaving the world as the last successful step produced it. A successful
-file redirection ends with the opened descriptor installed on the target
-descriptor; a successful `dup` step ends with the source description
+file redirection ends with the opened file installed on its target
+descriptors; a successful `dup` step ends with the source description
 installed on the target, which is exactly `OS.dup2_replace` and
 `OS.dup2_self` (with `OS.dup2_bad_source` covering the failure case).
 
@@ -40,13 +40,13 @@ def defaultFd (dir : Direction) : Fd :=
   | .input => 0
   | .output => 1
 
-/-- A primitive descriptor step, in the only forms redirection and
-pipeline setup can need. -/
+/-- A primitive step, in the only forms redirection and pipeline setup
+can need. `open` names the descriptors to install the file on, so a plan
+never refers to the number the kernel will return. -/
 inductive RedirStep where
-  | open (path : String) (flags : OpenFlags)
+  | open (path : String) (flags : OpenFlags) (targets : List Fd)
   | dup2 (src dst : Fd)
   | close (fd : Fd)
-  | pipe
 deriving DecidableEq, Repr
 
 /-- `open` flags for a file redirection operator. `readWrite` is the
@@ -67,41 +67,42 @@ def targetFd? (dir : Direction) : FdSource → Option Fd
   | .number n => some n
   | .variable _ => none
 
-/-- Placeholder descriptor used in a plan for the descriptor an `open`
-or a `pipe` will return. `runStep` replaces every occurrence of
-`freshFd` with the descriptor actually returned by the most recent
-`open`. -/
-def freshFd : Fd := 0
+/-- An unquoted parameter is split on `IFS` and globbed, and the redirection
+fails unless one word remains. `IFS` is not part of `Env`, so only quoted
+parameters have a known path. -/
+def unquotedParam : WordPart → Bool
+  | .parameter _ => true
+  | _ => false
 
-/-- Plan a file redirection: open the operand, install the fresh
-descriptor on the target, then close the fresh descriptor. Closing it
-is a no-op when the fresh descriptor already is the target. -/
+/-- The path named by a statically determined redirect operand. -/
+def operandPath? (env : Env) (w : Word) : Option String :=
+  if w.parts.any unquotedParam then none else staticString? env w
+
+/-- Plan a file redirection onto its target descriptor. -/
 def planFile (env : Env) (dir : Direction) (source : FdSource)
     (op : FileOp) (w : Word) : Option (List RedirStep) := do
   let dst ← targetFd? dir source
-  let path ← staticString? env w
-  pure [.open path (fileFlags op), .dup2 freshFd dst, .close freshFd]
+  let path ← operandPath? env w
+  pure [.open path (fileFlags op) [dst]]
 
-/-- Plan a descriptor duplication. A numeric source duplicates onto the
-target; a `-` target closes the source; a word target is dynamic and
+/-- Plan a descriptor duplication. Copying or moving a descriptor onto
+itself does nothing, even when it is closed. A word target is dynamic and
 rejected. -/
 def planDup (_env : Env) (dir : Direction) (source : FdSource)
     (target : DupTarget Word) : Option (List RedirStep) := do
   let dst ← targetFd? dir source
   match target with
-  | .copy src => pure [.dup2 src dst]
-  | .move src => pure [.dup2 src dst, .close src]
+  | .copy src => pure (if src = dst then [] else [.dup2 src dst])
+  | .move src => pure (if src = dst then [] else [.dup2 src dst, .close src])
   | .close => pure [.close dst]
   | .word _ => none
 
-/-- Plan a `&>` / `&>>` redirection: open the operand, then install the
-fresh descriptor on both `1` and `2`, in that order, so the two
-descriptors share one open file description and one offset. -/
+/-- Plan a `&>` / `&>>` redirection: install the file on both `1` and `2`,
+so the two descriptors share one open file description and one offset. -/
 def planBoth (env : Env) (append : Bool) (w : Word) :
     Option (List RedirStep) := do
-  let path ← staticString? env w
-  pure [.open path (if append then fileFlags .append else fileFlags .write),
-    .dup2 freshFd 1, .dup2 freshFd 2, .close freshFd]
+  let path ← operandPath? env w
+  pure [.open path (if append then fileFlags .append else fileFlags .write) [1, 2]]
 
 /-- Plan one parsed redirection. Heredocs and here-strings are rejected
 here: their bodies are read by the parser and bound in source order
@@ -111,7 +112,7 @@ is left to the evaluator that owns the body. -/
 def planRedir (env : Env) (r : Redirection) : Option (List RedirStep) :=
   match r.op with
   | .file op w =>
-    planFile env (match op with | .read => .input | _ => .output) r.source op w
+    planFile env (match op with | .read | .readWrite => .input | _ => .output) r.source op w
   | .dup dir target => planDup env dir r.source target
   | .both append w => planBoth env append w
   | .hereDoc _ => none
@@ -131,19 +132,19 @@ theorem planRedirs_cons {env : Env} {r : Redirection} {rs : List Redirection}
     planRedirs env (r :: rs) = some (steps ++ rest) := by
   simp only [planRedirs, hp, hr, Option.bind_some, Option.map_some]
 
-/-- A file redirection plans to exactly an open, a `dup2` and a close. -/
+/-- A file redirection plans to a single open onto its target. -/
 theorem planFile_shape {env : Env} {dir : Direction} {source : FdSource}
     {op : FileOp} {w : Word} {dst : Fd} {path : String}
     (ht : targetFd? dir source = some dst)
-    (hp : staticString? env w = some path) :
-    planFile env dir source op w = some [.open path (fileFlags op), .dup2 freshFd dst, .close freshFd] := by
+    (hp : operandPath? env w = some path) :
+    planFile env dir source op w = some [.open path (fileFlags op) [dst]] := by
   simp [planFile, ht, hp]
 
-/-- A numeric duplication plans to a single `dup2`. -/
+/-- A numeric duplication of another descriptor plans to a single `dup2`. -/
 theorem planDup_copy {env : Env} {dir : Direction} {source : FdSource}
-    {src dst : Fd} (ht : targetFd? dir source = some dst) :
+    {src dst : Fd} (ht : targetFd? dir source = some dst) (different : src ≠ dst) :
     planDup env dir source (.copy src) = some [.dup2 src dst] := by
-  simp [planDup, ht]
+  simp [planDup, ht, different]
 
 /-- A dynamic `{varname}` source never plans. -/
 theorem planRedir_variable_source_none {env : Env} {op : FileOp} {w : Word} :
@@ -158,47 +159,64 @@ theorem planRedir_hereDoc_none {env : Env} {doc : HereDoc} :
 theorem planRedir_hereString_none {env : Env} {w : Word} :
     planRedir env ⟨⟨0, 0⟩, .implicitFd, .hereString w⟩ = none := rfl
 
-/-- Execute one planned step, substituting the descriptor returned by
-the most recent `open` for `freshFd` in `dup2`/`close` steps. Returns
-the result, the world, and the fresh descriptor to carry forward. -/
-def runStep (w : World) (fresh : Option Fd) (step : RedirStep) :
-    Result (Option Fd) × World :=
-  match step with
-  | .open path flags =>
-    match w.syscall (.open path flags 0o666) with
-    | (.ok (.okFd fd), w') => (.ok (some fd), w')
-    | (res, w') => ((match res with | .ok _ => .ok none | .error e => .error e | .blocked => .blocked | .unsupported why => .unsupported why), w')
-  | .dup2 src dst =>
-    let src' := if src == freshFd then fresh.getD src else src
-    let dst' := if dst == freshFd then fresh.getD dst else dst
-    let (res, w') := w.syscall (.dup2 src' dst')
-    ((match res with | .ok _ => .ok fresh | .error e => .error e | .blocked => .blocked | .unsupported why => .unsupported why), w')
-  | .close fd =>
-    let fd' := if fd == freshFd then fresh.getD fd else fd
-    let (res, w') := w.syscall (.close fd')
-    ((match res with | .ok _ => .ok fresh | .error e => .error e | .blocked => .blocked | .unsupported why => .unsupported why), w')
-  | .pipe =>
-    let (res, w') := w.makePipe false false
-    ((match res with | .ok _ => .ok fresh | .error e => .error e | .blocked => .blocked | .unsupported why => .unsupported why), w')
+/-- Run one request, keeping only success or failure. -/
+def runOp (w : World) (op : PosixOp) : Result Unit × World :=
+  let (res, w') := w.syscall op
+  (match res with
+    | .ok _ => .ok ()
+    | .error e => .error e
+    | .blocked => .blocked
+    | .unsupported why => .unsupported why, w')
 
-/-- Execute a plan in order, threading the world and the most recent
-fresh descriptor. The first non-`ok` step stops the run; the returned
-world is the one produced by the last successful step (or the input
-world when the first step fails). -/
-def runSteps (w : World) (steps : List RedirStep) : Result (Option Fd) × World :=
-  steps.foldl (fun acc step =>
-    match acc with
+/-- Run `step` in the world left by a successful `acc`. -/
+def andThen (acc : Result Unit × World) (step : World → Result Unit × World) :
+    Result Unit × World :=
+  match acc with
+  | (.ok (), w) => step w
+  | failed => failed
+
+/-- Install the newly opened `fd` on each target, then close it unless it
+is itself a target, which happens when that target was closed before. -/
+def installFd (w : World) (fd : Fd) (targets : List Fd) : Result Unit × World :=
+  let installed := (targets.filter (· != fd)).foldl
+    (fun acc dst => andThen acc (runOp · (.dup2 fd dst))) (.ok (), w)
+  if fd ∈ targets then installed else andThen installed (runOp · (.close fd))
+
+/-- Execute one planned step. Like Bash, closing a descriptor that is
+already closed succeeds. -/
+def runStep (w : World) : RedirStep → Result Unit × World
+  | .open path flags targets =>
+    match w.syscall (.open path flags 0o666) with
+    | (.ok (.okFd fd), w') => installFd w' fd targets
+    | (.ok _, w') => (.unsupported "open returned no descriptor", w')
     | (.error e, w') => (.error e, w')
-    | (.unsupported why, w') => (.unsupported why, w')
     | (.blocked, w') => (.blocked, w')
-    | (.ok fresh, w') => runStep w' fresh step) (.ok none, w)
+    | (.unsupported why, w') => (.unsupported why, w')
+  | .dup2 src dst => runOp w (.dup2 src dst)
+  | .close fd => if w.fdEntry fd = none then (.ok (), w) else runOp w (.close fd)
+
+/-- Execute a plan in order, threading the world. The first failing step
+stops the run. -/
+def runSteps (w : World) (steps : List RedirStep) : Result Unit × World :=
+  steps.foldl (fun acc step => andThen acc (runStep · step)) (.ok (), w)
 
 /-- Plan and run the redirections of one command, in source order. -/
 def runRedirs (w : World) (env : Env) (rs : List Redirection) :
-    Result (Option Fd) × World :=
+    Result Unit × World :=
   match planRedirs env rs with
   | none => (.unsupported "dynamic redirection operand", w)
   | some steps => runSteps w steps
+
+/-- When the kernel returns the target itself, the file is already in
+place: nothing is duplicated and the target stays open. -/
+theorem installFd_self (w : World) (fd : Fd) : installFd w fd [fd] = (.ok (), w) := by
+  simp [installFd]
+
+/-- Otherwise the file is duplicated onto the target and the temporary
+descriptor is closed. -/
+theorem installFd_other (w : World) {fd dst : Fd} (different : fd ≠ dst) :
+    installFd w fd [dst] = andThen (runOp w (.dup2 fd dst)) (runOp · (.close fd)) := by
+  simp [installFd, andThen, different, Ne.symm different]
 
 /-- A successful `dup2` step in a plan is exactly the `OS.dup2_replace`
 shape: the target acquires the source's open file description and a
