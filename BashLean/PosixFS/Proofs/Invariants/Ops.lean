@@ -131,7 +131,7 @@ theorem evalOp_preserves_wf {prof : OsProfile} {s s' : FSState} {pid : Pid}
       | some fe =>
         simp only [hfe, List.mem_singleton, Outcome.ok.injEq] at h
         rcases h with ⟨hs', _⟩; subst hs'
-        exact FSState.allocFd_wf hwf false hpr ((hwf.procs_wf pid proc hpr).2 fd fe hfe).2
+        exact FSState.allocFd_wf (slot := lowestFreeFdFrom proc.fds 0 (proc.fds.length + 1)) hwf false hpr ((hwf.procs_wf pid proc hpr).2 fd fe hfe).2
   | dup2 oldfd newfd | dup3 oldfd newfd _ =>
     have dup_body : ∀ {clo : Bool} {proc : ProcState} {fe : FdEntry},
         s.procs.get pid = some proc →

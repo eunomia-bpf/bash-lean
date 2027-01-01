@@ -37,6 +37,8 @@ inductive Errno where
   | EINVAL
   | EMFILE
   | ENOSPC
+  | ESPIPE
+  | EPIPE
   | EROFS
   | EMLINK
   | ERANGE
@@ -66,6 +68,8 @@ def toLinuxNat : Errno → Nat
   | .EINVAL       => 22
   | .EMFILE       => 24
   | .ENOSPC       => 28
+  | .ESPIPE       => 29
+  | .EPIPE        => 32
   | .EROFS        => 30
   | .EMLINK       => 31
   | .ERANGE       => 34
@@ -92,6 +96,8 @@ def ofLinuxNat? : Nat → Option Errno
   | 22 => some .EINVAL
   | 24 => some .EMFILE
   | 28 => some .ENOSPC
+  | 29 => some .ESPIPE
+  | 32 => some .EPIPE
   | 30 => some .EROFS
   | 31 => some .EMLINK
   | 34 => some .ERANGE
@@ -119,6 +125,8 @@ def name : Errno → String
   | .EINVAL       => "EINVAL"
   | .EMFILE       => "EMFILE"
   | .ENOSPC       => "ENOSPC"
+  | .ESPIPE       => "ESPIPE"
+  | .EPIPE        => "EPIPE"
   | .EROFS        => "EROFS"
   | .EMLINK       => "EMLINK"
   | .ERANGE       => "ERANGE"

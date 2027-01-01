@@ -599,13 +599,13 @@ theorem createInodeInDir_wf {s : FSState} (hwf : s.WF) {d : InodeId}
       locks_wf := fun entry he => hSome entry.1 (hwf.locks_wf entry he)
       locks_consistent := hwf.locks_consistent }
 
-/-- Allocating a fresh per-process file descriptor at `s.nextFd` for a live `oid` preserves `WF`. -/
+/-- Allocating a fresh per-process file descriptor at `slot` for a live `oid` preserves `WF`. -/
 theorem allocFd_wf {s : FSState} (hwf : s.WF) {pid : Pid} {proc : ProcState}
-    {oid : OpenFileId} (cloexec : Bool)
+    {oid : OpenFileId} {slot : Fd} (cloexec : Bool)
     (hproc : s.procs.get pid = some proc)
     (hoid : (s.openFiles.get oid).isSome = true) :
-    ({ s.setProc pid { proc with fds := proc.fds.set s.nextFd ⟨oid, cloexec⟩ } with
-        nextFd := s.nextFd + 1 }).WF where
+    ({ s.setProc pid { proc with fds := proc.fds.set slot ⟨oid, cloexec⟩ } with
+        nextFd := max s.nextFd (slot + 1) }).WF where
   clock_valid := hwf.clock_valid
   root_exists := hwf.root_exists
   inodes_wf := hwf.inodes_wf
@@ -625,13 +625,13 @@ theorem allocFd_wf {s : FSState} (hwf : s.WF) {pid : Pid} {proc : ProcState}
       simp only [AssocMap.get_set_cases] at hf
       split at hf
       · rename_i heq; subst heq; simp only [Option.some.injEq] at hf; subst hf
-        exact ⟨Nat.lt_succ_self _, hoid⟩
+        exact ⟨Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _), hoid⟩
       · rcases hfds_p fd fe hf with ⟨hl, hs⟩
-        exact ⟨Nat.lt_trans hl (Nat.lt_succ_self _), hs⟩
+        exact ⟨Nat.lt_of_lt_of_le hl (Nat.le_max_left _ _), hs⟩
     · rcases hwf.procs_wf pid' proc' h with ⟨hcwd', hfds'⟩
       refine ⟨hcwd', fun fd fe hf => ?_⟩
       rcases hfds' fd fe hf with ⟨hl, hs⟩
-      exact ⟨Nat.lt_trans hl (Nat.lt_succ_self _), hs⟩
+      exact ⟨Nat.lt_of_lt_of_le hl (Nat.le_max_left _ _), hs⟩
   locks_wf := hwf.locks_wf
   locks_consistent := hwf.locks_consistent
 

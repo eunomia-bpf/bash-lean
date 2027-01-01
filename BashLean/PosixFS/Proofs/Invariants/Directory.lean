@@ -97,7 +97,7 @@ theorem openExisting_preserves_wf {prof : OsProfile} {s s' : FSState} {pid : Pid
         have hs2_wf := FSState.allocOfd_wf hs1_wf ofd hino_s1
         have hoid_s2 : (({ s1 with openFiles := s1.openFiles.set s1.nextOfd ofd, nextOfd := s1.nextOfd + 1 } : FSState).openFiles.get s1.nextOfd).isSome = true := by
           simp [AssocMap.get_set_eq]
-        exact FSState.allocFd_wf hs2_wf (oid := s1.nextOfd) flags.cloexec hproc_s1 hoid_s2
+        exact FSState.allocFd_wf (slot := lowestFreeFdFrom proc.fds 0 (proc.fds.length + 1)) hs2_wf (oid := s1.nextOfd) flags.cloexec hproc_s1 hoid_s2
 
 theorem createAndOpen_preserves_wf {prof : OsProfile} {s s' : FSState} {pid : Pid}
     {proc : ProcState} {parent : InodeId} {name : String} {flags : OpenFlags}
@@ -154,7 +154,7 @@ theorem createAndOpen_preserves_wf {prof : OsProfile} {s s' : FSState} {pid : Pi
               have hs2_wf := FSState.allocOfd_wf hs1_wf ofd hino_s1
               have hoid_s2 : (({ s1 with openFiles := s1.openFiles.set s1.nextOfd ofd, nextOfd := s1.nextOfd + 1 } : FSState).openFiles.get s1.nextOfd).isSome = true := by
                 simp [AssocMap.get_set_eq]
-              exact FSState.allocFd_wf hs2_wf (oid := s1.nextOfd) flags.cloexec hproc hoid_s2
+              exact FSState.allocFd_wf (slot := lowestFreeFdFrom proc.fds 0 (proc.fds.length + 1)) hs2_wf (oid := s1.nextOfd) flags.cloexec hproc hoid_s2
 
 theorem openCreatAux_preserves_wf (fuel : Nat) :
     ∀ {prof : OsProfile} {s s' : FSState}

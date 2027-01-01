@@ -288,9 +288,9 @@ theorem open_create_creator_bypass {prof : OsProfile} {s : FSState} {pid : Pid}
   let p' : ProcState := { proc with fds := proc.fds.set fd fe' }
   refine ⟨s3, fd, ofd, ?_, p', fe', ?_, ?_, ?_, rfl, rfl⟩
   · simp [s3, fd, s2, s1, ofd, oid, newNode, newIno, ng, ts, st, OpenFlags.wantsRead, OpenFlags.wantsWrite]
-  · simp [s3, fd, p', fe', allocFd, FSState.setProc, AssocMap.get_set_eq]
+  · simp [s3, fd, p', fe', allocFd, allocFdFrom, FSState.setProc, AssocMap.get_set_eq]
   · simp [p', fe', AssocMap.get_set_eq]
-  · simp [s3, s2, fe', oid, ofd, allocFd, FSState.setProc, AssocMap.get_set_eq]
+  · simp [s3, s2, fe', oid, ofd, allocFd, allocFdFrom, FSState.setProc, AssocMap.get_set_eq]
 
 /-- `dup` allocates a new descriptor pointing to the exact same `OpenFileId` as the original fd. -/
 theorem dup_shares_ofd {prof : OsProfile} {s s' : FSState} {pid : Pid} {fd newFd : Fd}
@@ -303,11 +303,11 @@ theorem dup_shares_ofd {prof : OsProfile} {s s' : FSState} {pid : Pid} {fd newFd
   simp only [hproc, hfd, List.mem_singleton, Outcome.ok.injEq] at hdup
   rcases hdup with ⟨hs', hnf⟩
   subst hs'
-  have hnf' : newFd = s.nextFd := by
-    simp only [allocFd] at hnf; exact PosixResult.okFd.inj hnf
+  have hnf' : newFd = (lowestFreeFdFrom proc.fds 0 (proc.fds.length + 1)) := by
+    simp only [allocFd, allocFdFrom] at hnf; exact PosixResult.okFd.inj hnf
   subst hnf'
-  exact ⟨{ proc with fds := proc.fds.set s.nextFd ⟨fe.ofd, false⟩ }, ⟨fe.ofd, false⟩,
-         by simp [allocFd, FSState.setProc, AssocMap.get_set_eq],
+  exact ⟨{ proc with fds := proc.fds.set (lowestFreeFdFrom proc.fds 0 (proc.fds.length + 1)) ⟨fe.ofd, false⟩ }, ⟨fe.ofd, false⟩,
+         by simp [allocFd, allocFdFrom, FSState.setProc, AssocMap.get_set_eq],
          by simp [AssocMap.get_set_eq], rfl⟩
 
 /-- `dup` always clears `O_CLOEXEC` on the newly allocated descriptor. -/
@@ -321,11 +321,11 @@ theorem dup_clears_cloexec {prof : OsProfile} {s s' : FSState} {pid : Pid} {fd n
   simp only [hproc, hfd, List.mem_singleton, Outcome.ok.injEq] at hdup
   rcases hdup with ⟨hs', hnf⟩
   subst hs'
-  have hnf' : newFd = s.nextFd := by
-    simp only [allocFd] at hnf; exact PosixResult.okFd.inj hnf
+  have hnf' : newFd = (lowestFreeFdFrom proc.fds 0 (proc.fds.length + 1)) := by
+    simp only [allocFd, allocFdFrom] at hnf; exact PosixResult.okFd.inj hnf
   subst hnf'
-  exact ⟨{ proc with fds := proc.fds.set s.nextFd ⟨fe.ofd, false⟩ }, ⟨fe.ofd, false⟩,
-         by simp [allocFd, FSState.setProc, AssocMap.get_set_eq],
+  exact ⟨{ proc with fds := proc.fds.set (lowestFreeFdFrom proc.fds 0 (proc.fds.length + 1)) ⟨fe.ofd, false⟩ }, ⟨fe.ofd, false⟩,
+         by simp [allocFd, allocFdFrom, FSState.setProc, AssocMap.get_set_eq],
          by simp [AssocMap.get_set_eq], rfl⟩
 
 private def closeFdStep (pid : Pid) (st : FSState) (x : Fd) : FSState :=

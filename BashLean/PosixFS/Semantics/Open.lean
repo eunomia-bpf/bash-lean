@@ -201,12 +201,6 @@ def resolveDirfd (s : FSState) (proc : ProcState) (dirfd : Option Fd) : Except E
     let (_, ofd, node) ← lookupFd s proc dfd
     if node.kind == .dir then .ok ofd.ino else .error .ENOTDIR
 
-def allocFd (s : FSState) (pid : Pid) (proc : ProcState) (oid : OpenFileId) (cloexec : Bool) :
-    FSState × Fd :=
-  let fd := s.nextFd
-  let proc' := { proc with fds := proc.fds.set fd ⟨oid, cloexec⟩ }
-  ({ s.setProc pid proc' with nextFd := fd + 1 }, fd)
-
 /-- Find the lowest unused descriptor `≥ start` by scanning up to `fuel` candidates. -/
 def lowestFreeFdFrom (fds : AssocMap Fd FdEntry) (start : Fd) : Nat → Fd
   | 0 => start
@@ -289,6 +283,11 @@ def allocFdFrom (s : FSState) (pid : Pid) (proc : ProcState) (minFd : Fd)
   let fd := lowestFreeFdFrom proc.fds minFd (proc.fds.length + 1)
   let proc' := { proc with fds := proc.fds.set fd ⟨oid, cloexec⟩ }
   ({ s.setProc pid proc' with nextFd := max s.nextFd (fd + 1) }, fd)
+
+/-- Open and dup use the same lowest-free search as F_DUPFD with minimum zero. -/
+def allocFd (s : FSState) (pid : Pid) (proc : ProcState) (oid : OpenFileId) (cloexec : Bool) :
+    FSState × Fd :=
+  allocFdFrom s pid proc 0 oid cloexec
 
 def buildDirEntries (s : FSState) (es : AssocMap String InodeId) : List DirEntry :=
   es.filterMap fun (name, cid) =>

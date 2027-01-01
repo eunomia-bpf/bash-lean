@@ -121,8 +121,8 @@ private def w2 : FSState :=
   let ofd : OpenFileDesc := ⟨2, 0, true, true, false, 0, false, false⟩
   { inodes := (w1.inodes.set 2 fNode).set 0 rNode
     openFiles := [(1, ofd)]
-    procs := [(1, rootProcW [(3, ⟨1, false⟩)])]
-    locks := [], nextIno := 3, nextOfd := 2, nextFd := 4, clock := t2 }
+    procs := [(1, rootProcW [(0, ⟨1, false⟩)])]
+    locks := [], nextIno := 3, nextOfd := 2, nextFd := 3, clock := t2 }
 private def w3 : FSState :=
   let t3 : Timestamp := ⟨1, 3⟩
   let fNode : Inode := ⟨.file, 0o644, 0, 0, .file hiW, ⟨1, 2⟩, t3, t3, []⟩
@@ -145,27 +145,27 @@ private def w6 : FSState :=
 theorem stepPosix_non_vacuous (prof : OsProfile) : NonVacuousPosix (stepPosixImpl prof) := by
   have h1 : StepPosix prof w0 1 (.mkdir "/d" 0o755) .okUnit w1 := by
     apply StepPosix.okFSM; cases prof <;> exact List.Mem.head _
-  have h2 : StepPosix prof w1 1 (.open "/f" flW 0o644) (.okFd 3) w2 := by
+  have h2 : StepPosix prof w1 1 (.open "/f" flW 0o644) (.okFd 0) w2 := by
     apply StepPosix.okFSM; cases prof <;> (dsimp only [evalOp, evalOpenAt]; unfold openCreatAux; exact List.Mem.head _)
-  have h3 : StepPosix prof w2 1 (.write 3 hiW) (.okNat 2) w3 := by
+  have h3 : StepPosix prof w2 1 (.write 0 hiW) (.okNat 2) w3 := by
     apply StepPosix.okFSM; cases prof <;> exact List.Mem.head _
-  have h4 : StepPosix prof w3 1 (.lseek 3 .set 0) (.okNat 0) w4 := by
+  have h4 : StepPosix prof w3 1 (.lseek 0 .set 0) (.okNat 0) w4 := by
     apply StepPosix.okFSM; cases prof <;> exact List.Mem.head _
-  have h5 : StepPosix prof w4 1 (.read 3 2) (.okBytes hiW) w5 := by
+  have h5 : StepPosix prof w4 1 (.read 0 2) (.okBytes hiW) w5 := by
     apply StepPosix.okFSM; cases prof <;> exact List.Mem.head _
   have h6 : StepPosix prof w5 1 (.unlink "/f") .okUnit w6 := by
     apply StepPosix.okFSM; cases prof <;> exact List.Mem.head _
   refine ⟨[ ⟨1, .mkdir "/d" 0o755, .okUnit⟩
-          , ⟨1, .open "/f" flW 0o644, .okFd 3⟩
-          , ⟨1, .write 3 hiW, .okNat 2⟩
-          , ⟨1, .lseek 3 .set 0, .okNat 0⟩
-          , ⟨1, .read 3 2, .okBytes hiW⟩
+          , ⟨1, .open "/f" flW 0o644, .okFd 0⟩
+          , ⟨1, .write 0 hiW, .okNat 2⟩
+          , ⟨1, .lseek 0 .set 0, .okNat 0⟩
+          , ⟨1, .read 0 2, .okBytes hiW⟩
           , ⟨1, .unlink "/f", .okUnit⟩ ], w6, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · exact .cons h1 (.cons h2 (.cons h3 (.cons h4 (.cons h5 (.cons h6 (.nil _))))))
   · exact ⟨1, "/d", 0o755, by simp⟩
-  · exact ⟨1, "/f", flW, 0o644, 3, by simp⟩
-  · exact ⟨1, 3, hiW, 2, by simp⟩
-  · exact ⟨1, 3, 2, hiW, by simp⟩
+  · exact ⟨1, "/f", flW, 0o644, 0, by simp⟩
+  · exact ⟨1, 0, hiW, 2, by simp⟩
+  · exact ⟨1, 0, 2, hiW, by simp⟩
   · exact ⟨1, "/f", by simp⟩
 
 /-! ## Comprehensive Core Obligations Package -/
