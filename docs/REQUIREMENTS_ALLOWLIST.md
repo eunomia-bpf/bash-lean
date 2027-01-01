@@ -4,7 +4,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ## Explicit Allowlist Policy
 
-- **Allowlisted (generated directly from conversation history, `39` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
+- **Allowlisted (generated directly from conversation history, `42` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
 - **Excluded from public Git by policy**: Operational chatter, internal development-tooling references, cluster/account administration, and unrelated topics. Where a message mixes an operational clause with a core technical directive, only the exact verbatim technical clauses are included (`clause-allowlisted`).
 - **Automated verification**: Every entry is machine-checked to be a literal substring of the original human request and free of internal tooling, host, credential, or personal-account identifiers.
 
@@ -51,6 +51,9 @@ This document records the project sponsor's verbatim technical, architectural, v
 | `V-082` | `2027-01-01T01:53:49Z` | `078c4f7b9314ddf5` | `full-verbatim` | True Formal Bash Verification (Non-Ad-Hoc Guarantee) |
 | `V-083` | `2027-01-01T01:55:53Z` | `63d7bc43799e74bf` | `clause-allowlisted` | Full Formal Verification Framework Direction Across Both Repos |
 | `V-086` | `2027-01-01T02:04:15Z` | `3eb723b83a8b5f31` | `full-verbatim` | Forbid PCC Terminology |
+| `V-088` | `2027-01-01T04:54:37Z` | `bd4ecacbbf26e7d3` | `full-verbatim` | Priority Realignment: Build Complete Formal Semantics First |
+| `V-091` | `2027-01-01T04:58:23Z` | `7f76c9c54b9df07c` | `clause-allowlisted` | Phase 1 Goal: 100% Coverage of H2-2026 Trajectory Commands, Bash & Python Semantics, Full Replay & End-to-End Proof |
+| `V-092` | `2027-01-01T04:58:46Z` | `5279f1a947f43db5` | `full-verbatim` | Zero Hand-Written Per-Command Semantics: Generic Verified Bash Interpreter & End-to-End General Verification |
 
 ## Verbatim Entries
 
@@ -80,7 +83,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ### V-041 — Core Vision: Verified Bash, C Utilities & Python Semantics Without Sandbox (`2026-12-31T07:27:33Z`, `full-verbatim`)
 
-> 因为我们还是不知道对应的用户态程序是怎么表达的，我想说的是对于 bash 和几个常用工具，包括 C 语言的语义做证明，也包括 Python。这样别人，比如说 workload 在提交一段 Python 代码的时候，我就可以知道这个应用能干嘛，一个 bash 的时候我也能知道这个应用能干嘛，那我他妈的就完全不需要 sandbox 了。 
+> 因为我们还是不知道对应的用户态程序是怎么表达的，我想说的是对于 bash 和几个常用工具，包括 C 语言的语义做证明，也包括 Python。这样别人，比如说 agent 在提交一段 Python 代码的时候，我就可以知道这个应用能干嘛，一个 bash 的时候我也能知道这个应用能干嘛，那我他妈的就完全不需要 sandbox 了。 
 
 ### V-042 — Start Report & Implementation (`2026-12-31T07:30:23Z`, `full-verbatim`)
 
@@ -96,11 +99,11 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ### V-046 — Initial Naming & Killer Demo (`2026-12-31T07:36:59Z`, `full-verbatim`)
 
-> proofbox 你看看? 然后你看看 killer 的 demo 是啥?
+> verish 你看看? 然后你看看 killer 的 demo 是啥?
 
 ### V-047 — Scope Boundaries (No ActPlane, Self-Written C Tools Only, Real Trace Benchmark, OSS Standards) (`2026-12-31T07:39:17Z`, `full-verbatim`)
 
-> ActPlane 兜底黑盒 不考虑; klean 证 C 工具自己写的才考虑; demo 要做一个完整的 benchmark 并且回放不少真实 workload trace 对吧? 具体仓库怎么做? 以开源项目要求?
+> ActPlane 兜底黑盒 不考虑; klean 证 C 工具自己写的才考虑; demo 要做一个完整的 benchmark 并且回放不少真实 agent trace 对吧? 具体仓库怎么做? 以开源项目要求?
 
 ### V-048 — Non-Flat Layout & Mature OSS Governance + docs/ (`2026-12-31T07:41:56Z`, `full-verbatim`)
 
@@ -124,11 +127,11 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ### V-056 — Beyond Strict Subsets (`2026-12-31T21:11:08Z`, `full-verbatim`)
 
-> 严格子集 Bash / Python 解析器（对 eval/exec/ctypes/dunder 等动态特性 fail-closed）、策略加载、Lean proofbox-check 桥接；不止吧？
+> 严格子集 Bash / Python 解析器（对 eval/exec/ctypes/dunder 等动态特性 fail-closed）、策略加载、Lean verish-check 桥接；不止吧？
 
 ### V-057 — End-to-End Real Workload Traces (`2026-12-31T21:13:13Z`, `full-verbatim`)
 
-> 是啊，我们端到端必须拿真实的许多 workload 轨迹
+> 是啊，我们端到端必须拿真实的许多 agent 轨迹
 
 ### V-058 — Immediate Real Trace Acquisition (`2026-12-31T21:13:33Z`, `full-verbatim`)
 
@@ -162,7 +165,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 > 你对旁边这个 Linux 的要求你也得记住，包括所有东西都要。我说得每句话都要有明确的记录。
 
-> 然后呢，我们核心是不是一个经过形式化验证的 bash 语言？这个东西是不是可以泛化，而不是只局限于这个，然后 workload 只是上面的一个用力。
+> 然后呢，我们核心是不是一个经过形式化验证的 bash 语言？这个东西是不是可以泛化，而不是只局限于这个，然后 agent 只是上面的一个用力。
 
 ### V-071 — Prove libc & OS Environment Boundaries Instead of Restricting Functionality (`2026-12-31T22:58:21Z`, `full-verbatim`)
 
@@ -211,3 +214,15 @@ This document records the project sponsor's verbatim technical, architectural, v
 ### V-086 — Forbid PCC Terminology (`2027-01-01T02:04:15Z`, `full-verbatim`)
 
 > 禁止 pcc
+
+### V-088 — Priority Realignment: Build Complete Formal Semantics First (`2027-01-01T04:54:37Z`, `full-verbatim`)
+
+> 我觉得事情的重点是说先把完整的语义构建出来，你现在方向对吗？你仔细看看。 
+
+### V-091 — Phase 1 Goal: 100% Coverage of H2-2026 Trajectory Commands, Bash & Python Semantics, Full Replay & End-to-End Proof (`2027-01-01T04:58:23Z`, `clause-allowlisted`)
+
+> 我觉得第一阶段目标是说你去找，比如说刚下载了几个这个 agent 的轨迹，你把这些轨迹里面的每一个它用到的所有命令、所有的这个 bash 的语义、所有的 Python 的语义，找 2026 年下半年的这些，它总共多少条，全部建模出来，一条都不能有差，全部都能这个 replay 通过，并且验证过后它的执行模式跟你想象的跟你一模一样，也就是端到端的证明。
+
+### V-092 — Zero Hand-Written Per-Command Semantics: Generic Verified Bash Interpreter & End-to-End General Verification (`2027-01-01T04:58:46Z`, `full-verbatim`)
+
+> 目标是有一个通用的 bash 解释器，能够把这些东西，就是你不手写一行关于这个里面每个命令语义是什么样的，就能把这些东西端到端证明出来全部都是通用的。 
