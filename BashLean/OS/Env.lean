@@ -140,4 +140,49 @@ def World.pathLookup (w : World) (env : Env) (cmd : String) :
   paths.findSome? fun path =>
     (w.executable path).toOption.map (path, ·)
 
+private theorem image_some_iff {p path : String} {id : ImageIdentity}
+    {r : Except PosixFS.Errno ImageIdentity} :
+    r.toOption.map (p, ·) = some (path, id) ↔ p = path ∧ r = .ok id := by
+  cases r <;> simp [Except.toOption]
+
+private theorem image_none_iff {p : String} {r : Except PosixFS.Errno ImageIdentity} :
+    r.toOption.map (p, ·) = none ↔ r.isOk = false := by
+  cases r <;> simp [Except.toOption, Except.isOk, Except.toBool]
+
+/-- A slash bypasses PATH even when the direct lookup fails. -/
+theorem World.pathLookup_of_slash {w : World} {env : Env} {cmd : String}
+    (slash : cmd.contains '/' = true) :
+    w.pathLookup env cmd = (w.executable cmd).toOption.map (cmd, ·) := by
+  simp [pathLookup, slash]
+
+/-- The successful component is preceded only by failed probes. The suffix
+is unconstrained, so duplicates and later executable names are allowed. -/
+theorem World.pathLookup_eq_some_iff {w : World} {env : Env} {cmd path : String}
+    {id : ImageIdentity} (bare : cmd.contains '/' = false) :
+    w.pathLookup env cmd = some (path, id) ↔
+      ∃ before dir after, pathDirs env = before ++ dir :: after ∧
+        candidate dir cmd = path ∧ w.executable (candidate dir cmd) = .ok id ∧
+        ∀ d ∈ before, w.hasExec d cmd = false := by
+  simp only [pathLookup, bare, Bool.false_eq_true, ↓reduceIte, List.findSome?_map,
+    List.findSome?_eq_some_iff, Function.comp_apply, image_some_iff, image_none_iff,
+    hasExec, and_assoc]
+
+/-- This characterizes failure without selecting an errno. -/
+theorem World.pathLookup_eq_none_iff {w : World} {env : Env} {cmd : String}
+    (bare : cmd.contains '/' = false) :
+    w.pathLookup env cmd = none ↔ ∀ d ∈ pathDirs env, w.hasExec d cmd = false := by
+  simp only [pathLookup, bare, Bool.false_eq_true, ↓reduceIte, List.findSome?_map,
+    List.findSome?_eq_none_iff, Function.comp_apply, image_none_iff, hasExec]
+
+theorem World.executable_of_pathLookup {w : World} {env : Env} {cmd path : String}
+    {id : ImageIdentity} (hit : w.pathLookup env cmd = some (path, id)) :
+    w.executable path = .ok id := by
+  cases slash : cmd.contains '/' with
+  | true =>
+    rw [pathLookup_of_slash slash, image_some_iff] at hit
+    exact hit.1 ▸ hit.2
+  | false =>
+    obtain ⟨_, _, _, _, rfl, loaded, _⟩ := (pathLookup_eq_some_iff slash).mp hit
+    exact loaded
+
 end BashLean.OS
