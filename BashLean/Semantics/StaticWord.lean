@@ -28,8 +28,9 @@ variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
 `${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`,
-`${NAME@A}` and `${NAME@a}` on plain named variables (ASCII values only;
-see `expandTransform`), and pure arithmetic expansions `$(( ... ))` and
+`${NAME@A}` and `${NAME@a}` only on unset plain named variables, where
+both expand to empty (see `expandTransform`), and pure arithmetic
+expansions `$(( ... ))` and
 `$[...]` (see `expandArith`). Every other construct — command or process
 substitution, mutating arithmetic, globs, tilde, brace expansion, the
 assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
@@ -533,13 +534,15 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 /-- Expand a transform `${NAME@…}`. Only plain named variables with an
 ASCII value are statically determined, with an unset variable treated
 as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
-only the first, no pattern); `@Q` re-quotes the value's bytes; `@A`
-prefixes `name=` to that quoting; `@E` decodes ANSI-C escapes in the
-value (see `decodeEscapes`); `@a` reports the attribute flags of a
-plain named variable, and a plain named variable carries none, so it
-expands to empty. The other transforms depend on the shell's prompt,
-quoting and word-splitting state, so they return `none`, as do
-non-ASCII values. An unset variable expands to empty for every
+only the first, no pattern); `@Q` re-quotes the value's bytes; `@E`
+decodes ANSI-C escapes in the value (see `decodeEscapes`). `@A` and
+`@a` depend on the variable's attribute flags (exported, readonly,
+and so on), which `Env` does not record, so they are statically
+determined only for an unset variable, where both expand to empty;
+a set variable rejects with `none` rather than answering as if it
+carried no attributes. The other transforms depend on the shell's
+prompt, quoting and word-splitting state, so they return `none`, as
+do non-ASCII values. An unset variable expands to empty for every
 transform, matching Bash, where only a set-but-empty value quotes as
 `''` under `@Q`. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
@@ -550,17 +553,18 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
     match Env.lookup env n with
     | none => some []
     | some v =>
-      let bs := v.toUTF8.toList
-      if !asciiBytes bs then none
-      else match t with
-        | .upper => some (applyCase true true none bs)
-        | .lower => some (applyCase false true none bs)
-        | .upperFirst => some (applyCase true false none bs)
-        | .quoted => some (quoteBytes bs)
-        | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
-        | .escaped => some (decodeEscapes bs)
-        | .attributes => some []
-        | _ => none
+      match t with
+      | .attributes | .assignment => none
+      | _ =>
+        let bs := v.toUTF8.toList
+        if !asciiBytes bs then none
+        else match t with
+          | .upper => some (applyCase true true none bs)
+          | .lower => some (applyCase false true none bs)
+          | .upperFirst => some (applyCase true false none bs)
+          | .quoted => some (quoteBytes bs)
+          | .escaped => some (decodeEscapes bs)
+          | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
