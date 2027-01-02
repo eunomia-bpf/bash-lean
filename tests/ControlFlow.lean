@@ -91,6 +91,33 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "[[ x = x ]]" == some 0
 #guard statusOf "[[ x = y ]]" == some 1
 #guard statusOf "[[ ! -z x ]]" == some 0
+
+-- Separate bracket classes match separate characters:
+-- `[[:alpha:]][[:digit:]]` needs an alpha then a digit, while
+-- `[[:alpha:][:digit:]]` shares one closing bracket and matches
+-- one character from either class.
+#guard statusOf "[[ a == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard statusOf "[[ 7 == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard statusOf "[[ a7 == [[:alpha:]][[:digit:]] ]]" == some 0
+#guard statusOf "[[ a == [[:alpha:][:digit:]] ]]" == some 0
+#guard statusOf "[[ 7 == [[:alpha:][:digit:]] ]]" == some 0
+#guard statusOf "[[ a7 == [[:alpha:][:digit:]] ]]" == some 1
+#guard statusOf "[[ ab == [[:alpha:]][[:alpha:]] ]]" == some 0
+#guard statusOf "[[ a == [[:alpha:]][[:alpha:]] ]]" == some 1
+#guard statusOf "[[ ab == [a][b] ]]" == some 0
+#guard statusOf "[[ a == [a][b] ]]" == some 1
+#guard statusOf "[[ a == [[:alpha:]] ]]" == some 0
+#guard statusOf "[[ 7 == [[:alpha:]] ]]" == some 1
+#guard statusOf "[[ a == '[[:alpha:]][[:digit:]]' ]]" == some 1
+-- The same boundary selects `case` arms: the separated pattern
+-- selects only the two-character word.
+#guard statusOf "case a7 in [[:alpha:]][[:digit:]]) false ;; [[:alpha:]]*) true ;; *) true ;; esac" == some 1
+#guard statusOf "case a in [[:alpha:]][[:digit:]]) false ;; [[:alpha:]]*) true ;; *) true ;; esac" == some 0
+#guard statusOf "case 7 in [[:alpha:]][[:digit:]]) false ;; [[:alpha:]]*) true ;; *) true ;; esac" == some 0
+#guard statusOf "case a7 in [[:alpha:][:digit:]]) false ;; *) true ;; esac" == some 0
+#guard statusOf "case a in [[:alpha:][:digit:]]) false ;; *) true ;; esac" == some 1
+#guard statusOf "case ab in [a][b]) false ;; *) true ;; esac" == some 1
+#guard statusOf "case a in [a][b]) false ;; *) true ;; esac" == some 0
 -- A successful search that never selects a body has result zero.
 -- A selected empty action also succeeds, even after a failing command.
 #guard statusOf "false; case x in esac" == some 0
