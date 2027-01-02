@@ -68,15 +68,39 @@ theorem evalSimple_assign_only {fuel : Nat} {w : World} {env : Env}
     {a : Located (Assignment Word)} {env' : Env}
     (h : applyAssignment env a.value = some env') :
     evalSimple (fuel + 2) (w, env) 0 ⟨.assignment a, []⟩ = some (.normal 0, (w, env')) := by
-  simp only [evalSimple, OneOrMore.toList, redirections, splitAssignmentPrefix,
+  simp only [evalSimple, OneOrMore.toList, redirections, leadingAssignments,
     runRedirs, List.filterMap, SimplePartF.redirection?, List.foldl_nil,
-    expandPrefix, h, restoreShellWorld_self]
+    expandArgs, expandPrefix, h, restoreShellWorld_self]
+
+/-- Without a command word, a redirection sees the new environment, and its
+file effects remain. -/
+theorem evalSimple_assign_redirect_ok {fuel : Nat} {w wSetup : World} {env env' : Env}
+    {prev : UInt8} {a : Located (Assignment Word)} {r : Redirection}
+    (h : applyAssignment env a.value = some env')
+    (hr : runRedirs w env' [r] = (.ok (), wSetup)) :
+    evalSimple (fuel + 2) (w, env) prev ⟨.assignment a, [.redirection r]⟩ =
+      some (.normal 0, (restoreShellWorld w wSetup, env')) := by
+  simp [evalSimple, OneOrMore.toList, redirections, leadingAssignments,
+    List.filterMap_cons, SimplePartF.redirection?, expandArgs, expandPrefix, h, hr]
+
+/-- A redirection that fails keeps the assignments too. The order of the two
+parts in the source does not matter. -/
+theorem evalSimple_redirect_assign_error {fuel : Nat} {w wSetup : World} {env env' : Env}
+    {prev : UInt8} {a : Located (Assignment Word)} {r : Redirection} {e : Errno}
+    (h : applyAssignment env a.value = some env')
+    (hr : runRedirs w env' [r] = (.error e, wSetup)) :
+    evalSimple (fuel + 2) (w, env) prev ⟨.assignment a, [.redirection r]⟩ =
+        some (.normal 1, (restoreShellWorld w wSetup, env')) ∧
+      evalSimple (fuel + 2) (w, env) prev ⟨.redirection r, [.assignment a]⟩ =
+        some (.normal 1, (restoreShellWorld w wSetup, env')) := by
+  constructor <;> simp [evalSimple, OneOrMore.toList, redirections, leadingAssignments,
+    List.filterMap_cons, SimplePartF.redirection?, expandArgs, expandPrefix, h, hr]
 
 /-- `true` reports `0` in the same state. -/
 theorem evalSimple_true (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, []⟩ =
       some (.normal 0, state) := by
-  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
@@ -87,7 +111,7 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
 theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "false".toUTF8]⟩, []⟩ =
       some (.normal 1, state) := by
-  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
@@ -162,15 +186,15 @@ and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit")
-    (hb : unmodelledBuiltins.contains name = false) :
+    (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
       some (.normal 127, (w, env)) := by
-  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
-    runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
   obtain ⟨h1, h2, h3, h4⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
@@ -184,12 +208,13 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
   have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" := by
     refine ⟨?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+  have he : name ≠ "" := by rintro rfl; revert hb; decide
   obtain ⟨h1, h2, h3, h4⟩ := hn
-  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
-    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   simp [h1, h2, h3, h4, hb]
 
@@ -453,7 +478,7 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
           [.word ⟨⟨0, 0⟩, [.literal "3".toUTF8]⟩]⟩ =
       some (.exit st, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
-    splitAssignmentPrefix, expandPrefix, staticString?, staticWord?, staticWords?,
+    leadingAssignments, expandPrefix, staticString?, staticWord?, staticWords?,
     expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, h,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap, restoreShellWorld_self]
