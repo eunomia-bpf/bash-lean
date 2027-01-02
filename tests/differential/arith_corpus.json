@@ -1,0 +1,1415 @@
+{
+  "version": 1,
+  "description": "Shared arithmetic corpus for #195. Each case has a case ID, exact source, initial bindings, watched variables, and the contexts it applies to: text (evalArithText), script ((( )) via parseScript/evalScript), word (quoted $(( )) via staticWord?). expected is the Lean observation; bash is the GNU Bash observation replayed by the gate. err in text means evalArithText returned .err; unsupported in script/word means the modelled fragment rejected the input (none), while Bash still answers; those cases pin the modelling limit, not a Bash value.",
+  "cases": [
+    {
+      "id": "arith-001",
+      "context": "text",
+      "source": "1 + 2 * 3",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 7",
+      "bash": "ok 7"
+    },
+    {
+      "id": "arith-002",
+      "context": "text",
+      "source": "(1 + 2) * 3",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 9",
+      "bash": "ok 9"
+    },
+    {
+      "id": "arith-003",
+      "context": "text",
+      "source": "2 ** 3 ** 2",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 512",
+      "bash": "ok 512"
+    },
+    {
+      "id": "arith-004",
+      "context": "text",
+      "source": "10 % 3 ** 2",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 1",
+      "bash": "ok 1"
+    },
+    {
+      "id": "arith-005",
+      "context": "text",
+      "source": "1 << 3 + 1",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 16",
+      "bash": "ok 16"
+    },
+    {
+      "id": "arith-006",
+      "context": "text",
+      "source": "9223372036854775807 + 1",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok -9223372036854775808",
+      "bash": "ok -9223372036854775808"
+    },
+    {
+      "id": "arith-007",
+      "context": "text",
+      "source": "2 ** 63",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok -9223372036854775808",
+      "bash": "ok -9223372036854775808"
+    },
+    {
+      "id": "arith-008",
+      "context": "text",
+      "source": "2 ** 64",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-009",
+      "context": "text",
+      "source": "3 ** 40",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok -6289078614652622815",
+      "bash": "ok -6289078614652622815"
+    },
+    {
+      "id": "arith-010",
+      "context": "text",
+      "source": "1 << 64",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 1",
+      "bash": "ok 1"
+    },
+    {
+      "id": "arith-011",
+      "context": "text",
+      "source": "1 << -1",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok -9223372036854775808",
+      "bash": "ok -9223372036854775808"
+    },
+    {
+      "id": "arith-012",
+      "context": "text",
+      "source": "8 >> 64",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 8",
+      "bash": "ok 8"
+    },
+    {
+      "id": "arith-013",
+      "context": "text",
+      "source": "-7 / 2",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok -3",
+      "bash": "ok -3"
+    },
+    {
+      "id": "arith-014",
+      "context": "text",
+      "source": "-7 % 2",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok -1",
+      "bash": "ok -1"
+    },
+    {
+      "id": "arith-015",
+      "context": "text",
+      "source": "1 < 2 == 1",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 1",
+      "bash": "ok 1"
+    },
+    {
+      "id": "arith-016",
+      "context": "text",
+      "source": "1 ? 2 : 3 ? 4 : 5",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 2",
+      "bash": "ok 2"
+    },
+    {
+      "id": "arith-017",
+      "context": "text",
+      "source": "0 ? 2 : 3 ? 4 : 5",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 4",
+      "bash": "ok 4"
+    },
+    {
+      "id": "arith-018",
+      "context": "text",
+      "source": "5, 6, 7",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 7",
+      "bash": "ok 7"
+    },
+    {
+      "id": "arith-019",
+      "context": "text",
+      "source": "5 & 3 | 2 ^ 1",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 3",
+      "bash": "ok 3"
+    },
+    {
+      "id": "arith-020",
+      "context": "text",
+      "source": "~5 & 3",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 2",
+      "bash": "ok 2"
+    },
+    {
+      "id": "arith-021",
+      "context": "text",
+      "source": "010",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 8",
+      "bash": "ok 8"
+    },
+    {
+      "id": "arith-022",
+      "context": "text",
+      "source": "0x10",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 16",
+      "bash": "ok 16"
+    },
+    {
+      "id": "arith-023",
+      "context": "text",
+      "source": "2#101",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 5",
+      "bash": "ok 5"
+    },
+    {
+      "id": "arith-024",
+      "context": "text",
+      "source": "16#ff",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 255",
+      "bash": "ok 255"
+    },
+    {
+      "id": "arith-025",
+      "context": "text",
+      "source": "0x",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-026",
+      "context": "text",
+      "source": "08",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-027",
+      "context": "text",
+      "source": "65#1",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-028",
+      "context": "text",
+      "source": "1#1",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-029",
+      "context": "text",
+      "source": "x",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-030",
+      "context": "text",
+      "source": "x + 1",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 1",
+      "bash": "ok 1"
+    },
+    {
+      "id": "arith-031",
+      "context": "text",
+      "source": "x",
+      "bindings": {
+        "x": "1+2"
+      },
+      "watched": [],
+      "expected": "ok 3",
+      "bash": "ok 3"
+    },
+    {
+      "id": "arith-032",
+      "context": "text",
+      "source": "x + 1",
+      "bindings": {
+        "x": ""
+      },
+      "watched": [],
+      "expected": "ok 1",
+      "bash": "ok 1"
+    },
+    {
+      "id": "arith-033",
+      "context": "text",
+      "source": "x",
+      "bindings": {
+        "x": "x"
+      },
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-034",
+      "context": "text",
+      "source": "x",
+      "bindings": {
+        "x": "3 *"
+      },
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-035",
+      "context": "text",
+      "source": "1 / 0",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-036",
+      "context": "text",
+      "source": "1 % 0",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-037",
+      "context": "text",
+      "source": "2 ** -1",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-038",
+      "context": "text",
+      "source": "1 +",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-039",
+      "context": "text",
+      "source": "",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-040",
+      "context": "text",
+      "source": " 1\t+ 2 ",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 3",
+      "bash": "ok 3"
+    },
+    {
+      "id": "arith-041",
+      "context": "text",
+      "source": "1\r+2",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-042",
+      "context": "text",
+      "source": "1\u000b+2",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-043",
+      "context": "text",
+      "source": "1\f+2",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-044",
+      "context": "text",
+      "source": "0 && 1 / 0",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-045",
+      "context": "text",
+      "source": "1 || 1 / 0",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 1",
+      "bash": "ok 1"
+    },
+    {
+      "id": "arith-046",
+      "context": "text",
+      "source": "0 ? 1 / 0 : 7",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 7",
+      "bash": "ok 7"
+    },
+    {
+      "id": "arith-047",
+      "context": "text",
+      "source": "1 ? 7 : 1 / 0",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 7",
+      "bash": "ok 7"
+    },
+    {
+      "id": "arith-048",
+      "context": "text",
+      "source": "1 / 0, 5",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-049",
+      "context": "text",
+      "source": "0 && 1 / 0, 5",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 5",
+      "bash": "ok 5"
+    },
+    {
+      "id": "arith-050",
+      "context": "text",
+      "source": "x = 5, x += 2",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 7 | 7",
+      "bash": "ok 7 | 7"
+    },
+    {
+      "id": "arith-051",
+      "context": "text",
+      "source": "x = 5, x *= 3",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 15 | 15",
+      "bash": "ok 15 | 15"
+    },
+    {
+      "id": "arith-052",
+      "context": "text",
+      "source": "x = 5, x /= 0",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "err | 5",
+      "bash": "err | 5"
+    },
+    {
+      "id": "arith-053",
+      "context": "text",
+      "source": "x = 5, y = 1 / 0",
+      "bindings": {},
+      "watched": [
+        "x",
+        "y"
+      ],
+      "expected": "err | 5 -",
+      "bash": "err | 5 -"
+    },
+    {
+      "id": "arith-054",
+      "context": "text",
+      "source": "B = 4, B * 2",
+      "bindings": {},
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 8 | 4",
+      "bash": "ok 8 | 4"
+    },
+    {
+      "id": "arith-055",
+      "context": "text",
+      "source": "++x",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 1 | 1",
+      "bash": "ok 1 | 1"
+    },
+    {
+      "id": "arith-056",
+      "context": "text",
+      "source": "x++",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 0 | 1",
+      "bash": "ok 0 | 1"
+    },
+    {
+      "id": "arith-057",
+      "context": "text",
+      "source": "++x, x++",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 1 | 2",
+      "bash": "ok 1 | 2"
+    },
+    {
+      "id": "arith-058",
+      "context": "text",
+      "source": "x = 5, x--",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 5 | 4",
+      "bash": "ok 5 | 4"
+    },
+    {
+      "id": "arith-059",
+      "context": "text",
+      "source": "x = 5, --x",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 4 | 4",
+      "bash": "ok 4 | 4"
+    },
+    {
+      "id": "arith-060",
+      "context": "text",
+      "source": "0 && (x = 5)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 0 | -",
+      "bash": "ok 0 | -"
+    },
+    {
+      "id": "arith-061",
+      "context": "text",
+      "source": "1 || (x = 5)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 1 | -",
+      "bash": "ok 1 | -"
+    },
+    {
+      "id": "arith-062",
+      "context": "text",
+      "source": "0 ? (x = 5) : 7",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 7 | -",
+      "bash": "ok 7 | -"
+    },
+    {
+      "id": "arith-063",
+      "context": "text",
+      "source": "1 ? 7 : (x = 5)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 7 | -",
+      "bash": "ok 7 | -"
+    },
+    {
+      "id": "arith-064",
+      "context": "text",
+      "source": "0 && ++x",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 0 | -",
+      "bash": "ok 0 | -"
+    },
+    {
+      "id": "arith-065",
+      "context": "text",
+      "source": "0 && 2 ** -1",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-066",
+      "context": "text",
+      "source": "1 || 2 ** -1",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-067",
+      "context": "text",
+      "source": "0 ? 2 ** -1 : 7",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-068",
+      "context": "text",
+      "source": "1 ? 7 : 2 ** -1",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-069",
+      "context": "text",
+      "source": "2 ** (B - 1)",
+      "bindings": {
+        "B": "3"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 4 | 3",
+      "bash": "ok 4 | 3"
+    },
+    {
+      "id": "arith-070",
+      "context": "text",
+      "source": "0 && 2 ** (B - 1)",
+      "bindings": {
+        "B": "3"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "err | 3",
+      "bash": "err | 3"
+    },
+    {
+      "id": "arith-071",
+      "context": "text",
+      "source": "0 && 2 ** (B - 1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-072",
+      "context": "text",
+      "source": "1 || 2 ** (B - 1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-073",
+      "context": "text",
+      "source": "0 && 2 ** (x - 2)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-074",
+      "context": "text",
+      "source": "0 && 2 ** (-x)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-075",
+      "context": "text",
+      "source": "0 && 2 ** (1 / 0)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-076",
+      "context": "text",
+      "source": "0 && 2 ** (1 / 0 - 1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-077",
+      "context": "text",
+      "source": "0 && 2 ** (1 / 0 - 2)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-078",
+      "context": "text",
+      "source": "0 && 2 ** (5 / 0 - 6)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-079",
+      "context": "text",
+      "source": "0 && 2 ** (1 % 0 - 1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-080",
+      "context": "text",
+      "source": "0 && 2 ** (1 % 0)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-081",
+      "context": "text",
+      "source": "0 && 2 ** (x / 0 - 1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-082",
+      "context": "text",
+      "source": "0 && 2 ** (x = -1)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "err | -",
+      "bash": "err | -"
+    },
+    {
+      "id": "arith-083",
+      "context": "text",
+      "source": "0 && 2 ** (x -= 1)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "err | -",
+      "bash": "err | -"
+    },
+    {
+      "id": "arith-084",
+      "context": "text",
+      "source": "0 && 2 ** (x = 1)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 0 | -",
+      "bash": "ok 0 | -"
+    },
+    {
+      "id": "arith-085",
+      "context": "text",
+      "source": "0 && 2 ** (--x)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "err | -",
+      "bash": "err | -"
+    },
+    {
+      "id": "arith-086",
+      "context": "text",
+      "source": "0 && 2 ** (++x)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "ok 0 | -",
+      "bash": "ok 0 | -"
+    },
+    {
+      "id": "arith-087",
+      "context": "text",
+      "source": "0 && 2 ** (B[0] = -1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-088",
+      "context": "text",
+      "source": "0 && 2 ** (B[0] -= 1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-089",
+      "context": "text",
+      "source": "0 && 2 ** (B[0] *= -1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-090",
+      "context": "text",
+      "source": "0 && 2 ** (B[0] /= 0)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-091",
+      "context": "text",
+      "source": "0 && 2 ** (B[0-1])",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-092",
+      "context": "text",
+      "source": "0 && 2 ** (B[-1])",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-093",
+      "context": "text",
+      "source": "0 && 2 ** (B[2 ** -1])",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 0 | 9",
+      "bash": "ok 0 | 9"
+    },
+    {
+      "id": "arith-094",
+      "context": "text",
+      "source": "0 && B[2 ** -1]",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 0 | 9",
+      "bash": "ok 0 | 9"
+    },
+    {
+      "id": "arith-095",
+      "context": "text",
+      "source": "1 || B[2 ** -1]",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 1 | 9",
+      "bash": "ok 1 | 9"
+    },
+    {
+      "id": "arith-096",
+      "context": "text",
+      "source": "0 ? B[2 ** -1] : 7",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 7 | 9",
+      "bash": "ok 7 | 9"
+    },
+    {
+      "id": "arith-097",
+      "context": "text",
+      "source": "1 ? 7 : B[2 ** -1]",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 7 | 9",
+      "bash": "ok 7 | 9"
+    },
+    {
+      "id": "arith-098",
+      "context": "text",
+      "source": "0 && 2 ** (B[0-1])",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 0 | 9",
+      "bash": "ok 0 | 9"
+    },
+    {
+      "id": "arith-099",
+      "context": "text",
+      "source": "2 ** (B[2 ** -1])",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "err | 9",
+      "bash": "err"
+    },
+    {
+      "id": "arith-100",
+      "context": "text",
+      "source": "0 && 2 ** (0 ? -1 : 2)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-101",
+      "context": "text",
+      "source": "0 && 2 ** (1 ? -1 : 2)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-102",
+      "context": "text",
+      "source": "0 && 2 ** (1, -1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-103",
+      "context": "text",
+      "source": "0 && 2 ** (1, 2)",
+      "bindings": {},
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-104",
+      "context": "text",
+      "source": "0 && 2 ** (2 ** -1)",
+      "bindings": {},
+      "watched": [],
+      "expected": "err",
+      "bash": "err"
+    },
+    {
+      "id": "arith-105",
+      "context": "text",
+      "source": "0 && (x = 2 ** -1)",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "err | -",
+      "bash": "err | -"
+    },
+    {
+      "id": "arith-106",
+      "context": "text",
+      "source": "B[0]",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [],
+      "expected": "ok 9",
+      "bash": "ok 9"
+    },
+    {
+      "id": "arith-107",
+      "context": "text",
+      "source": "B[1]",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-108",
+      "context": "text",
+      "source": "B[-1]",
+      "bindings": {
+        "B": "9"
+      },
+      "watched": [],
+      "expected": "ok 0",
+      "bash": "ok 0"
+    },
+    {
+      "id": "arith-109",
+      "context": "text",
+      "source": "B[0] = 5",
+      "bindings": {},
+      "watched": [
+        "B"
+      ],
+      "expected": "ok 5 | 5",
+      "bash": "ok 5 | 5"
+    },
+    {
+      "id": "arith-110",
+      "context": "text",
+      "source": "B[1] = 5",
+      "bindings": {},
+      "watched": [
+        "B"
+      ],
+      "expected": "unsupported",
+      "bash": "ok 5 | -"
+    },
+    {
+      "id": "arith-111",
+      "context": "script",
+      "source": "(( 1 + 1 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 0",
+      "bash": "status 0"
+    },
+    {
+      "id": "arith-112",
+      "context": "script",
+      "source": "(( 0 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 1",
+      "bash": "status 1"
+    },
+    {
+      "id": "arith-113",
+      "context": "script",
+      "source": "(( 1 / 0 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 1",
+      "bash": "status 1"
+    },
+    {
+      "id": "arith-114",
+      "context": "script",
+      "source": "(( 1 / 0 )); (( 5 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 0",
+      "bash": "status 0"
+    },
+    {
+      "id": "arith-115",
+      "context": "script",
+      "source": "(( 0 && 2 ** (B - 1) ))",
+      "bindings": {
+        "B": "3"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "status 1 | 3",
+      "bash": "status 1 | 3"
+    },
+    {
+      "id": "arith-116",
+      "context": "script",
+      "source": "(( 2 ** (B - 1) ))",
+      "bindings": {
+        "B": "3"
+      },
+      "watched": [
+        "B"
+      ],
+      "expected": "status 0 | 3",
+      "bash": "status 0 | 3"
+    },
+    {
+      "id": "arith-117",
+      "context": "script",
+      "source": "(( x = 5, x += 2 ))",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "status 0 | 7",
+      "bash": "status 0 | 7"
+    },
+    {
+      "id": "arith-118",
+      "context": "script",
+      "source": "(( 1 / 0 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 1",
+      "bash": "status 1"
+    },
+    {
+      "id": "arith-119",
+      "context": "script",
+      "source": "(( 0 && (x = 5) ))",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "status 1 | -",
+      "bash": "status 1 | -"
+    },
+    {
+      "id": "arith-120",
+      "context": "script",
+      "source": "(( 0 && 2 ** (1 / 0 - 1) ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 1",
+      "bash": "status 1"
+    },
+    {
+      "id": "arith-121",
+      "context": "script",
+      "source": "(( 0 && 2 ** (1 / 0 - 2) ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 1",
+      "bash": "status 1"
+    },
+    {
+      "id": "arith-122",
+      "context": "script",
+      "source": "(( 0 && 2 ** (x = -1) ))",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "status 1 | -",
+      "bash": "status 1 | -"
+    },
+    {
+      "id": "arith-123",
+      "context": "script",
+      "source": "(( x++ ))",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "status 1 | 1",
+      "bash": "status 1 | 1"
+    },
+    {
+      "id": "arith-124",
+      "context": "script",
+      "source": "(( ++x ))",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "status 0 | 1",
+      "bash": "status 0 | 1"
+    },
+    {
+      "id": "arith-125",
+      "context": "script",
+      "source": "x=9; (( x = 2, 1 / 0 ))",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "status 1 | 2",
+      "bash": "status 1 | 2"
+    },
+    {
+      "id": "arith-126",
+      "context": "script",
+      "source": "(( 08 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 1",
+      "bash": "status 1"
+    },
+    {
+      "id": "arith-127",
+      "context": "script",
+      "source": "(( 2 ** -1 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 1",
+      "bash": "status 1"
+    },
+    {
+      "id": "arith-128",
+      "context": "script",
+      "source": "(( 1 << 64 ))",
+      "bindings": {},
+      "watched": [],
+      "expected": "status 0",
+      "bash": "status 0"
+    },
+    {
+      "id": "arith-129",
+      "context": "script",
+      "source": "(( x = 5 )); (( x *= 3 ))",
+      "bindings": {},
+      "watched": [
+        "x"
+      ],
+      "expected": "status 0 | 15",
+      "bash": "status 0 | 15"
+    },
+    {
+      "id": "arith-130",
+      "context": "script",
+      "source": "(( B = 4, B * 2 ))",
+      "bindings": {},
+      "watched": [
+        "B"
+      ],
+      "expected": "status 0 | 4",
+      "bash": "status 0 | 4"
+    },
+    {
+      "id": "arith-131",
+      "context": "script",
+      "source": "(( A[1] = 5 ))",
+      "bindings": {},
+      "watched": [
+        "A"
+      ],
+      "expected": "unsupported",
+      "bash": "status 0 | -"
+    },
+    {
+      "id": "arith-132",
+      "context": "script",
+      "source": "(( A[0] = 5 ))",
+      "bindings": {},
+      "watched": [
+        "A"
+      ],
+      "expected": "status 0 | 5",
+      "bash": "status 0 | 5"
+    },
+    {
+      "id": "arith-133",
+      "context": "script",
+      "source": "(( A[-1] ))",
+      "bindings": {},
+      "watched": [
+        "A"
+      ],
+      "expected": "status 1 | -",
+      "bash": "status 1 | -"
+    },
+    {
+      "id": "arith-134",
+      "context": "word",
+      "source": "1 + 2",
+      "bindings": {},
+      "watched": [],
+      "expected": "bytes 33",
+      "bash": "bytes 33"
+    },
+    {
+      "id": "arith-135",
+      "context": "word",
+      "source": "1 / 0",
+      "bindings": {},
+      "watched": [],
+      "expected": "unsupported",
+      "bash": "err"
+    },
+    {
+      "id": "arith-136",
+      "context": "word",
+      "source": "a = 5",
+      "bindings": {},
+      "watched": [],
+      "expected": "unsupported",
+      "bash": "bytes 35"
+    },
+    {
+      "id": "arith-137",
+      "context": "word",
+      "source": "x",
+      "bindings": {
+        "x": "1+2"
+      },
+      "watched": [],
+      "expected": "bytes 33",
+      "bash": "bytes 33"
+    },
+    {
+      "id": "arith-138",
+      "context": "word",
+      "source": "0 && 2 ** -1",
+      "bindings": {},
+      "watched": [],
+      "expected": "unsupported",
+      "bash": "err"
+    },
+    {
+      "id": "arith-139",
+      "context": "word",
+      "source": "1 << 64",
+      "bindings": {},
+      "watched": [],
+      "expected": "bytes 31",
+      "bash": "bytes 31"
+    },
+    {
+      "id": "arith-140",
+      "context": "word",
+      "source": "08",
+      "bindings": {},
+      "watched": [],
+      "expected": "unsupported",
+      "bash": "err"
+    },
+    {
+      "id": "arith-141",
+      "context": "word",
+      "source": "x + 1",
+      "bindings": {
+        "x": ""
+      },
+      "watched": [],
+      "expected": "bytes 31",
+      "bash": "bytes 31"
+    },
+    {
+      "id": "arith-142",
+      "context": "word",
+      "source": "0 && 1 / 0",
+      "bindings": {},
+      "watched": [],
+      "expected": "bytes 30",
+      "bash": "bytes 30"
+    }
+  ]
+}
