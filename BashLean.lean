@@ -13,10 +13,12 @@ import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.TransformQuoting
+import BashLean.Semantics.Tilde
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.Brace
 import BashLean.Semantics.BraceProofs
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.StaticWordTildeProofs
 import BashLean.Semantics.TransformProofs
 import BashLean.Semantics.PromptProofs
 import BashLean.Semantics.StaticWordLength

@@ -6,6 +6,7 @@ import BashLean.Semantics.BracketRun
 import BashLean.Semantics.Substring
 import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.ArithExpand
+import BashLean.Semantics.Tilde
 import BashLean.Semantics.Brace
 
 /-!
@@ -32,12 +33,12 @@ slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
 `${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`,
-`${NAME@K}`, `${NAME@k}` and `${NAME@P}` (state-free fragment) on
-plain named variables (ASCII values only; see `expandTransform`), and
-pure arithmetic expansions `$(( ... ))` and `$[...]` (see
-`expandArith`). Every other construct — command or process
-substitution, mutating arithmetic, globs, tilde, the
+`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`, `${NAME@K}`,
+`${NAME@k}` and `${NAME@P}` (state-free fragment) on plain named variables
+(ASCII values only; see `expandTransform`), and pure arithmetic expansions
+`$(( ... ))` and `$[...]` (see `expandArith`), and tilde prefixes `~`,
+`~+` and `~-` (see `expandTilde`). Every other construct — command or
+process substitution, mutating arithmetic, globs, named tilde stems (`~user`), the
 assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
 `${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
 expansion exists), the other transforms (`@A`, `@a`), positional and
@@ -191,6 +192,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .escaped b => some [b]
   | .continuation => some []
   | .singleQuoted b => some b.toList
+  | .tilde stem => expandTilde env stem
   | .ansiCQuoted spelling =>
     match decodeAnsiC .utf8 spelling with
     | .ok b => some b.toList
