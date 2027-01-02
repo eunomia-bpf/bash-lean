@@ -637,6 +637,21 @@ TRANSFORM_CASES = [
     # @A and @a report the export attribute, which the Lean model does
     # not record, so set values reject and only unset expands to empty.
     (None, "a", ""),
+    # @P decodes the state-free fragment of the prompt-string escapes:
+    # named control escapes, octal, markers and backslash-newline.
+    ("abc", "P", "abc"),
+    ("a\\ab\\ec\\nd\\re", "P", "a\x07b\x1bc\nd\re"),
+    ("\\[x\\]y", "P", "xy"),
+    ("a\\\nb", "P", "ab"),
+    ("a\\\\b", "P", "a\\b"),
+    ("\\1012\\377\\400\\0\\1", "P", "A2\udcff\\0\x01"),
+    ("\\12", "P", "\n"),
+    ("\\12x", "P", "\\12x"),
+    ("\\q\\x41", "P", "\\q\\x41"),
+    ("\\$x\\`y", "P", "#x`y"),
+    ("abc\\", "P", "abc\\"),
+    ("\\8", "P", "\\8"),
+    (None, "P", ""),
 ]
 
 
@@ -650,11 +665,13 @@ def bash_transform(value, transform, locale="C.UTF-8"):
         prefix = "V=$'%s'\n" % octal
     env = {k: v for k, v in os.environ.items() if k != "V"}
     env["LC_ALL"] = locale
+    # Binary mode: text mode would translate the `\r` produced by `\r`
+    # and fail to decode high bytes such as `\377`.
     proc = subprocess.run(
         ["bash", "--noprofile", "--norc", "-c",
          prefix + 'printf \'%s\' "${V@' + transform + '}"\n'],
-        capture_output=True, text=True, check=True, env=env)
-    return proc.stdout
+        capture_output=True, check=True, env=env)
+    return proc.stdout.decode("utf-8", "surrogateescape")
 
 
 # (env assignments, arithmetic source, expected expansion)

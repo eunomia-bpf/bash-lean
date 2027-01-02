@@ -671,6 +671,7 @@ theorem expandTransform_attributes_none {env : Env} {n v : String}
     expandTransform env (.variable n.toUTF8 none) .attributes = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
+
 /-- A non-ASCII value rejects every transform, including `@a`, since
 `expandTransform` checks `asciiBytes` before dispatching on the
 transform. -/

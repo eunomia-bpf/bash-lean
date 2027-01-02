@@ -287,8 +287,31 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "'")] (trWord .splitPairs) == some "\\'".toUTF8.toList
 #guard staticWord? [] (trWord .splitPairs) == some []
 #guard staticWord? [("V", "é")] (trWord .splitPairs) == none
--- Other transforms and non-variable parameters stay rejected.
-#guard staticWord? [("V", "abc")] (trWord .promptString) == none
+-- @P decodes the state-free fragment of the prompt-string escapes.
+#guard staticWord? [("V", "abc")] (trWord .promptString) == some "abc".toUTF8.toList
+#guard staticWord? [("V", "a\\ab\\ec\\nd\\re")] (trWord .promptString) ==
+  some "a\x07b\x1bc\nd\re".toUTF8.toList
+#guard staticWord? [("V", "\\[x\\]y")] (trWord .promptString) == some "xy".toUTF8.toList
+#guard staticWord? [("V", "a\\\nb")] (trWord .promptString) == some "ab".toUTF8.toList
+#guard staticWord? [("V", "a\\\\b")] (trWord .promptString) == some "a\\b".toUTF8.toList
+#guard staticWord? [("V", "\\1012\\377\\400\\0\\1")] (trWord .promptString) ==
+  some [65, 50, 255, 92, 48, 1]
+#guard staticWord? [("V", "\\12")] (trWord .promptString) == some "\n".toUTF8.toList
+#guard staticWord? [("V", "\\12x")] (trWord .promptString) == some "\\12x".toUTF8.toList
+#guard staticWord? [("V", "\\q\\x41")] (trWord .promptString) == some "\\q\\x41".toUTF8.toList
+#guard staticWord? [("V", "\\$x\\`y")] (trWord .promptString) == some "#x`y".toUTF8.toList
+#guard staticWord? [("V", "abc\\")] (trWord .promptString) == some "abc\\".toUTF8.toList
+#guard staticWord? [] (trWord .promptString) == some []
+#guard staticWord? [("V", "é")] (trWord .promptString) == none
+-- @P rejects state escapes and any raw `$` or backtick (a substitution).
+#guard staticWord? [("V", "\\u")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\!")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\H")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\t")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\w")] (trWord .promptString) == none
+#guard staticWord? [("V", "$x")] (trWord .promptString) == none
+#guard staticWord? [("V", "`echo hi`")] (trWord .promptString) == none
+#guard staticWord? [("V", "$(echo hi)")] (trWord .promptString) == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1) (.transform .upper))]⟩ == none
 
 -- Assigning and error operators have no pure expansion.
@@ -435,7 +458,11 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.transform .assignment)) == some []
 #guard staticWord? []
     (indirectWord (.transform .escaped)) == none
+#guard staticWord? [("REF", "X"), ("X", "a\\nb")]
+    (indirectWord (.transform .promptString)) == some "a\nb".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "abc")]
+    (indirectWord (.transform .promptString)) == some "abc".toUTF8.toList
+#guard staticWord? [("REF", "X"), ("X", "\\u")]
     (indirectWord (.transform .promptString)) == none
 /-- A `${X:offset}` / `${X:offset:length}` word. -/
 def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
