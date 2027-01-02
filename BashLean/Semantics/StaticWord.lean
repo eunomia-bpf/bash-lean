@@ -429,11 +429,22 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     | none => none
     | some rest => some (.any :: rest)
   | .bracket parts :: ps =>
-    match compilePattern env ps with
+    match h : collectBracketBytes (.bracket parts :: ps) with
     | none => none
-    | some rest => (bracketTok parts).map (· :: rest)
+    | some (bs, rest) =>
+      match compilePattern env rest with
+      | none => none
+      | some toks => some (bracketTok bs :: toks)
   | _ :: _ => none
 termination_by ps => sizeOf ps
+decreasing_by
+  all_goals
+    first
+      | (exact collectBracketBytes_sizeOf_suffix h)
+      | (simp only [List._sizeOf_1]
+         first | omega | skip)
+      | (simp
+         first | omega | skip)
 
 /-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
 `${NAME,,pat}` for a named variable. Values and patterns outside
