@@ -30,6 +30,28 @@ def boundPartsOk : List WordPart → Bool
   | _ :: _ => false
 termination_by ps => sizeOf ps
 
+/-- Is this one part a plain named scalar length, `${#NAME}`? The
+parameter must be a variable with no subscript, so `${#NAME[i]}`,
+`${#NAME[@]}`, positional and special lengths fail closed, as do
+indirect `${!NAME…}` lengths. -/
+def isLengthPart (p : WordPart) : Bool :=
+  match p with
+  | .parameter (.braced false (.variable _ none) .length) => true
+  | _ => false
+
+/-- Are these bound parts free of quoting, allowing one plain named
+scalar length `${#NAME}` in place of a literal or value part? A
+length expands to the character count of the named variable (`0`
+when unset), which is a decimal constant, so it stays inside the
+statically determined bound fragment. Command substitutions,
+arithmetic, subscripts, indirection, positional and special
+parameters fail closed, as do any other bound parts that
+`boundPartsOk` rejects. -/
+def lengthBoundOk : List WordPart → Bool
+  | [] => true
+  | p :: ps => (isLengthPart p || boundPartsOk [p]) && lengthBoundOk ps
+termination_by ps => sizeOf ps
+
 /-- Are these bounds free of quoting? An empty offset reads as `0` in
 Bash only before a length: `${X::2}` is valid but `${X:}` is a bad
 substitution. The offset is checked before the value is known; the
@@ -37,13 +59,14 @@ length is checked only after the start is found inside the value,
 since Bash never reads it for a start before the value or strictly
 past its end. -/
 def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :=
-  boundPartsOk offset && match length with
+  lengthBoundOk offset && match length with
     | none => !offset.isEmpty
     | some _ => true
 
 /-- Are these length parts free of quoting? Checked only once the
-start is inside the value. -/
-def lengthOk (length : List WordPart) : Bool := boundPartsOk length
+start is inside the value. A plain named scalar length `${#NAME}`
+is allowed, as in the offset. -/
+def lengthOk (length : List WordPart) : Bool := lengthBoundOk length
 
 /-- Whitespace Bash accepts inside a statically determined bound:
 space, tab and newline only. A carriage return, vertical tab or form
@@ -398,12 +421,42 @@ accepts any length parts: the length's quoting is judged only after
 the start is found inside the value. -/
 theorem boundsOk_empty_offset_some (ps : List WordPart) :
     boundsOk [] (some ps) = true := by
-  simp [boundsOk, boundPartsOk]
+  simp [boundsOk, lengthBoundOk]
 
 /-- A single-quoted length part makes `lengthOk` false: Bash keeps
 the quotes in the bound and reports an arithmetic error. -/
 theorem lengthOk_singleQuoted (b : ByteArray) :
     lengthOk (.singleQuoted b :: []) = false := by
-  simp [lengthOk, boundPartsOk]
+  simp [lengthOk, lengthBoundOk, boundPartsOk, isLengthPart]
+
+/-- A plain named scalar length `${#NAME}` is a valid offset bound:
+its character count is a decimal constant. -/
+theorem boundsOk_length_offset (name : ByteArray) :
+    boundsOk [.parameter (.braced false (.variable name none) .length)] none =
+      true := by
+  simp [boundsOk, lengthBoundOk, isLengthPart]
+
+/-- A plain named scalar length `${#NAME}` is a valid length bound. -/
+theorem lengthOk_length (name : ByteArray) :
+    lengthOk [.parameter (.braced false (.variable name none) .length)] = true := by
+  simp [lengthOk, lengthBoundOk, isLengthPart]
+
+/-- A subscripted length `${#NAME[i]}` is not a valid bound: the
+model carries no array elements, so it fails closed. -/
+theorem lengthOk_length_subscript (name : ByteArray) (i : List WordPart) :
+    lengthOk [.parameter (.braced false (.variable name (some (.index i))) .length)] =
+      false := by
+  simp [lengthOk, lengthBoundOk, isLengthPart, boundPartsOk]
+
+/-- An indirect length `${!NAME}` is not a valid bound. -/
+theorem boundsOk_length_indirect (name : ByteArray) :
+    boundsOk [.parameter (.braced true (.variable name none) .length)] none = false := by
+  simp [boundsOk, lengthBoundOk, isLengthPart, boundPartsOk]
+
+/-- A command substitution bound fails closed, with or without a
+length part. -/
+theorem lengthOk_length_command :
+    lengthOk [.command .backquote ⟨[], none⟩] = false := by
+  simp [lengthOk, lengthBoundOk, isLengthPart, boundPartsOk]
 
 end BashLean.Semantics
