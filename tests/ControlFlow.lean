@@ -117,3 +117,59 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map Prod.fst
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
+
+-- `[[ ]]` pattern comparisons: the right operand is a glob pattern.
+-- Unquoted `*` / `?` / `[...]` are operators, quoted parts are
+-- literal, and unquoted parameter expansions are re-read as glob
+-- syntax. An unquoted arithmetic expansion is expanded first and
+-- its bytes re-read as glob syntax too.
+#guard statusOf "X=hello; [[ $X = h* ]]" == some 0
+#guard statusOf "X=hello; [[ $X == h* ]]" == some 0
+#guard statusOf "X=hello; [[ $X != h* ]]" == some 1
+#guard statusOf "X=hello; [[ $X = \"h*\" ]]" == some 1
+#guard statusOf "X=hello; [[ $X = 'h*' ]]" == some 1
+#guard statusOf "X=hello; [[ $X = h\\* ]]" == some 1
+#guard statusOf "X=hello; [[ $X = \\h* ]]" == some 0
+#guard statusOf "X='h*'; [[ $X = h* ]]" == some 0
+#guard statusOf "X='h*'; [[ $X = \"h*\" ]]" == some 0
+#guard statusOf "X='h*'; [[ $X != h* ]]" == some 1
+#guard statusOf "X=hello; PAT=\"h*\"; [[ $X = $PAT ]]" == some 0
+#guard statusOf "X=hello; PAT=\"h*\"; [[ $X = \"$PAT\" ]]" == some 1
+#guard statusOf "X=hello; PAT=\"h*\"; [[ $X != $PAT ]]" == some 1
+#guard statusOf "X=hello; [[ $X = h${UNSET}* ]]" == some 0
+#guard statusOf "X=hello; [[ $X = $UNSET ]]" == some 1
+#guard statusOf "X=hello; [[ $X = $((1))h* ]]" == some 1
+#guard statusOf "X=hello; [[ $X = h* && $X = *o ]]" == some 0
+#guard statusOf "X=hello; [[ ! $X = h* ]]" == some 1
+#guard statusOf "X=hello; [[ $X = h?llo ]]" == some 0
+#guard statusOf "X=hello; [[ $X = [h]ello ]]" == some 0
+#guard statusOf "X=hello; [[ $X = [!h]ello ]]" == some 1
+#guard statusOf "X=hello; [[ $X = [a-z]ello ]]" == some 0
+#guard statusOf "X=hello; [[ $X = h* || $X = zz ]]" == some 0
+#guard statusOf "X=hello; [[ $X =~ ^h ]]" == none
+
+-- `[[ ]]` numeric comparisons evaluate operands as arithmetic:
+-- hex, octal, base#digits, expressions, and non-numeric or unset
+-- operands read as 0. String ordering stays for `<` / `>`.
+#guard statusOf "[[ 5 -eq 5 ]]" == some 0
+#guard statusOf "[[ 5 -eq 06 ]]" == some 1
+#guard statusOf "[[ 0x5 -eq 5 ]]" == some 0
+#guard statusOf "[[ 010 -eq 8 ]]" == some 0
+#guard statusOf "[[ 2#10 -eq 2 ]]" == some 0
+#guard statusOf "[[ -5 -lt 0 ]]" == some 0
+#guard statusOf "[[ 1+1 -eq 2 ]]" == some 0
+#guard statusOf "X=hello; [[ $X -eq 1 ]]" == some 1
+#guard statusOf "X=hello; [[ $X -ne 1 ]]" == some 0
+#guard statusOf "X=hello; [[ $X -lt 6 ]]" == some 0
+#guard statusOf "X=hello; [[ $X -gt 6 ]]" == some 1
+#guard statusOf "[[ \"\" -eq 0 ]]" == some 0
+#guard statusOf "[[ $UNSET -eq 0 ]]" == some 0
+#guard statusOf "X=05; [[ $X -eq 5 ]]" == some 0
+#guard statusOf "[[ 9223372036854775807 -eq 9223372036854775807 ]]" == some 0
+#guard statusOf "[[ 9223372036854775808 -eq 9223372036854775808 ]]" == some 0
+#guard statusOf "X=5; [[ $X -eq 5 ]]" == some 0
+#guard statusOf "X=5; [[ $X -ne 6 ]]" == some 0
+#guard statusOf "X=5; [[ $X -le 5 ]]" == some 0
+#guard statusOf "X=5; [[ $X -ge 6 ]]" == some 1
+#guard statusOf "X=hello; [[ $X < \"i\" ]]" == some 0
+#guard statusOf "X=hello; [[ $X > \"i\" ]]" == some 1

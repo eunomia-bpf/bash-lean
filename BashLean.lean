@@ -29,6 +29,11 @@ import BashLean.Semantics.PipelineWire
 import BashLean.Semantics.ForkStage
 import BashLean.Semantics.DupPlan
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.Conditional
+import BashLean.Semantics.ArithParseProofs
+import BashLean.Semantics.ArithParseChainProofs
+import BashLean.Semantics.ArithParseFacts
+import BashLean.Semantics.ConditionalProofs
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs
 

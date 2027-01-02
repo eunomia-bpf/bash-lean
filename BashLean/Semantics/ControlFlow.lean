@@ -1,4 +1,5 @@
 import BashLean.Semantics.Redirection
+import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Parser.Parser
@@ -58,6 +59,15 @@ What is modelled:
   compiled to `GlobTok`s with a fuel-bounded backtracking glob
   matcher anchored at both ends (`*` consumes any byte run, `?` and
   bracket classes consume one byte), honouring `;;`, `;&` and `;;&`.
+  `[[ … ]]` pattern comparisons (`=`, `==`, `!=`) match the expanded
+  left operand against the right operand compiled as a glob pattern
+  by `compileCondPattern`, the conditional variant of the shared
+  `compilePattern` (quoted parts stay literal, unquoted expansions
+  are re-read as glob syntax), and the numeric comparisons
+  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
+  both operands as arithmetic with `evalArithText` (unset and
+  non-numeric values read as `0`). `[[ … ]]` still rejects file
+  tests, regexes and `-R` / `-o` options.
   `((  …  ))` evaluates the
   arithmetic fragment and reports `0` when nonzero, `1` when zero.
   `[[ … ]]` evaluates the conditional fragment against the static
@@ -500,30 +510,6 @@ def compileCasePattern : List WordPart → Option (List GlobTok)
   | _ :: _ => none
 termination_by ps => sizeOf ps
 
-/-- Fuel-bounded backtracking glob match of a compiled pattern
-against the whole subject, anchored at both ends. `.all` tries
-every split of the subject, shortest first: first the rest of
-the pattern on the whole subject, then `.all` again on the
-subject with one byte consumed. Every other token consumes
-exactly one byte via `tokMatches`. Every recursive call uses
-one less fuel, so the definition is structural on `fuel`; fuel
-above `toks.length + subject.length` is enough (the theorems
-in `ControlFlowProofs` use `subject.length + toks.length + 1`). -/
-def globMatchFuel : Nat → List GlobTok → List UInt8 → Bool
-  | _, [], [] => true
-  | _, [], _ :: _ => false
-  | 0, _, _ => false
-  | fuel + 1, .all :: ts, [] => globMatchFuel fuel ts []
-  | fuel + 1, _ :: _, [] => false
-  | fuel + 1, .all :: ts, b :: bs =>
-      globMatchFuel fuel ts (b :: bs) || globMatchFuel fuel (.all :: ts) bs
-  | fuel + 1, t :: ts, b :: bs =>
-      tokMatches t b && globMatchFuel fuel ts bs
-
-/-- Whether a compiled pattern matches the whole subject byte
-string, anchored at both ends. -/
-def casePatternMatches (toks : List GlobTok) (subject : List UInt8) : Bool :=
-  globMatchFuel (toks.length + subject.length + 1) toks subject
 
 /-- Run a `case` statement. The subject expands statically; arms are
 tested in order until one matches. `;;` ends the statement, `;&`
@@ -613,7 +599,7 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     | some (v, env') => some (if v == 0 then 1 else 0, (w, env'))
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
-is expanded; file tests, pattern matches and regexes reject. -/
+is expanded; file tests, regexes and `-R` / `-o` options reject. -/
 def evalConditional (fuel : Nat) (state : ShellState) (prev : UInt8)
     (expr : Conditional Word) : Option (UInt8 × ShellState) :=
   match evalConditionalBool fuel state.2 expr with
@@ -653,18 +639,25 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
       | .nonemptyString, some s => some (s != "")
       | .variableSet, some n => some ((Env.lookup env n).isSome)
       | _, _ => none
+    | .binary .matchSingle lhs rhs => matchPattern env lhs rhs
+    | .binary .matchDouble lhs rhs => matchPattern env lhs rhs
+    | .binary .noMatch lhs rhs =>
+      match matchPattern env lhs rhs with
+      | none => none
+      | some b => some (!b)
     | .binary op lhs rhs =>
-      match op, staticString? env lhs, staticString? env rhs with
-      | .eq, some a, some b => some (a == b)
-      | .matchSingle, some a, some b => some (a == b)
-      | .matchDouble, some a, some b => some (a == b)
-      | .ne, some a, some b => some (a != b)
-      | .noMatch, some a, some b => some (a != b)
-      | .lt, some a, some b => some (a < b)
-      | .gt, some a, some b => some (a > b)
-      | .le, some a, some b => some (a ≤ b)
-      | .ge, some a, some b => some (a ≥ b)
-      | _, _, _ => none
+      match op with
+      | .eq => matchArith env .eq lhs rhs
+      | .ne => matchArith env .ne lhs rhs
+      | .lt => matchArith env .lt lhs rhs
+      | .le => matchArith env .le lhs rhs
+      | .gt => matchArith env .gt lhs rhs
+      | .ge => matchArith env .ge lhs rhs
+      | _ =>
+        match op, staticString? env lhs, staticString? env rhs with
+        | .before, some a, some b => some (a < b)
+        | .after, some a, some b => some (a > b)
+        | _, _, _ => none
 
 /-- Run one pipeline. Only a single stage is modelled: a multi-stage
 pipeline needs the fork/pipe wiring that `planStageWire` plans but

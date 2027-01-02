@@ -824,3 +824,75 @@ class WordExpansionStaticLength(unittest.TestCase):
         # above does not transfer; Lean counts characters unconditionally.
         self.assertEqual(bash_length("héllo", "$V", locale="C"), 6)
         self.assertEqual(bash_length("héllo", "$V", locale="C.UTF-8"), 5)
+
+
+# `[[ ]]` conditional cases: (script, expected status). The Lean side
+# of this table is the `#guard` suite at the end of
+# tests/ControlFlow.lean. Regex (`=~`) is not modelled in Lean, so it
+# has no Lean guard and is pinned here only as a Bash-side fact.
+CONDITIONAL_CASES = [
+    ("X=hello; [[ $X = h* ]]", 0),
+    ("X=hello; [[ $X == h* ]]", 0),
+    ("X=hello; [[ $X != h* ]]", 1),
+    ('X=hello; [[ $X = "h*" ]]', 1),
+    ("X=hello; [[ $X = 'h*' ]]", 1),
+    (r"X=hello; [[ $X = h\* ]]", 1),
+    (r"X=hello; [[ $X = \h* ]]", 0),
+    ("X='h*'; [[ $X = h* ]]", 0),
+    ('X=\'h*\'; [[ $X = "h*" ]]', 0),
+    ("X='h*'; [[ $X != h* ]]", 1),
+    ('X=hello; PAT="h*"; [[ $X = $PAT ]]', 0),
+    ('X=hello; PAT="h*"; [[ $X = "$PAT" ]]', 1),
+    ('X=hello; PAT="h*"; [[ $X != $PAT ]]', 1),
+    ("X=hello; [[ $X = h${UNSET}* ]]", 0),
+    ("X=hello; [[ $X = $UNSET ]]", 1),
+    ("X=hello; [[ $X = $((1))h* ]]", 1),
+    ("X=hello; [[ $X = h* && $X = *o ]]", 0),
+    ("X=hello; [[ ! $X = h* ]]", 1),
+    ("X=hello; [[ $X = h?llo ]]", 0),
+    ("X=hello; [[ $X = [h]ello ]]", 0),
+    ("X=hello; [[ $X = [!h]ello ]]", 1),
+    ("X=hello; [[ $X = [a-z]ello ]]", 0),
+    ("X=hello; [[ $X = h* || $X = zz ]]", 0),
+    ("[[ 5 -eq 5 ]]", 0),
+    ("[[ 5 -eq 06 ]]", 1),
+    ("[[ 0x5 -eq 5 ]]", 0),
+    ("[[ 010 -eq 8 ]]", 0),
+    ("[[ 2#10 -eq 2 ]]", 0),
+    ("[[ -5 -lt 0 ]]", 0),
+    ("[[ 1+1 -eq 2 ]]", 0),
+    ("X=hello; [[ $X -eq 1 ]]", 1),
+    ("X=hello; [[ $X -ne 1 ]]", 0),
+    ("X=hello; [[ $X -lt 6 ]]", 0),
+    ("X=hello; [[ $X -gt 6 ]]", 1),
+    ('[[ "" -eq 0 ]]', 0),
+    ("[[ $UNSET -eq 0 ]]", 0),
+    ("X=05; [[ $X -eq 5 ]]", 0),
+    ("[[ 9223372036854775807 -eq 9223372036854775807 ]]", 0),
+    ("[[ 9223372036854775808 -eq 9223372036854775808 ]]", 0),
+    ("X=5; [[ $X -eq 5 ]]", 0),
+    ("X=5; [[ $X -ne 6 ]]", 0),
+    ("X=5; [[ $X -le 5 ]]", 0),
+    ("X=5; [[ $X -ge 6 ]]", 1),
+    ('X=hello; [[ $X < "i" ]]', 0),
+    ('X=hello; [[ $X > "i" ]]', 1),
+]
+
+
+def bash_conditional(script):
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", script],
+        capture_output=True, text=True)
+    return proc.returncode
+
+
+class WordExpansionConditionals(unittest.TestCase):
+    def test_conditionals_match_lean_guards(self):
+        for script, expected in CONDITIONAL_CASES:
+            with self.subTest(script=script):
+                self.assertEqual(bash_conditional(script), expected)
+
+    def test_regex_is_not_static(self):
+        # Regex matching is outside the Lean fragment (the Lean guards
+        # assert `none`); pin the Bash side only.
+        self.assertEqual(bash_conditional("X=hello; [[ $X =~ ^h ]]"), 0)
