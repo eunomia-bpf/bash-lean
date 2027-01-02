@@ -268,6 +268,88 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "2 ** -1" = none
 #guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
 
+-- Subscripted names: index 0 selects the scalar, other indices read
+-- as 0 and writes to them leave the scalar environment unchanged.
+#guard inEnv [("x", "5")] "x[0]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[00]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1+1]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5"), ("i", "1")] "x[i]" = some (0, [("x", "5"), ("i", "1")])
+#guard inEnv [] "unset[3]" = some (0, [])
+#guard inEnv [("x", "5")] "x[0]+1" = some (6, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] ** 2" = some (25, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1] ** x[0]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] ? x[1] : x[0]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] << 2" = some (20, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1] << 2" = some (0, [("x", "5")])
+#guard inEnv [("x", "1+2")] "x[0]" = some (3, [("x", "1+2")])
+#guard inEnv [("x", "5")] "x[0x0]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[2#0]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1/0]" = none
+#guard inEnv [("x", "5")] "x[08]" = none
+#guard inEnv [("x", "5")] "x[]" = none
+#guard inEnv [("x", "5")] "x[@]" = none
+#guard inEnv [("x", "5")] "x[*]" = none
+#guard inEnv [("x", "5")] "x[0" = none
+#guard inEnv [("x", "5")] "x[0]]" = none
+
+-- Subscripted assignments write the scalar only at index 0; the
+-- right-hand side is evaluated before the index.
+#guard inEnv [("x", "5")] "x[0]=9" = some (9, [("x", "9")])
+#guard inEnv [("x", "5")] "x[0]+=2" = some (7, [("x", "7")])
+#guard inEnv [("x", "5")] "x[0]/=2" = some (2, [("x", "2")])
+#guard inEnv [("x", "5")] "x[0]++" = some (5, [("x", "6")])
+#guard inEnv [("x", "5")] "++x[0]" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x[0]--" = some (5, [("x", "4")])
+#guard inEnv [("x", "5")] "--x[0]" = some (4, [("x", "4")])
+#guard inEnv [("x", "5")] "x[1]=9" = some (9, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1]++" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "++x[1]" = some (1, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]=9" = some (9, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-2]=9" = some (9, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1] += 3" = some (3, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1] += 1" = some (1, [("x", "5")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i++] = 9" = some (9, [("x", "9"), ("i", "1")])
+#guard inEnv [("x", "5"), ("i", "1")] "x[i++] = 9" = some (9, [("x", "5"), ("i", "2")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i] = i++" = some (0, [("x", "5"), ("i", "1")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i] += i++" = some (5, [("x", "5"), ("i", "1")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i++] += i" = some (6, [("x", "6"), ("i", "1")])
+#guard inEnv [("x", "5")] "x[0] += x[0]++" = some (10, [("x", "10")])
+#guard inEnv [("x", "5")] "x[1] += x[0]++" = some (5, [("x", "6")])
+#guard inEnv [("x", "5")] "x[0] += x[1]++" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] = 9 + x[0]++" = some (14, [("x", "14")])
+#guard inEnv [("x", "5")] "x[0] = x[0]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] = x[1]" = some (0, [("x", "0")])
+#guard inEnv [("x", "5")] "x[1] = x[0]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] = x[1] = 9" = some (9, [("x", "9")])
+#guard inEnv [("x", "5")] "x[0] *= x[0]" = some (25, [("x", "25")])
+#guard inEnv [("x", "5")] "x[1] *= 3" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] <<= 1" = some (10, [("x", "10")])
+#guard inEnv [("x", "5")] "x[1] <<= 1" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] = x[0]++" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] = x[0]--" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] += x[0]--" = some (10, [("x", "10")])
+#guard inEnv [("x", "5")] "x[0] += (x[0] = 9)" = some (14, [("x", "14")])
+#guard inEnv [("x", "5")] "x[0] = (x[0] = 9)" = some (9, [("x", "9")])
+#guard inEnv [("x", "5")] "x[0]++ * 2" = some (10, [("x", "6")])
+#guard inEnv [("x", "5")] "x[1]++ * 2" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] /= 0" = none
+#guard inEnv [("x", "5")] "x[0] ** -1" = none
+#guard inEnv [("x", "5")] "x[0] ** -x[0]" = none
+#guard inEnv [("x", "5")] "x[0] ** -x[1]" = some (1, [("x", "5")])
+#guard inEnv [("x", "5")] "0 && x[0] ** -1" = none
+#guard inEnv [("x", "5")] "x[0]++ = 9" = none
+#guard parseArith "x[0]" = some (.subscript "x" (.lit 0))
+#guard parseArith "x[1+1]" = some (.subscript "x" (.add (.lit 1) (.lit 1)))
+#guard parseArith "x[0]++" = some (.postIncSub "x" (.lit 0))
+#guard parseArith "++x[0]" = some (.preIncSub "x" (.lit 0))
+#guard parseArith "x[0]=9" = some (.assignSub "x" (.lit 0) (.lit 9))
+#guard parseArith "x[i] += 2" = some (.addAssignSub "x" (.var "i") (.lit 2))
+#guard parseArith "x[0] ** -1" = none
+#guard parseArith "x[0] ** -x[1]" = some (.pow (.subscript "x" (.lit 0))
+  (.neg (.subscript "x" (.lit 1))))
+
 -- Direct number and parse checks.
 #guard parseNumber "0x10" = some 16
 #guard parseNumber "08" = none

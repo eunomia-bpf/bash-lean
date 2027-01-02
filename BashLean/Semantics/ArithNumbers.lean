@@ -29,10 +29,14 @@ Semantics, all generic (no per-command cases):
 The parser and evaluator report `none` on any input outside the
 grammar rather than approximating it.
 
-Intentionally unsupported, and reported as `none`: array elements
-such as `x[0]` (the grammar has plain names only), and the `let`
-builtin forms. Everything else in the operator grammar above is
-covered.
+Subscripted names `x[idx]` are evaluated against the scalar `Env`:
+index `0` selects the scalar value of `x` and any other index reads
+as `0`, while a write at index `0` updates the scalar and a write
+at any other index yields the value but leaves `Env` unchanged.
+The index is itself an arithmetic expression. Associative-array
+subscripts (`[@]`, `[*]`) and array-valued `Env` storage remain
+unsupported, and reported as `none`, as are the `let` builtin forms.
+Everything else in the operator grammar above is covered.
 -/
 
 namespace BashLean.Semantics
