@@ -23,6 +23,8 @@ import BashLean.Semantics.RedirectionExecution
 import BashLean.Semantics.StageWire
 import BashLean.Semantics.DupPlan
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ControlFlow
+import BashLean.Semantics.ControlFlowProofs
 
 open Lean
 
