@@ -1,5 +1,6 @@
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.CaseConversionLemmas
 import BashLean.OS.Env
 
 open BashLean.Syntax BashLean.Parser BashLean.OS

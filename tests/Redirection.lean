@@ -918,6 +918,20 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^*h}" == some "Hello".toUTF8.toList
 #guard patExpand "cmd ${X^^h*}" == some "Hello".toUTF8.toList
 -- POSIX classes inside brackets, alone and mixed with members and ranges.
+
+-- Two or more POSIX classes directly inside one bracket: the parser
+-- yields consecutive `.bracket` parts sharing one closing `]`.
+#guard patExpand "cmd ${X^^[[:alpha:][:digit:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:][:digit:]]}" [("X", "abc123")] == some "ABC123".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:digit:][:alpha:]]}" [("X", "abc123")] == some "ABC123".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:][:alpha:]]}" [("X", "abc123")] == some "ABC123".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:][:digit:][:upper:]]}" [("X", "abc123")] == some "ABC123".toUTF8.toList
+#guard patExpand "cmd ${X^^[[.a.][:digit:]]}" [("X", "abc123")] == some "Abc123".toUTF8.toList
+#guard patExpand "cmd ${X,,[[:alpha:][:digit:]]}" [("X", "ABC123")] == some "abc123".toUTF8.toList
+#guard patExpand "cmd ${X~~[[:alpha:][:digit:]]}" [("X", "aB3")] == some "Ab3".toUTF8.toList
+-- An unterminated bracket is a literal in Bash and matches nothing.
+#guard patExpand "cmd ${X^^[[:alpha:]}" == none
+#guard patExpand "cmd ${X^^[a[]a]}" == none
 #guard patExpand "cmd ${X^^[[:alpha:]]}" == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:digit:]]}" [("X", "h3llo")] == some "h3llo".toUTF8.toList
 #guard patExpand "cmd ${X^^[^[:digit:]]}" == some "HELLO".toUTF8.toList

@@ -20,7 +20,9 @@ import BashLean.Semantics.StaticWordLength
 import BashLean.Semantics.IndicesProofs
 import BashLean.Semantics.Substring
 import BashLean.Semantics.CaseConversion
+import BashLean.Semantics.CaseConversionLemmas
 import BashLean.Semantics.CaseConversionProofs
+import BashLean.Semantics.BracketRun
 import BashLean.Semantics.Heredoc
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.RedirectionPreservation
