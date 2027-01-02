@@ -1,4 +1,5 @@
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.ByteList
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ControlFlowProofs
@@ -420,5 +421,117 @@ theorem patMatches_exactlyOne_then_all :
       simp
     rw [h]
     simp
+
+theorem compilePatSeg_nil (env : BashLean.OS.Env) (expand : Bool) :
+    compilePatSeg env expand [] = some ([], []) := by rw [compilePatSeg]
+open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
+
+theorem compilePatSeg_separated (env : Env) :
+    compilePatSeg env true
+      [.bracket [.literal "[:alpha:".toByteArray], .literal "]".toByteArray,
+       .bracket [.literal "[:digit:".toByteArray], .literal "]".toByteArray] =
+      some ([.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+             .bracket false [.posix [100, 105, 103, 105, 116, 58]]], []) := by
+  have hclose : "]".toByteArray.toList = [93] := by
+    rw [byteArray_toList_eq_data_toList]; decide
+  have halpha : "[:alpha:".toByteArray.toList = [91, 58, 97, 108, 112, 104, 97, 58] := by
+    rw [byteArray_toList_eq_data_toList]; decide
+  have hdigit : "[:digit:".toByteArray.toList = [91, 58, 100, 105, 103, 105, 116, 58] := by
+    rw [byteArray_toList_eq_data_toList]; decide
+  have hg : bracketGather [.literal "[:alpha:".toByteArray]
+      [.literal "]".toByteArray, .bracket [.literal "[:digit:".toByteArray],
+       .literal "]".toByteArray] =
+      some ([.literal "[:alpha:".toByteArray],
+        [.bracket [.literal "[:digit:".toByteArray], .literal "]".toByteArray]) := by
+    rw [bracketGather]
+    have h93 : ("]".toByteArray.toList.getLast? == some 93) = true := by rw [hclose]; rfl
+    rw [if_pos h93]
+    simp [bracketTailParts, hclose]
+  have hg2 : bracketGather [.literal "[:digit:".toByteArray] [.literal "]".toByteArray] =
+      some ([.literal "[:digit:".toByteArray], []) := by
+    unfold bracketGather
+    have h93 : ("]".toByteArray.toList.getLast? == some 93) = true := by rw [hclose]; rfl
+    split
+    · exfalso; simp [hdigit] at *
+    · have htail : bracketTailParts "]".toByteArray = [] := by
+        simp [bracketTailParts, hclose]
+      rw [htail, List.append_nil]
+  unfold compilePatSeg
+  rw [hg]
+  simp [bracketTok, bracketTokFrom, bracketBytes, bracketItems, posixName,
+    bracketItemsFuel, bracketTailParts, hclose, halpha, hdigit, hg2, compilePatSeg_nil]
+  unfold compilePatSeg
+  rw [hg2]
+  simp [bracketTok, bracketTokFrom, bracketBytes, bracketItems, posixName,
+    bracketItemsFuel, bracketTailParts, hclose, hdigit, compilePatSeg_nil]
+
+theorem compilePatSeg_combined (env : Env) :
+    compilePatSeg env true
+      [.bracket [.literal "[:alpha:".toByteArray], .bracket [.literal ":digit:".toByteArray],
+       .literal "]".toByteArray] =
+      some ([.bracket false [.posix [97, 108, 112, 104, 97, 58],
+             .posix [100, 105, 103, 105, 116, 58]]], []) := by
+  have hclose : "]".toByteArray.toList = [93] := by
+    rw [byteArray_toList_eq_data_toList]; decide
+  have halpha : "[:alpha:".toByteArray.toList = [91, 58, 97, 108, 112, 104, 97, 58] := by
+    rw [byteArray_toList_eq_data_toList]; decide
+  have hdigit : ":digit:".toByteArray.toList = [58, 100, 105, 103, 105, 116, 58] := by
+    rw [byteArray_toList_eq_data_toList]; decide
+  have hg : bracketGather [.literal "[:alpha:".toByteArray]
+      [.bracket [.literal ":digit:".toByteArray], .literal "]".toByteArray] =
+      some ([.literal "[:alpha:".toByteArray, .bracket [.literal ":digit:".toByteArray]], []) := by
+    rw [bracketGather]
+    have hopen : bracketStillOpen [.literal "[:alpha:".toByteArray] = true := by
+      simp [bracketStillOpen, halpha]
+    have h93 : ("]".toByteArray.toList.getLast? == some 93) = true := by rw [hclose]; rfl
+    rw [if_pos hopen, if_pos h93]
+    simp [bracketTailParts, hclose]
+  unfold compilePatSeg
+  rw [hg]
+  simp [bracketTok, bracketTokFrom, bracketBytes, bracketItems, posixName,
+    bracketItemsFuel, bracketTailParts, hclose, halpha, hdigit, compilePatSeg_nil]
+
+/-- The separated form compiles through `compilePatParts` to a
+single segment of two bracket tokens, so it consumes two
+characters. -/
+theorem compilePatParts_separated (env : Env) :
+    compilePatParts env
+      [.bracket [.literal "[:alpha:".toByteArray], .literal "]".toByteArray,
+       .bracket [.literal "[:digit:".toByteArray], .literal "]".toByteArray] =
+      some [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                   .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] := by
+  simp [compilePatParts, compilePatPartsFuel, compilePatSeg_separated]
+
+/-- The combined form compiles to a single bracket token
+containing both classes, consuming one character. -/
+theorem compilePatParts_combined (env : Env) :
+    compilePatParts env
+      [.bracket [.literal "[:alpha:".toByteArray], .bracket [.literal ":digit:".toByteArray],
+       .literal "]".toByteArray] =
+      some [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                   .posix [100, 105, 103, 105, 116, 58]]]] := by
+  simp [compilePatParts, compilePatPartsFuel, compilePatSeg_combined]
+
+theorem patMatches_separated_a7 (env : Env) :
+    compilePatParts env
+      [.bracket [.literal "[:alpha:".toByteArray], .literal "]".toByteArray,
+       .bracket [.literal "[:digit:".toByteArray], .literal "]".toByteArray] =
+      some [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                   .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] →
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                       .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] [97, 55] = true := by
+  intro _; simp [patMatches, matchPartsFuel, patPartsSize, splitToks, tokMatches, bracketMatch, bracketContains, bracketItemMatches, posixClassContains, patPartSize]
+
+theorem patMatches_combined_a (env : Env) :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                       .posix [100, 105, 103, 105, 116, 58]]]] [97] = true := by simp [patMatches, matchPartsFuel, patPartsSize, splitToks, tokMatches, bracketMatch, bracketContains, bracketItemMatches, posixClassContains, patPartSize]
+
+theorem patMatches_combined_a7 (env : Env) :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                       .posix [100, 105, 103, 105, 116, 58]]]] [97, 55] = false := by simp [patMatches, matchPartsFuel, patPartsSize, splitToks, tokMatches, bracketMatch, bracketContains, bracketItemMatches, posixClassContains, patPartSize]
+
+theorem patMatches_separated_a (env : Env) :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                       .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] [97] = false := by simp [patMatches, matchPartsFuel, patPartsSize, splitToks, tokMatches, bracketMatch, bracketContains, bracketItemMatches, posixClassContains, patPartSize]
 
 end BashLean.Semantics

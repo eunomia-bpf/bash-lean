@@ -255,14 +255,29 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
     | none => none
     | some (toks, rest) => some (.any :: toks, rest)
   | .bracket parts :: ps =>
-    match bracketTok parts with
+    -- Gather the class this bracket opens, as `compilePattern`
+    -- does: a still-open class absorbs following literals and
+    -- `.bracket` parts up to its closing `]`, while a closed
+    -- bracket stands alone, so two separately closed brackets
+    -- become two tokens matching two characters.
+    match hg : bracketGather parts ps with
     | none => none
-    | some tok =>
-      match compilePatSeg env expand ps with
+    | some (gathered, rest) =>
+      match bracketTok gathered with
       | none => none
-      | some (toks, rest) => some (tok :: toks, rest)
+      | some tok =>
+        match compilePatSeg env expand rest with
+        | none => none
+        | some (toks, rest') => some (tok :: toks, rest')
   | _ :: _ => none
 termination_by ps => sizeOf ps
+decreasing_by
+  all_goals
+    first
+      | decreasing_tactic
+      | have hle := bracketGather_tail_le hg
+        simp at hle ⊢
+        omega
 
 
 mutual
