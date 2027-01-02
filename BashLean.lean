@@ -48,6 +48,8 @@ import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ConditionalProofs
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.Echo
+import BashLean.Semantics.EchoProofs
 import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs

@@ -280,8 +280,8 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
 -- A builtin that is not modelled rejects: 127 would select a wrong branch.
 #guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard statusOf "echo a || false" == none
-#guard statusOf "X=new echo $X" == none
+#guard statusOf "echo a || false" == some 1
+#guard statusOf "X=new echo $X" == some 1
 #guard unmodelledBuiltins.all fun name => statusOf name == none
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
@@ -314,6 +314,31 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=9 let \"X+1\"" == some 0
 #guard statusOf "X=9 return 5" == some 2
 #guard (runSrc "X=9 return 5").map (fun p => Env.lookup p.2.2 "X") == some none
+-- `echo` writes through descriptor `1` on the redirection-produced
+-- world, so `echo hi > /f` captures the bytes in the new file; on the
+-- default world descriptor `1` is closed and a non-empty write fails.
+#guard statusOf "echo hi" == some 1
+#guard statusOf "echo -n" == some 0
+#guard statusOf "echo -n ''" == some 0
+#guard statusOf "echo hi > /f" == some 0
+#guard (runSrc "echo hi > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [104, 105, 10])
+#guard statusOf "echo -n hi > /f" == some 0
+#guard (runSrc "echo -n hi > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [104, 105])
+#guard statusOf "echo -e 'a\\tb' > /f" == some 0
+#guard (runSrc "echo -e 'a\\tb' > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [97, 9, 98, 10])
+#guard statusOf "echo -E 'a\\tb' > /f" == some 0
+#guard (runSrc "echo -E 'a\\tb' > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [97, 92, 116, 98, 10])
+#guard statusOf "echo -e 'a\\cb' > /f" == some 0
+#guard (runSrc "echo -e 'a\\cb' > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [97])
+#guard statusOf "echo -e 'a\\cb' second > /f" == some 0
+#guard (runSrc "echo -e 'a\\cb' second > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [97])
+#guard statusOf "echo -x foo > /f" == some 0
+#guard (runSrc "echo -x foo > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [45, 120, 32, 102, 111, 111, 10])
+#guard statusOf "echo foo -e > /f" == some 0
+#guard (runSrc "echo foo -e > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [102, 111, 111, 32, 45, 101, 10])
+#guard (runSrc "X=before; X=after echo hi > /f").map (fun p => Env.lookup p.2.2 "X") == some (some "before")
+#guard (runSrc "X=before; X=after echo hi > /f").map (fun p => (p.2.1.fs.inodes.get 1).map (fun n => match n.data with | .file bs => bs | _ => [])) == some (some [104, 105, 10])
+
 -- Without a command word, the assignments come before the redirections.
 #guard statusOf "X=2 < nofile" == some 1
 #guard statusOf "X=2 < nofile; [[ $X == 2 ]]" == some 0
@@ -346,8 +371,8 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=true; X=false $X" == some 0
 #guard statusOf "X=3; X=4 exit $X" == some 3
 -- A quoted builtin name, and a name from an expansion, reject too.
-#guard statusOf "\"echo\" a" == none
-#guard statusOf "C=echo; $C a" == none
+#guard statusOf "\"echo\" a" == some 1
+#guard statusOf "C=echo; $C a" == some 1
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
