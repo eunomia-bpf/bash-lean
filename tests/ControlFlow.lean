@@ -34,6 +34,37 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "! false" == some 0
 #guard statusOf "nosuchcmd" == some 127
 #guard statusOf "time true" == some 0
+
+-- Each `!` negates, so an even number of them restores the status.
+#guard statusOf "! ! true" == some 0
+#guard statusOf "! ! false" == some 1
+#guard statusOf "! ! ! true" == some 1
+#guard statusOf "! ! ! false" == some 0
+#guard statusOf "! time ! true" == some 0
+#guard statusOf "time ! ! true" == some 0
+
+-- `&` runs the chain in a concurrent subshell; this layer fails
+-- closed instead of approximating it as `;`.
+#guard statusOf "X=a & true" == none
+#guard statusOf "false &" == none
+#guard statusOf "true; false & true" == none
+
+-- A body sees the condition's status, not the one before the
+-- condition; the same holds for the next `elif` condition.
+#guard statusOf "if (exit 4); then :; else (exit); fi" == some 4
+#guard statusOf "false; if true; then (exit); fi" == some 0
+#guard statusOf "if (exit 4); then :; elif (exit); then X=a; else X=b; fi" == some 0
+#guard (runSrc "if (exit 4); then :; elif (exit); then X=a; else X=b; fi").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "b")
+#guard statusOf "if true; then (exit 3); else (exit); fi" == some 3
+#guard statusOf "if false; then (exit); else (exit 3); fi" == some 3
+#guard statusOf "false; X=0; until [[ $X = 1 ]]; do X=1; false; done" == some 1
+#guard statusOf "false; while false; do (exit); done" == some 0
+#guard statusOf "false; until true; do (exit); done" == some 0
+
+-- An empty `for` list succeeds without running the body.
+#guard statusOf "false; for i in; do :; done" == some 0
+#guard statusOf "false; for i in; do false; done" == some 0
 #guard statusOf "{ true; }" == some 0
 #guard statusOf "{ false; }" == some 1
 #guard statusOf "(false)" == some 1

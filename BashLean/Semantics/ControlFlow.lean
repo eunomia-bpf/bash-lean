@@ -34,8 +34,9 @@ What is modelled:
   environment effect as `;` (concurrent execution needs the `OS`
   fork/switch machinery, which pipelines will use next).
 * `&&` / `||` are left-associative and short-circuit on the current
-  status. `!` negates a normal status but passes an `exit` through
-  unnegated, as in Bash. `time` is transparent.
+  status. Each `!` negates a normal status, so an odd number of `!`
+  prefixes inverts it and an even number leaves it unchanged; an `exit`
+  passes through unnegated, as in Bash. `time` is transparent.
 * A simple command expands its leading assignments and its words with
   the statically determined fragment (`staticString?`). A command
   made only of assignments updates the environment and returns `0`.
@@ -330,15 +331,15 @@ def evalIf (fuel : Nat) (state : ShellState) (prev : UInt8)
     | none => none
     | some (flow, state') =>
       if flowIsExit flow then some (flow, state')
-      else if flowStatus flow == 0 then evalList fuel state' prev branches.first.body
+      else if flowStatus flow == 0 then evalList fuel state' (flowStatus flow) branches.first.body
       else
         match branches.rest with
         | [] =>
           match otherwise with
           | none => some (.normal 0, state')
-          | some body => evalList fuel state' prev body
+          | some body => evalList fuel state' (flowStatus flow) body
         | b :: rest =>
-          evalIf fuel state' prev ⟨b, rest⟩ otherwise
+          evalIf fuel state' (flowStatus flow) ⟨b, rest⟩ otherwise
 
 /-- Run a `while` / `until` loop, one condition-and-body round per
 unit of fuel. The status is the body's last status, or `0` when the
@@ -366,7 +367,7 @@ def evalLoopLast (fuel : Nat) (state : ShellState) (prev : UInt8)
           | .whileTrue => flowStatus flow == 0
           | .untilTrue => flowStatus flow != 0
         if shouldRun then
-          match evalList fuel state' prev body with
+          match evalList fuel state' (flowStatus flow) body with
           | none => none
           | some (bodyFlow, bodyState) =>
             if flowIsExit bodyFlow then some (bodyFlow, bodyState)
@@ -398,19 +399,20 @@ def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
         | .explicitWords words =>
           match expandArgs state.2 words with
           | none => none
-          | some values => evalIterateValues fuel state prev varName values body
+          | some values => evalIterateValues fuel state prev varName values body 0
 
 /-- Iterate over already-expanded values, one body run per unit of
 fuel, threading the environment so assignments inside the body see
-the current loop variable. -/
+the current loop variable. The status is the last body status, or
+`0` when there is no iteration, as in Bash. -/
 def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (varName : String) (values : List String) (body : CommandList) :
+    (varName : String) (values : List String) (body : CommandList) (last : UInt8) :
     Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
     match values with
-    | [] => some (.normal prev, state)
+    | [] => some (.normal last, state)
     | v :: rest =>
       let nextState := (state.1, Env.set state.2 varName v)
       match evalList fuel nextState prev body with
@@ -418,7 +420,7 @@ def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
       | some (flow, state') =>
         if flowIsExit flow then some (flow, state')
         else
-          match evalIterateValues fuel state' (flowStatus flow) varName rest body with
+          match evalIterateValues fuel state' (flowStatus flow) varName rest body (flowStatus flow) with
           | none => none
           | some (restFlow, finalState) => some (restFlow, finalState)
 
@@ -685,15 +687,16 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
 
 /-- Run one pipeline. Only a single stage is modelled: a multi-stage
 pipeline needs the fork/pipe wiring that `planStageWire` plans but
-no layer yet executes, so it rejects. `!` negates the stage's
-status; `time` prefixes are transparent. -/
+no layer yet executes, so it rejects. Each `!` prefix negates the
+stage's status, so an odd number inverts it and an even number
+leaves it unchanged; `time` prefixes are transparent. -/
 def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
     (pipe : Pipeline) : Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
     match pipe with
-    | .prefixOnly _ => some (.normal prev, state)
+    | .prefixOnly prefixes => some (.normal (if prefixes.toList.countP (· == .negate) % 2 == 1 then (if prev == 0 then 1 else 0) else prev), state)
     | .commands prefixes first rest =>
       if !rest.isEmpty then none
       else
@@ -703,7 +706,7 @@ def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
           -- `!` negates a normal status but passes `exit` through
           -- unnegated, as in Bash.
           if flowIsExit flow then some (flow, state')
-          else some (.normal (if prefixes.any (fun p => p == .negate) then
+          else some (.normal (if prefixes.countP (· == .negate) % 2 == 1 then
               (if flowStatus flow == 0 then 1 else 0) else flowStatus flow), state')
 
 /-- Run one `&&` / `||` chain. Each connector tests the current
