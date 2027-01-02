@@ -1,4 +1,5 @@
 import BashLean.Parser.Parser
+import BashLean.Semantics.ArithParser
 
 /-!
 # Substring bounds
@@ -27,33 +28,34 @@ def boundPartsOk : List WordPart → Bool
   | _ :: _ => false
 termination_by ps => sizeOf ps
 
-/-- Are these bounds free of quoting, with an offset present? Bash accepts
-an empty offset only before a length. -/
+/-- Are these bounds free of quoting? An empty offset reads as `0` in
+Bash, matching the arithmetic reading of a blank bound. -/
 def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :=
   boundPartsOk offset && match length with
-    | none => !offset.isEmpty
+    | none => true
     | some ps => boundPartsOk ps
 
-/-- Whether a bound's expanded bytes are a statically determined integer:
-after trimming surrounding spaces, an optional sign followed by digits.
-A leading zero with more digits reads as octal, as in Bash arithmetic,
-and an 8 or 9 there is an error. Empty or all-space bounds are zero,
-matching Bash's arithmetic reading of a blank offset. Hex, arithmetic
-operators, names, quotes and backslashes are dynamic. So is a magnitude
-of `2 ^ 63` or more, which overflows in Bash. -/
+/-- Whether a bound's expanded bytes are a statically determined integer
+constant: after trimming surrounding spaces, an optional sign followed
+by a single integer constant in the arithmetic grammar (`0x`/`0X` hex,
+`base#digits`, leading-`0` octal, otherwise decimal), with spaces
+allowed between the sign and the constant. Empty or all-space bounds
+are zero, matching Bash's arithmetic reading of a blank offset. The
+constant is wrapped into the signed 64-bit range by `parseNumber`,
+then negated when signed: an over-range magnitude wraps exactly as
+in `$((...))`. Arithmetic operators, names, interior spaces, quotes
+and backslashes are not a single constant and reject. -/
 def intBound? (bs : List UInt8) : Option Int :=
   let trimmed := (bs.dropWhile (· == 32)).reverse.dropWhile (· == 32) |>.reverse
   match trimmed with
   | [] => some 0
   | b :: rest =>
-    let (neg, digits) := if b == 43 || b == 45 then (b == 45, rest) else (false, b :: rest)
-    if !digits.isEmpty && (digits.head? == some 48 && digits.length > 1 →
-        digits.all (fun d => 48 ≤ d && d ≤ 55)) &&
-        digits.all (fun d => 48 ≤ d && d ≤ 57) then
-      let base := if digits.head? == some 48 && digits.length > 1 then 8 else 10
-      let mag := digits.foldl (fun acc d => acc * base + (d.toNat - 48 : Nat)) 0
-      if mag < 2 ^ 63 then some (if neg then -((mag : Int)) else (mag : Int)) else none
-    else none
+    if b == 43 || b == 45 then
+      if (rest.dropWhile (· == 32)).isEmpty then none
+      else (String.fromUTF8? (rest.dropWhile (· == 32)).toByteArray).bind fun text =>
+        (parseNumber text).map fun n => if b == 45 then wrap64 (-n) else n
+    else
+      (String.fromUTF8? trimmed.toByteArray).bind parseNumber
 
 /-- Take `n` characters from the front of a string, by character list. -/
 def takeChars (n : Nat) (s : String) : String := String.ofList (s.toList.take n)
@@ -77,6 +79,21 @@ def substringOf (off : Int) (len : Option Int) (v : String) : Option (List UInt8
       let stop := if l < 0 then (v.length : Int) + l else start + l
       if stop < start then none
       else some (substringChars start.toNat (stop - start).toNat v).toUTF8.toList
+
+/-- An empty bound reads as zero. -/
+theorem intBound?_empty : intBound? [] = some 0 := rfl
+
+/-- A bound of only spaces reads as zero. -/
+theorem intBound?_spaces : intBound? [32] = some 0 := rfl
+
+/-- A lone sign has no constant and rejects. -/
+theorem intBound?_sign_none : intBound? [45] = none := rfl
+
+/-- A sign followed by only spaces has no constant and rejects. -/
+theorem intBound?_sign_spaces_none : intBound? [32, 45, 32] = none := rfl
+
+/-- An empty offset is accepted, reading as zero. -/
+theorem boundsOk_empty_offset : boundsOk [] none = true := by simp [boundsOk, boundPartsOk]
 
 /-- Dropping at least the whole list yields the empty list. -/
 theorem drop_nil_of_length_le (l : List Char) : ∀ {n : Nat}, l.length ≤ n → l.drop n = [] := by

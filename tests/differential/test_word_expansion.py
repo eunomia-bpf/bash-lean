@@ -284,10 +284,12 @@ class WordExpansionDefaults(unittest.TestCase):
 # error and the Lean guards assert ``none`` for the same bound. The Lean
 # side of this table is the ``substrWord`` ``#guard`` suite in
 # tests/Redirection.lean.
-# Lengths and offsets are decimal literals only (a leading zero reads
-# as octal, as in Bash arithmetic). Bounds Bash would evaluate as
-# arithmetic (``${X:Y}``, ``${X:1+1}``, ``${X:0x2}``, ``${X:x}``) are
-# outside this static fragment: the Lean guards assert ``none`` there.
+# Lengths and offsets are integer constants in the arithmetic grammar:
+# a leading zero reads as octal, `0x`/`0X` as hex, `base#digits` in the
+# given base, and over-range magnitudes wrap into the signed 64-bit
+# range. Bounds that are arithmetic expressions (``${X:Y}``,
+# ``${X:1+1}``) are outside this static fragment: the Lean guards
+# assert ``none`` there.
 SUBSTRING_CASES = [
     ("hello", "1", "3", "ell"),
     ("hello", "1", None, "ello"),
@@ -334,9 +336,40 @@ SUBSTRING_CASES = [
     ("hello", "'1'", None, None),
     ("hello", "\\1", None, None),
     ("hello", "1", "'1'", None),
+    # `${X:}` is a bad substitution in Bash, so the helper reports None
+    # even though an empty parts list reads as 0 in the Lean model.
     ("hello", "", None, None),
     ("hello", "0", "9223372036854775807", "hello"),
     ("hello", "0", "9223372036854775808", None),
+    ("hello", "0", "18446744073709551615", "hell"),
+    ("hello", "0x1", None, "ello"),
+    ("hello", "0x2", None, "llo"),
+    ("hello", "0X1f", None, ""),
+    ("hello", "0x", None, "hello"),
+    ("hello", "2#101", None, ""),
+    ("hello", "16#ff", None, ""),
+    ("hello", "36#z", None, ""),
+    ("hello", "64#@", None, ""),
+    ("hello", "9223372036854775808", None, ""),
+    ("hello", "18446744073709551615", None, "o"),
+    ("hello", "18446744073709551617", None, "ello"),
+    ("hello", "01000000000000000000000", None, ""),
+    ("hello", " -18446744073709551615", None, "ello"),
+    ("hello", " -9223372036854775808", None, ""),
+    ("hello", " -9223372036854775809", None, ""),
+    ("hello", "1", "0x2", "el"),
+    ("hello", "1", "18446744073709551617", "e"),
+    ("hello", "1", "9223372036854775808", None),
+    ("hello", " - 1", None, "o"),
+    ("hello", " -0x1", None, "o"),
+    ("hello", " -", None, None),
+    ("hello", " - ", None, None),
+    ("hello", "0xG", None, None),
+    ("hello", "1#1", None, None),
+    ("hello", "2#102", None, None),
+    ("hello", "2#", None, None),
+    ("hello", "65#1", None, None),
+    ("hello", "1 2", None, None),
 ]
 
 
