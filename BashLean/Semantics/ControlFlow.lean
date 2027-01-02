@@ -167,6 +167,12 @@ def runExternal (w : World) (env : Env) (name : String)
     | (.blocked, _) => none
     | (.unsupported _, _) => none
 
+/-- A selected empty case arm succeeds without executing a command.
+Its result can therefore differ from the status visible to the next
+command after fall-through or retesting. -/
+def caseArmStatus (body : CommandList) (st : UInt8) : UInt8 :=
+  if body.terminated.isEmpty && body.final.isNone then 0 else st
+
 mutual
 
 /-- Expand a simple command's leading assignments and words, then run
@@ -522,11 +528,18 @@ def evalCase (fuel : Nat) (state : ShellState) (prev : UInt8)
   | some subjectStr =>
     evalCaseArms fuel state prev subjectStr.toUTF8.toList arms true
 
-/-- Test arms in order, one per unit of fuel. `test` is `false`
-after a fall-through, so the next arm's body runs without a pattern
-test. -/
+/-- Before any arm has run, a case with no matches succeeds. -/
 def evalCaseArms (fuel : Nat) (state : ShellState) (prev : UInt8)
     (subject : List UInt8) (arms : CaseArmsF Command) (test : Bool) :
+    Option (UInt8 × ShellState) :=
+  evalCaseArmsLast fuel state prev subject arms test 0
+
+/-- Scan the remaining arms. `last` is the result of the most recent
+selected arm, initially zero. `prev` is the previous command status
+passed to the next body. A miss changes neither. After `;&` the next
+arm runs without testing its patterns, even when they cannot compile. -/
+def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8)
+    (subject : List UInt8) (arms : CaseArmsF Command) (test : Bool) (last : UInt8) :
     Option (UInt8 × ShellState) :=
   match fuel with
   | 0 => none
@@ -534,36 +547,29 @@ def evalCaseArms (fuel : Nat) (state : ShellState) (prev : UInt8)
     match arms.terminated with
     | [] =>
       match arms.final with
-      | none => some (0, state)
+      | none => some (last, state)
       | some arm =>
-        if !test then evalList fuel state prev arm.body
-        else
-          match caseArmMatches state.2 subject arm.patterns with
+        match (if test then caseArmMatches state.2 subject arm.patterns else some true) with
+        | none => none
+        | some false => some (last, state)
+        | some true =>
+          match evalList fuel state prev arm.body with
           | none => none
-          | some hit => if hit then evalList fuel state prev arm.body
-                        else some (0, state)
-    | (arm, ce) :: restArms =>
-      if !test then
+          | some (st, next) => some (caseArmStatus arm.body st, next)
+    | (arm, ce) :: rest =>
+      let tail : CaseArmsF Command := ⟨rest, arms.final⟩
+      match (if test then caseArmMatches state.2 subject arm.patterns else some true) with
+      | none => none
+      | some false => evalCaseArmsLast fuel state prev subject tail true last
+      | some true =>
         match evalList fuel state prev arm.body with
         | none => none
-        | some (st, state') =>
+        | some (st, next) =>
+          let result := caseArmStatus arm.body st
           match ce with
-          | .stop => some (st, state')
-          | .fallThrough => evalCaseArms fuel state' st subject ⟨restArms, arms.final⟩ false
-          | .retest => evalCaseArms fuel state' st subject ⟨restArms, arms.final⟩ true
-      else
-        match caseArmMatches state.2 subject arm.patterns with
-        | none => none
-        | some hit =>
-          if hit then
-            match evalList fuel state prev arm.body with
-            | none => none
-            | some (st, state') =>
-              match ce with
-              | .stop => some (st, state')
-              | .fallThrough => evalCaseArms fuel state' st subject ⟨restArms, arms.final⟩ false
-              | .retest => evalCaseArms fuel state' st subject ⟨restArms, arms.final⟩ true
-          else evalCaseArms fuel state prev subject ⟨restArms, arms.final⟩ true
+          | .stop => some (result, next)
+          | .fallThrough => evalCaseArmsLast fuel next st subject tail false result
+          | .retest => evalCaseArmsLast fuel next st subject tail true result
 
 /-- Whether any pattern of an arm matches the subject. -/
 def caseArmMatches (env : Env) (subject : List UInt8)
@@ -714,7 +720,7 @@ def evalAndOrRest (fuel : Nat) (state : ShellState) (cur : UInt8)
 /-- Run a command list: its terminated chains in order, then the
 final chain if present. A separator (`;`, newline or `&`) does not
 change the sequencing in this layer; the status is the last chain's.
-The empty list returns `0` and leaves the state unchanged. -/
+The empty list preserves the previous status and state. -/
 def evalList (fuel : Nat) (state : ShellState) (prev : UInt8)
     (body : CommandList) : Option (UInt8 × ShellState) :=
   match fuel with

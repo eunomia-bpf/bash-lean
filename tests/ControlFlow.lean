@@ -48,6 +48,43 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map Prod.fst
 #guard statusOf "[[ x = x ]]" == some 0
 #guard statusOf "[[ x = y ]]" == some 1
 #guard statusOf "[[ ! -z x ]]" == some 0
+-- A successful search that never selects a body has result zero.
+-- A selected empty action also succeeds, even after a failing command.
+#guard statusOf "false; case x in esac" == some 0
+#guard statusOf "false; case x in y) false ;; z) false; esac" == some 0
+#guard statusOf "false; case x in x) ;; esac" == some 0
+#guard statusOf "false; case x in x) esac" == some 0
+
+-- Preserve the selected result across exhausted fall-through and
+-- retesting, including an unmatched final arm without a terminator.
+#guard statusOf "case x in x) false ;& esac" == some 1
+#guard statusOf "case x in x) (exit 7) ;;& esac" == some 7
+#guard statusOf "case x in x) false ;;& y) true ;; esac" == some 1
+#guard statusOf "case x in a) true ;& x) (exit 7) ;;& y) true ;; z) true; esac" == some 7
+#guard statusOf "case x in x) (exit 7) ;;& x) false ;;& y) true ;; esac" == some 1
+
+-- An empty body replaces the result without running a command.
+-- A later command can still observe its predecessor's status.
+#guard statusOf "case x in x) (exit 7) ;;& x) ;;& y) false ;; esac" == some 0
+#guard statusOf "case x in x) (exit 7) ;;& x) ;& y) (exit) ;; esac" == some 7
+#guard statusOf "false; case x in x) ;;& x) (exit) ;; esac" == some 1
+
+-- Fall-through skips the pattern completely. Retesting must still
+-- reject a pattern that cannot be compiled.
+def parsedButUnsupported (src : String) : Bool :=
+  match parseScript {} src.toByteArray with
+  | .parsed script rest => rest.isEmpty && (evalScript 64 ({}, []) script).isNone
+  | .failed _ => false
+
+#guard statusOf "case x in x) false ;& $P) (exit 7); esac" == some 7
+#guard parsedButUnsupported "case x in x) false ;;& $P) (exit 7); esac"
+#guard parsedButUnsupported "case x in x) false ;;& y) true ;; $P) (exit 7) ;; esac"
+
+-- The first body changes X. Retesting uses the original subject and
+-- keeps the assignments. The last result controls both connectors.
+#guard (runSrc "X=x; case $X in x) X=y; false ;;& y) X=wrong ;; esac && X=bad || X+=z").map
+  (fun p => (p.1, Env.lookup p.2.2 "X")) == some (0, some "yz")
+
 #guard statusOf "case x in x) true ;; esac" == some 0
 #guard statusOf "case x in y) true ;; esac" == some 0
 #guard statusOf "case x in x) false ;; esac" == some 1

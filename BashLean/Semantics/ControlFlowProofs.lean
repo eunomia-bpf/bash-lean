@@ -6,7 +6,7 @@ open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
 
 /-! ## Sequencing laws -/
 
-/-- The empty list is the identity on the state and reports `0`. -/
+/-- The empty list preserves the incoming state and command status. -/
 theorem evalList_nil (fuel : Nat) (state : ShellState) (prev : UInt8) :
     evalList (fuel + 2) state prev ⟨[], none⟩ = some (prev, state) := by
   simp [evalList, evalListChains]
@@ -232,5 +232,139 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   simp [h1, h2, h3, h4, h5, h6, h7]
+
+/-! ## Case arm selection and status -/
+
+section
+variable {fuel : Nat} {state next : ShellState} {prev last st : UInt8}
+  {subject : List UInt8} {arm : CaseArmF Command} {test : Bool}
+  {ce : CaseEnd} {rest : List (CaseArmF Command × CaseEnd)}
+  {final : Option (CaseArmF Command)}
+
+/-- Skipping a prefix costs one unit of fuel per arm. Neither its
+bodies nor its terminators affect the remainder. This also holds
+when fuel runs out in the prefix. -/
+theorem evalCaseArmsLast_skip (prefixArms : List (CaseArmF Command × CaseEnd))
+    (miss : ∀ a ∈ prefixArms, caseArmMatches state.2 subject a.1.patterns = some false) :
+    evalCaseArmsLast fuel state prev subject ⟨prefixArms ++ rest, final⟩ true last =
+      evalCaseArmsLast (fuel - prefixArms.length) state prev subject ⟨rest, final⟩ true last := by
+  induction prefixArms generalizing fuel with
+  | nil => simp
+  | cons head tail ih =>
+    obtain ⟨a, e⟩ := head
+    cases fuel with
+    | zero => simp [evalCaseArmsLast]
+    | succ n =>
+      have first := miss (a, e) (by simp)
+      have later := ih (fuel := n) (fun b hb => miss b (List.mem_cons_of_mem _ hb))
+      simpa only [evalCaseArmsLast, List.cons_append, List.length_cons,
+        Nat.succ_sub_succ_eq_sub, first, ↓reduceIte] using later
+
+/-- An unsuccessful search preserves the incoming case result, even
+when the final arm omits its terminator. The bound is exact. -/
+theorem evalCaseArmsLast_misses
+    (miss : ∀ a ∈ rest, caseArmMatches state.2 subject a.1.patterns = some false)
+    (missFinal : ∀ a ∈ final, caseArmMatches state.2 subject a.patterns = some false) :
+    evalCaseArmsLast fuel state prev subject ⟨rest, final⟩ true last =
+      if rest.length < fuel then some (last, state) else none := by
+  have skip := evalCaseArmsLast_skip (rest := []) (final := final) (last := last)
+    (prev := prev) (fuel := fuel) rest miss
+  rw [List.append_nil] at skip
+  rw [skip]
+  cases h : fuel - rest.length with
+  | zero => rw [ite_eq_right (by omega)]; simp [evalCaseArmsLast]
+  | succ n =>
+    rw [ite_eq_left (by omega)]
+    cases final with
+    | none => simp [evalCaseArmsLast]
+    | some a => simp [evalCaseArmsLast, missFinal a (by simp)]
+
+/-- A selected arm passes its command status and state to the next
+body. Only `;&` suppresses the next pattern test. -/
+theorem evalCaseArmsLast_selected
+    (hit : test = false ∨ caseArmMatches state.2 subject arm.patterns = some true)
+    (run : evalList fuel state prev arm.body = some (st, next)) :
+    evalCaseArmsLast (fuel + 1) state prev subject ⟨(arm, ce) :: rest, final⟩ test last =
+      match ce with
+      | .stop => some (caseArmStatus arm.body st, next)
+      | .fallThrough =>
+        evalCaseArmsLast fuel next st subject ⟨rest, final⟩ false (caseArmStatus arm.body st)
+      | .retest =>
+        evalCaseArmsLast fuel next st subject ⟨rest, final⟩ true (caseArmStatus arm.body st) := by
+  have sel : (if test then caseArmMatches state.2 subject arm.patterns else some true) =
+      some true := by rcases hit with h | h <;> simp [h]
+  rw [evalCaseArmsLast]
+  cases ce <;> simp only [sel, run]
+
+/-- An empty selected body contributes zero to the case result while
+the next body still sees the actual previous command status. -/
+theorem evalCaseArmsLast_empty_continue
+    (hit : test = false ∨ caseArmMatches state.2 subject arm.patterns = some true)
+    (empty : arm.body = ⟨[], none⟩) (cont : ce ≠ .stop) :
+    evalCaseArmsLast (fuel + 3) state prev subject ⟨(arm, ce) :: rest, final⟩ test last =
+      evalCaseArmsLast (fuel + 2) state prev subject ⟨rest, final⟩ (ce == .retest) 0 := by
+  have run : evalList (fuel + 2) state prev arm.body = some (prev, state) := by
+    rw [empty, evalList_nil]
+  rw [evalCaseArmsLast_selected hit run]
+  cases ce with
+  | stop => contradiction
+  | _ => simp [empty, caseArmStatus] <;> rfl
+
+/-- Reaching an unsupported test after any number of misses still
+rejects the case. An earlier successful arm cannot mask this failure. -/
+theorem evalCaseArmsLast_unsupported (prefixArms : List (CaseArmF Command × CaseEnd))
+    (miss : ∀ a ∈ prefixArms, caseArmMatches state.2 subject a.1.patterns = some false)
+    (unknown : caseArmMatches state.2 subject arm.patterns = none) :
+    evalCaseArmsLast fuel state prev subject
+      ⟨prefixArms ++ (arm, ce) :: rest, final⟩ true last = none := by
+  rw [evalCaseArmsLast_skip prefixArms miss]
+  cases fuel - prefixArms.length <;> simp [evalCaseArmsLast, unknown]
+
+/-- Falling through into a final arm runs its body regardless of the
+patterns. This includes patterns the evaluator cannot compile. -/
+theorem evalCaseArmsLast_fallThrough_final {tail : CaseArmF Command}
+    (hit : test = false ∨ caseArmMatches state.2 subject arm.patterns = some true)
+    (run : evalList (fuel + 1) state prev arm.body = some (st, next)) :
+    evalCaseArmsLast (fuel + 2) state prev subject
+      ⟨[(arm, .fallThrough)], some tail⟩ test last =
+      (evalList fuel next st tail.body).map fun (rc, s) => (caseArmStatus tail.body rc, s) := by
+  rw [evalCaseArmsLast_selected hit run]
+  simp only [evalCaseArmsLast, Bool.false_eq_true, ↓reduceIte]
+  cases evalList fuel next st tail.body with
+  | none => rfl
+  | some p => cases p; rfl
+
+/-- If no arm matches, the case succeeds regardless of the previous
+command status. -/
+theorem evalCase_no_match {word : Word} {s : String}
+    (expand : staticString? state.2 word = some s)
+    (miss : ∀ a ∈ rest, caseArmMatches state.2 s.toUTF8.toList a.1.patterns = some false)
+    (missFinal : ∀ a ∈ final, caseArmMatches state.2 s.toUTF8.toList a.patterns = some false)
+    (enough : rest.length < fuel) :
+    evalCase fuel state prev word ⟨rest, final⟩ = some (0, state) := by
+  simp only [evalCase, expand, evalCaseArms, evalCaseArmsLast_misses miss missFinal,
+    ite_eq_left enough]
+
+/-- A selected `;;&` arm supplies the result if every subsequent test
+misses. Test the suffix on the original subject with the updated
+environment. The prefix and suffix can have arbitrary terminators. -/
+theorem evalCase_retest_last {word : Word} {s : String}
+    (prefixArms : List (CaseArmF Command × CaseEnd))
+    (expand : staticString? state.2 word = some s)
+    (before : ∀ a ∈ prefixArms,
+      caseArmMatches state.2 s.toUTF8.toList a.1.patterns = some false)
+    (hit : caseArmMatches state.2 s.toUTF8.toList arm.patterns = some true)
+    (run : evalList fuel state prev arm.body = some (st, next))
+    (after : ∀ a ∈ rest, caseArmMatches next.2 s.toUTF8.toList a.1.patterns = some false)
+    (missFinal : ∀ a ∈ final, caseArmMatches next.2 s.toUTF8.toList a.patterns = some false)
+    (enough : rest.length < fuel) :
+    evalCase (fuel + 1 + prefixArms.length) state prev word
+      ⟨prefixArms ++ (arm, .retest) :: rest, final⟩ = some (caseArmStatus arm.body st, next) := by
+  simp only [evalCase, expand, evalCaseArms]
+  rw [evalCaseArmsLast_skip prefixArms before, Nat.add_sub_cancel,
+    evalCaseArmsLast_selected (.inr hit) run]
+  simp only [evalCaseArmsLast_misses after missFinal, ite_eq_left enough]
+
+end
 
 end BashLean.Semantics
