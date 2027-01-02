@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.WordStatic
 import BashLean.Semantics.BraceProofs
 
 /-!

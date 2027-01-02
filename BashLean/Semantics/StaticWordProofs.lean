@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.WordStatic
 import BashLean.Semantics.ByteList
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
@@ -9,6 +10,10 @@ open BashLean.Syntax BashLean.Parser BashLean.OS
 Proofs for the statically determined word-expansion fragment in
 `BashLean.Semantics.StaticWord`: defaulting, literal pattern removal
 and replacement, and indirect expansions.
+
+The case-conversion pattern helpers live in
+`BashLean.Semantics.CasePatternProofs`: extended-pattern detection
+in literals, and the head/operator forms of `compilePattern`.
 -/
 
 namespace BashLean.Semantics
@@ -508,18 +513,35 @@ theorem expandIndirect_substring_none {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio]
 
-/-- Substring with a length applies to the resolved value. -/
+/-- Substring with a length applies to the resolved value, when the
+start lies in `0..v.length` so the length bound is read. -/
 theorem expandIndirect_substring_some {env : Env} {n target v : String}
     {offset lenParts : List WordPart} {obs lbs : List UInt8} {off : Int} {len : Int}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
     (hbo : boundsOk offset (some lenParts) = true)
     (ho : expandParts env offset = some obs) (hio : intBound? obs = some off)
-    (hlb : expandParts env lenParts = some lbs) (hilb : intBound? lbs = some len) :
+    (hlb : expandParts env lenParts = some lbs) (hilb : intBound? lbs = some len)
+    (hskip : lengthSkipped off v = false) :
     expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
       substringOf off (some len) v := by
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb]
+    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb, hskip]
+
+/-- A start outside the value skips the length bound entirely: the
+expansion is empty whether or not the length parts read as a
+constant. -/
+theorem expandIndirect_substring_skipped {env : Env} {n target v : String}
+    {offset lenParts : List WordPart} {obs : List UInt8} {off : Int}
+    (h : Env.lookup env n = some target) (hname : isVarName target = true)
+    (hv : Env.lookup env target = some v)
+    (hbo : boundsOk offset (some lenParts) = true)
+    (ho : expandParts env offset = some obs) (hio : intBound? obs = some off)
+    (hskip : lengthSkipped off v = true) :
+    expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
+      some [] := by
+  simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
+    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hskip]
 
 /-- Case conversion applies to the resolved value, with no pattern. -/
 theorem expandIndirect_changeCase_none {env : Env} {n target v : String}
@@ -723,64 +745,5 @@ theorem decodeEscapes_unicode_zero :
   simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, utf8OfCode,
     h1, h2, h3]
 
-/-- A variable whose text parses as a literal evaluates to that
-literal, wrapped to 64 bits, without changing the environment. -/
-theorem evalArith_var_lit {fuel : Nat} {env : Env} {name text : String} {k : Int}
-    (h : Env.lookup env name = some text) (hp : parseArith text = some (.lit k)) :
-    evalArith (fuel + 2) env (.var name) = .ok (wrap64 k) env := by
-  simp [evalArith, lookupArith, evalVarText, h, hp, evalArith_lit]
-
-/-- A literal body delegates to `parseArith` and `evalArithDefault`,
-returning the wrapped value in decimal text. -/
-theorem expandArithWord_lit {env : Env} {src : String} {n : Int}
-    (hp : parseArith src = some (.lit n)) :
-    expandArithWord env src = some (toString (wrap64 n), env) := by
-  simp [expandArithWord, hp, evalArithDefault, evalArith_lit, isPureArith_lit]
-
-/-- A bare variable whose text is a literal delegates the same way. -/
-theorem expandArithWord_var_lit {env : Env} {src name text : String} {k : Int}
-    (hp : parseArith src = some (.var name))
-    (h : Env.lookup env name = some text)
-    (hp2 : parseArith text = some (.lit k)) :
-    expandArithWord env src = some (toString (wrap64 k), env) := by
-  have hv : evalArith defaultFuel env (.var name) = .ok (wrap64 k) env := by
-    unfold defaultFuel
-    exact evalArith_var_lit h hp2
-  simp [expandArithWord, hp, evalArithDefault, hv, isPureArith_var]
-
-/-- A pure expression whose evaluation leaves `Env` unchanged
-expands to its decimal value. -/
-theorem expandArithWord_pure {env : Env} {src : String} {e : Arith} {v : Int}
-    (hp : parseArith src = some e) (h : isPureArith e = true)
-    (hv : evalArithDefault env e = .ok v env) :
-    expandArithWord env src = some (toString v, env) := by
-  simp [expandArithWord, hp, h, hv]
-
-/-- A dynamic body rejects before any arithmetic is attempted. -/
-theorem expandArith_none_of_expandParts_none {env : Env} {parts : List WordPart}
-    (h : expandParts env parts = none) : expandArith env parts = none := by
-  simp [expandArith, whenQuotedOk, h]
-
-/-- A body with a quote that Bash keeps in the source rejects. -/
-theorem expandArith_none_of_kept_quote {env : Env} {parts : List WordPart}
-    (h : quotedPartsOk parts = false) : expandArith env parts = none := by
-  simp [expandArith, whenQuotedOk, h]
-
-/-- A body whose expansion is not valid UTF-8 rejects. -/
-theorem expandArith_none_of_not_utf8 {env : Env} {parts : List WordPart}
-    {bs : List UInt8} (h : expandParts env parts = some bs)
-    (hdec : String.fromUTF8? bs.toByteArray = none) :
-    expandArith env parts = none := by
-  by_cases hq : quotedPartsOk parts <;> simp [expandArith, whenQuotedOk, hq, h, hdec]
-
-/-- A mutating body rejects, even when its value would be determined. -/
-theorem expandArith_none_of_impure {env : Env} {parts : List WordPart}
-    {bs : List UInt8} {src : String} {e : Arith}
-    (h : expandParts env parts = some bs)
-    (hdec : String.fromUTF8? bs.toByteArray = some src)
-    (hp : parseArith src = some e) (himp : isPureArith e = false) :
-    expandArith env parts = none := by
-  by_cases hq : quotedPartsOk parts <;>
-    simp [expandArith, whenQuotedOk, hq, h, hdec, expandArithWord_impure_none hp himp]
 
 end BashLean.Semantics

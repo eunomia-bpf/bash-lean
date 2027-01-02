@@ -113,6 +113,25 @@ def substringOf (off : Int) (len : Option Int) (v : String) : Option (List UInt8
       if stop < start then none
       else some (substringChars start.toNat (stop - start).toNat v).toUTF8.toList
 
+/-- The start position of a substring bound, as `substringOf` computes
+it: `off` from the front, or `v.length + off` for a negative offset. -/
+def substringStart (off : Int) (v : String) : Int :=
+  if off < 0 then (v.length : Int) + off else off
+
+/-- Whether a start is strictly past the end of the value. The
+equality case is not out of range: `${X:5:08}` on `hello` reads the
+length and rejects, while `${X:6:2}` prints empty. -/
+def startPastEnd (off : Int) (v : String) : Bool :=
+  (v.length : Int) < substringStart off v
+
+/-- Whether a start falls outside the value, so a length bound need
+not be read at all: Bash prints empty for `${X:100:08}` and
+`${X: -6:08}` without reporting the invalid octal length, while
+`${X:5:08}` (start at the end) does report it. The length parts
+are expanded only when the start lies in `0..v.length`. -/
+def lengthSkipped (off : Int) (v : String) : Bool :=
+  substringStart off v < 0 || startPastEnd off v
+
 /-- Dropping at least the whole list yields the empty list. -/
 theorem drop_nil_of_length_le (l : List Char) : ∀ {n : Nat}, l.length ≤ n → l.drop n = [] := by
   induction l with
@@ -164,6 +183,40 @@ theorem substringOf_past_end_neg_length (s : String) {off l : Int}
     substringOf off (some l) s = some [] := by
   have ho : ¬ (off < 0) := by omega
   simp only [substringOf, if_neg ho, if_pos h]
+
+/-- A strictly past-end start is empty for any already-parsed length:
+the start check precedes the end check, so a negative length cannot
+produce the end-before-start error. -/
+theorem substringOf_past_end_some (s : String) {off l : Int}
+    (h : (s.length : Int) < off) :
+    substringOf off (some l) s = some [] := by
+  have ho : ¬ (off < 0) := by omega
+  simp only [substringOf, if_neg ho, if_pos h]
+
+/-- Equality of the start with the value length is not past the end:
+`${X:5:08}` must read the length and reject, unlike `${X:6:2}`. -/
+theorem startPastEnd_eq_length (s : String) {off : Int} (h : (s.length : Int) = off) :
+    startPastEnd off s = false := by
+  have hge : 0 ≤ off := by
+    have hlen : (0 : Int) ≤ s.length := by exact_mod_cast Nat.zero_le _
+    omega
+  simp only [startPastEnd, substringStart, if_neg (by omega : ¬ off < 0), decide_eq_false_iff_not]
+  omega
+
+/-- A negative offset whose start is inside the value is not past the
+end, so its length is read: `${X: -6:08}` reports the invalid octal. -/
+theorem startPastEnd_neg_inside (s : String) {off : Int} (h : 0 ≤ (s.length : Int) + off)
+    (ho : off < 0) : startPastEnd off s = false := by
+  simp only [startPastEnd, substringStart, if_pos ho, decide_eq_false_iff_not]
+  omega
+
+/-- The length bound is skipped exactly when the start falls outside
+the value: strictly past the end, or before the value. Equality of
+the start with the value length reads the length. -/
+theorem lengthSkipped_iff (off : Int) (s : String) :
+    lengthSkipped off s = true ↔
+      substringStart off s < 0 ∨ (s.length : Int) < substringStart off s := by
+  simp only [lengthSkipped, startPastEnd, Bool.or_eq_true, decide_eq_true_eq]
 
 /-- An empty bound is `0`, matching Bash's blank offset. -/
 theorem intBound?_empty : intBound? [] = some 0 := by

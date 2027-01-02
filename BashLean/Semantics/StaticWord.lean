@@ -9,10 +9,10 @@ import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.Tilde
 import BashLean.Semantics.Brace
-
+import BashLean.Semantics.CasePattern
 /-!
-# Static word expansion
 
+# Static word expansion
 The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
 `${NAME}` / `${#NAME}` lookups, brace expansion `{a,b,...}` and `{x..y[..step]}`
@@ -337,6 +337,7 @@ def bracketTailParts (b : ByteArray) : List WordPart :=
 def bracketMidParts (b : ByteArray) : List WordPart :=
   if b.toList.getLast? == some 93 then bracketTailParts b else [.literal b]
 
+
 /-- Compile a case-conversion pattern operand into glob tokens.
 Literals, escapes and quoted pieces are literal bytes; `star`,
 `question` and `bracket` parts are glob operators. Unquoted
@@ -344,9 +345,16 @@ expansions are re-read as glob syntax; quoted ones are literal. -/
 def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
   | [] => some []
   | .literal b :: ps =>
-    match compilePattern env ps with
-    | none => none
-    | some rest => some (b.toList.map GlobTok.lit ++ rest)
+    -- A literal `op(` prefix is an extended pattern read as data:
+    -- the case-conversion operand is parsed in `.operand` mode,
+    -- where extended patterns are off, so `^(a|b)` reaches here as
+    -- one literal. Bash still treats it as an extended pattern for
+    -- case conversion, so reject instead of reading it literally.
+    if containsExtglobOp b.toList then none
+    else
+      match compilePattern env ps with
+      | none => none
+      | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .escaped b :: ps =>
     match compilePattern env ps with
     | none => none
@@ -397,10 +405,24 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
         match compilePattern env ps with
         | none => none
         | some rest => some (toks ++ rest)
+  | .star :: .literal b :: ps =>
+    -- `*(…)` is an extended pattern, not a star plus a literal `(`.
+    if startsWithParen b then none
+    else
+      match compilePattern env (.literal b :: ps) with
+      | none => none
+      | some rest => some (.all :: rest)
   | .star :: ps =>
     match compilePattern env ps with
     | none => none
     | some rest => some (.all :: rest)
+  | .question :: .literal b :: ps =>
+    -- `?(…)` is an extended pattern, not a question plus a literal `(`.
+    if startsWithParen b then none
+    else
+      match compilePattern env (.literal b :: ps) with
+      | none => none
+      | some rest => some (.any :: rest)
   | .question :: ps =>
     match compilePattern env ps with
     | none => none
@@ -521,6 +543,12 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
       match compilePattern env ps with
       | none => none
       | some rest => (bracketTok parts).map (· :: rest)
+  -- Extended patterns (`@(…)`, `!(…)`, …) are case-conversion
+  -- operators in Bash even when `extglob` is off: `${V^^@(a|b)}`
+  -- converts `a`. The single-character glob fragment does not
+  -- model them, so reject instead of reading the operator as a
+  -- literal byte.
+  | .extglob _ _ :: _ | .unclosedExtglob _ _ :: _ => none
   | _ :: _ => none
 termination_by ps  => (sizeOf ps, 0)
 
@@ -683,7 +711,6 @@ def resolveIndirect : Env → Parameter (List WordPart) → Option (Parameter (L
       | none => none
     | none => none
   | _, _ => none
-
 /-- Expand an indirect braced parameter `${!NAME…}`: resolve `NAME`
 once and apply the operator to the resolved variable through the same
 expanders as the direct form, so the semantics is the generic one and
@@ -731,14 +758,17 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     | some q => expandToggleCase env q all pattern
     | none => none
 termination_by _ _ op  => (sizeOf op + 1, 0)
-
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
 expand recursively and must read as statically determined integers
 (`boundsOk`, `intBound?`); the value is then taken character-wise, a negative offset
 counts from the end, and a negative length drops that many characters
 from the end of the value. A start before the value, or an end before
 the start, rejects the word, matching Bash's error; an absent length
-runs to the end. An unset variable expands to empty. -/
+runs to the end. An unset variable expands to empty. When the start
+lies outside the value — strictly past its end, or before it — the
+length bound is not read at all: `${X:100:08}` and `${X: -6:08}`
+print empty without reporting the invalid octal length, while a
+start at the end (`${X:5:08}`) does report it. -/
 def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, offset, length =>
@@ -757,44 +787,14 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
             match length with
             | none => substringOf off none v
             | some lenParts =>
-              match expandParts env lenParts with
-              | none => none
-              | some lbs =>
-                match intBound? lbs with
+              if lengthSkipped off v then some []
+              else
+                match expandParts env lenParts with
                 | none => none
-                | some len => substringOf off (some len) v
+                | some lbs =>
+                  match intBound? lbs with
+                  | none => none
+                  | some len => substringOf off (some len) v
 termination_by _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
 end
-
-/-- Expand a word to the list of byte strings it expands to through
-the word-list layer, or `none` when any part is dynamic. -/
-def staticWords? (env : Env) (w : Word) : Option (List (List UInt8)) :=
-  expandPartsWords (fun p => expandPart env p) (fun ps => expandParts env ps) w.parts
-
-/-- Expand a statically determined word to bytes, or `none` when any part
-is dynamic or the word expands to zero or several words. Quote removal
-is exact: quotes are consumed by the case analysis, backslash escapes
-keep the escaped byte, and `literal` payloads are already post-parse.
-Brace parts expand through the word-list layer (`expandPartsWords`),
-which combines parts by cartesian product; only a single resulting
-word is a static word. -/
-def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
-  match staticWords? env w with
-  | some [bs] => some bs
-  | _ => none
-
-/-- The same expansion decoded as a UTF-8 string, or `none` when the word
-is dynamic or its expansion is not valid UTF-8. -/
-def staticString? (env : Env) (w : Word) : Option String :=
-  (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
-/-- Whether any part of the word is quoted. An unquoted word whose
-expansion is empty yields no field; a quoted word always yields
-exactly one field, possibly empty, as in Bash. -/
-def wordHasQuotedPart : Word → Bool
-  | ⟨_, parts⟩ => parts.any fun p =>
-      match p with
-      | .doubleQuoted _ | .singleQuoted _ | .ansiCQuoted _ | .localized _ => true
-      | _ => false
-
 end BashLean.Semantics

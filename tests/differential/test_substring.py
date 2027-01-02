@@ -93,6 +93,20 @@ CASES = [
     ("héllo", "100", " -1 ", ""),
     ("hello", "2", " -3 ", ""),
     ("hello", "4", " -1 ", ""),
+    # The length constant is read only when the start lies in
+    # `0..v.length`: strictly past the end, or before the value,
+    # prints empty without reporting the invalid octal length,
+    # while a start at the end reads it (issue #196, Bash 5.2.15).
+    ("hello", "6", "08", ""),
+    ("hello", "100", "08", ""),
+    ("hello", " -6 ", "08", ""),
+    ("hello", "5", "08", "ERR"),
+    ("hello", "0", "08", "ERR"),
+    ("hello", " -6 ", "2", ""),
+    ("hello", "6", "2", ""),
+    ("hello", "100", "2", ""),
+    ("hello", "6", " -1 ", ""),
+    ("hello", " -6 ", " -1 ", ""),
     # Integer constants: hex, base#digits, leading-zero octal,
     # wrapped into signed 64 bits.
     ("hello", "0x1", None, "ello"),
@@ -114,6 +128,7 @@ CASES = [
     ("hello", "1", "0x2", "el"),
     ("hello", "1", "2#10", "el"),
     ("hello", "0", "0x2", "he"),
+    ("hello", "1", "08", "ERR"),
     ("hello", "08", None, "ERR"),
     ("hello", "0xG", None, "ERR"),
     ("hello", "1#1", None, "ERR"),
@@ -189,6 +204,9 @@ class SubstringDifferential(unittest.TestCase):
             ("héllo", "1", "2"),  # multibyte value
             ("hello", "08", None),  # invalid constant
             ("hello", "5", " -1 "),  # end before start
+            ("hello", "6", "08"),  # past-end start skips the length
+            ("hello", " -6 ", "08"),  # before-value start skips it
+            ("hello", "5", "08"),  # start at the end reads it
         ]:
             self.assertIn(edge, rows)
 

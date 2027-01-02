@@ -722,6 +722,20 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound "x") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1.5") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2x"))) == none
+-- The length constant is read only when the start lies in `0..v.length`:
+-- strictly past the end, or before the value, prints empty without
+-- reporting the invalid octal length; a start at the end reads it.
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound "2"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "2"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "2"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound " -1 "))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound " -1 "))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound " -1 "))) == some []
 #guard staticWord? [("X", "hello")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
     == some "hello".toUTF8.toList
 #guard staticWord? [("X", "hello"), ("Y", "2")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
@@ -1136,8 +1150,26 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X~}" [("X", "aé")] == none
 #guard patExpand "cmd ${X^^é}" == none
 -- Two or more non-star tokens match nothing; stars around one token still match.
-#guard ["ab", "?h", "+(h)", "@(h|e)", "a??", "h?", "??"].all fun p =>
+-- `+(h)` and `@(h|e)` are extended patterns (two non-star tokens in
+-- the old literal reading), so they reject now; the rest still
+-- match nothing against `hello` and leave it unchanged.
+#guard ["ab", "?h", "a??", "h?", "??"].all fun p =>
   patExpand ("cmd ${X^^" ++ p ++ "}") [("X", "hello"), ("P", "h")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^+(h)}" [("X", "hello"), ("P", "h")] == none
+#guard patExpand "cmd ${X^^@(h|e)}" [("X", "hello"), ("P", "h")] == none
+-- Extended patterns are case-conversion operators in Bash even with
+-- `extglob` off (`${V^^@(a|b)}` converts `a`); the model rejects
+-- every extglob form instead of treating the operator as a literal.
+#guard patExpand "cmd ${X^^@(a|b)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X^^!(a)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X^^?(a)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X^^+(a)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X^^*(a)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X,,@(a|b)}" [("X", "ABC")] == none
+#guard patExpand "cmd ${X~~!(a)}" [("X", "aBC")] == none
+#guard patExpand "cmd ${X^@(a|b)}" [("X", "abc")] == none
+-- A plain `@` without `(` stays a literal.
+#guard patExpand "cmd ${X^^@}" [("X", "abc")] == some "abc".toUTF8.toList
 -- Escaped or dynamic members inside a bracket stay rejected.
 #guard patExpand "cmd ${X^^[a\\-l]}" == none
 #guard patExpand "cmd ${X^^[$P]}" [("X", "hello"), ("P", "h")] == none
