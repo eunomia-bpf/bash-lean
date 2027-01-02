@@ -31,19 +31,34 @@ def gateNegExp (env : Env) (e : Arith) : ArithResult :=
 
 /-- The scalar element of `name` at an already-evaluated index, in
 the environment produced by evaluating the index: index `0` reads
-the scalar variable, every other index reads as `0` (the `Env`
-holds no distinct array elements). -/
+the scalar variable, every other index reads as `0`. A negative
+index on a scalar is a bad subscript in Bash, which prints a
+diagnostic and reads as `0`; the diagnostic is not carried here,
+since `ArithResult` has no stderr channel. The `Env` cannot tell a
+scalar from the array a negative write converts it into, so a
+negative read after such a write also reads as `0` here. -/
 def scalarRead (fuel : Nat) (env : Env) (name : String) (idx : Int) :
     ArithResult :=
   if idx = 0 then lookupArith fuel env name else .ok 0 env
 
+/-- Whether a write at an already-evaluated index updates the
+scalar variable: index `0` always does, and index `-1` on a set
+scalar does, since Bash converts the scalar to an array whose
+only element is index `0`, which `-1` names. A negative index on
+an unset variable, any index below `-1`, and every positive index
+name a distinct array element that the scalar `Env` cannot hold,
+so the environment is left unchanged. -/
+def scalarWrite? (env : Env) (name : String) (idx : Int) : Bool :=
+  idx = 0 || (idx = -1 && (Env.lookup env name).isSome)
+
 /-- Write `v` into the scalar element of `name` at an
 already-evaluated index, in the environment produced by evaluating
-the index and the value. Index `0` updates the scalar variable;
-every other index names a distinct array element that the scalar
-`Env` cannot hold, so the environment is left unchanged. -/
+the index and the value. A write accepted by `scalarWrite?`
+updates the scalar variable; any other index yields the value but
+leaves the environment unchanged. -/
 def scalarWrite (env : Env) (name : String) (idx v : Int) : Int × Env :=
-  if idx = 0 then (v, Env.set env name (toString v)) else (v, env)
+  if scalarWrite? env name idx then (v, Env.set env name (toString v))
+  else (v, env)
 /-- Evaluate an arithmetic expression, threading the `Env` so
 assignments persist. A division by zero, a negative exponent, a
 recursive variable failure or fuel exhaustion yields `err` with
@@ -683,16 +698,7 @@ theorem evalArith_assignSub_zero {fuel : Nat} {env env2 env3 : Env} {name : Stri
     (hi : evalArith fuel env2 idx = .ok 0 env3) :
     evalArith (fuel + 1) env (.assignSub name idx e) =
       .ok (wrap64 v) (Env.set env3 name (toString (wrap64 v))) := by
-  simp [evalArith, he, hi, scalarWrite]
-
-/-- A subscripted assignment at any other index yields the value
-but leaves the environment unchanged. -/
-theorem evalArith_assignSub_nonzero {fuel : Nat} {env env2 env3 : Env} {name : String}
-    {idx e : Arith} {v i : Int} (hi : i ≠ 0)
-    (he : evalArith fuel env e = .ok v env2)
-    (hidx : evalArith fuel env2 idx = .ok i env3) :
-    evalArith (fuel + 1) env (.assignSub name idx e) = .ok (wrap64 v) env3 := by
-  simp [evalArith, he, hidx, scalarWrite, hi]
+  simp [evalArith, he, hi, scalarWrite, scalarWrite?]
 
 /-- The skipped-branch fold reads every variable as `0`,
 whatever the environment holds. -/

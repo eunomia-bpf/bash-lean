@@ -437,8 +437,9 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "++x" = some (.preInc "x")
 #guard parseArith "x <<= 3" = some (.shlAssign "x" (.lit 3))
 
--- Subscripted names: index `0` reads and writes the scalar, other
--- indices read as `0` and writes leave the scalar `Env` unchanged.
+-- Subscripted names: index `0` reads and writes the scalar,
+-- every other index reads as `0`, and a write at index `-1` on
+-- a set scalar writes the scalar, as in Bash's one-element array.
 #guard inEnv [("x", "5")] "x[0]" = some (5, [("x", "5")])
 #guard inEnv [("x", "5")] "x[00]" = some (5, [("x", "5")])
 #guard inEnv [("x", "5")] "x[1]" = some (0, [("x", "5")])
@@ -463,15 +464,21 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("x", "5"), ("i", "0")] "x[i]++" = some (5, [("x", "6"), ("i", "0")])
 #guard inEnv [("x", "5")] "x[0]++" = some (5, [("x", "6")])
 #guard inEnv [("x", "5")] "x[1]++" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]++" = some (0, [("x", "1")])
 #guard inEnv [("x", "5")] "++x[0]" = some (6, [("x", "6")])
 #guard inEnv [("x", "5")] "--x[1]" = some (-1, [("x", "5")])
+#guard inEnv [("x", "5")] "++x[-1]" = some (1, [("x", "1")])
+#guard inEnv [("x", "5")] "--x[-1]" = some (-1, [("x", "-1")])
+#guard inEnv [("x", "5")] "x[-1]--" = some (0, [("x", "-1")])
 #guard inEnv [("x", "5"), ("i", "0")] "x[i++]++" = some (5, [("x", "6"), ("i", "1")])
 #guard inEnv [("x", "5"), ("i", "0")] "++x[i++]" = some (6, [("x", "6"), ("i", "1")])
 #guard inEnv [("x", "5")] "x[0]=9" = some (9, [("x", "9")])
 #guard inEnv [("x", "5")] "x[1]=9" = some (9, [("x", "5")])
-#guard inEnv [("x", "5")] "x[-1]=9" = some (9, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]=9" = some (9, [("x", "9")])
 #guard inEnv [("x", "5")] "x[0]+=2" = some (7, [("x", "7")])
 #guard inEnv [("x", "5")] "x[1]+=2" = some (2, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]+=2" = some (2, [("x", "2")])
+#guard inEnv [("x", "5")] "x[-2]-=1" = some (-1, [("x", "5")])
 #guard inEnv [("x", "5"), ("i", "0")] "x[i]+=2" = some (7, [("x", "7"), ("i", "0")])
 #guard inEnv [("x", "5")] "x[0]/=2" = some (2, [("x", "2")])
 #guard inEnv [("x", "5")] "x[1]/=2" = some (0, [("x", "5")])
@@ -498,6 +505,43 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "++x[0]" = some (.preIncSub "x" (.lit 0))
 #guard parseArith "x[0]=9" = some (.assignSub "x" (.lit 0) (.lit 9))
 #guard parseArith "x[0]+=2" = some (.addAssignSub "x" (.lit 0) (.lit 2))
+
+-- Negative subscripts on a set scalar: every negative index reads
+-- as `0` (Bash reports a bad subscript, which this boundary does
+-- not carry), but a write at index exactly `-1` lands on the
+-- scalar's single array element, so plain and compound writes and
+-- increments update it, whether the index is a literal, a
+-- computation, or a variable. A write below `-1` or on an unset
+-- variable is rejected and leaves the environment alone.
+#guard inEnv [("x", "5")] "x[-2]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1-2]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5"), ("i", "-1")] "x[i]" = some (0, [("x", "5"), ("i", "-1")])
+#guard inEnv [] "x[-1]" = some (0, [])
+#guard inEnv [] "x[-2]=9" = some (9, [])
+#guard inEnv [] "x[-1]=9" = some (9, [])
+#guard inEnv [] "x[-1]+=2" = some (2, [])
+#guard inEnv [] "x[-1]++" = some (0, [])
+#guard inEnv [("x", "5")] "x[-1]=9, x[-1]" = some (0, [("x", "9")])
+#guard inEnv [("x", "5")] "x[-1]=9, x[-1]++" = some (0, [("x", "1")])
+#guard inEnv [("x", "5")] "x[-1]=x[-1]+1" = some (1, [("x", "1")])
+#guard inEnv [("x", "5")] "x[-1] ? 1 : 2" = some (2, [("x", "5")])
+#guard inEnv [("x", "5")] "1 ? x[-1] : 3" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "0 ? x[-1] : 3" = some (3, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1] ** 2" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]++ + x[-1]" = some (0, [("x", "1")])
+#guard inEnv [("x", "5"), ("i", "-1")] "x[i]=9" = some (9, [("x", "9"), ("i", "-1")])
+#guard inEnv [("x", "5"), ("i", "-1")] "x[i]+=2" = some (2, [("x", "2"), ("i", "-1")])
+#guard inEnv [("x", "5"), ("i", "-1")] "x[i]++" = some (0, [("x", "1"), ("i", "-1")])
+#guard inEnv [("x", "5"), ("i", "-2")] "x[i]=9" = some (9, [("x", "5"), ("i", "-2")])
+#guard inEnv [("x", "5"), ("i", "-2")] "x[i]+=2" = some (2, [("x", "5"), ("i", "-2")])
+#guard inEnv [("x", "5")] "x[-2]=9" = some (9, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]*=3" = some (0, [("x", "0")])
+#guard inEnv [("x", "5")] "x[-1]/=2" = some (0, [("x", "0")])
+#guard inEnv [("x", "5")] "x[-1]/=0" = none
+#guard inEnv [("x", "foo")] "x[-1]=9" = some (9, [("x", "9")])
+#guard inEnv [("x", "")] "x[-1]=9" = some (9, [("x", "9")])
+#guard inEnv [("x", "5")] "x[-1] / 0" = none
+#guard inEnv [("x", "5")] "x[0] + x[-1]" = some (5, [("x", "5")])
 
 end ArithmeticTests
 
