@@ -56,4 +56,15 @@ theorem bracketRun_rest'_lt {inner rest : List WordPart} {close : ByteArray} {re
   simp at hlt ⊢
   omega
 
+/-- Whether a bracket's parts end with an unclosed POSIX class
+(`[:alpha:`) or collating element (`[[.c.`), so a following
+`.bracket` part continues this class. A bracket whose parts do
+not end that way is already closed: a following `.bracket`
+starts a separate class that must match a second character. -/
+def bracketStillOpen (parts : List WordPart) : Bool :=
+  parts.any (fun p => match p with
+    | .literal b => b.toList.head? == some 91 &&
+        (b.toList.getLast? == some 58 || b.toList.getLast? == some 46)
+    | _ => false)
+
 end BashLean.Semantics
