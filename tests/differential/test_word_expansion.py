@@ -560,3 +560,76 @@ class WordExpansionTransforms(unittest.TestCase):
         self.assertEqual(bash_transform("é", "Q", locale="C"),
                          "$'\\303\\251'")
         self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")
+
+
+# (environment assignments, expression, expected expansion, Bash error?)
+# The Lean side of this table is the `subWord` / `subLenWord` `#guard`
+# suite in tests/Redirection.lean. A scalar has only index `0`; a
+# positive index above `0` selects the unset element, and any negative
+# index is a bad subscript (a scalar does not count from the end, unlike
+# an array), as is an 8/9 in an octal index. Bash errors on those and
+# the Lean guards assert `none`. The ``None`` marker in ``error``
+# means the expression is not expected to error; otherwise it is the
+# substring Bash prints on stderr.
+SUBSCRIPT_CASES = [
+    ({"V": "hello"}, "${V[0]}", "hello", None),
+    ({"V": "hello"}, "${V[-1]}", "", "bad array subscript"),
+    ({"V": "hello"}, "${V[1]}", "", None),
+    ({"V": "hello"}, "${V[+0]}", "hello", None),
+    ({"V": "hello"}, "${V[-0]}", "hello", None),
+    ({"V": "hello"}, "${V[ 0 ]}", "hello", None),
+    ({"V": "hello"}, "${V[00]}", "hello", None),
+    ({"V": "hello"}, "${V[010]}", "", None),
+    ({"V": "hello"}, "${V[0x0]}", "hello", None),
+    ({"V": "hello"}, "${V[0x1]}", "", None),
+    ({"V": "hello"}, "${V[+1]}", "", None),
+    ({"V": "hello"}, "${V[-2]}", "", "bad array subscript"),
+    ({"V": "hello"}, "${V[08]}", "", "value too great for base"),
+    ({}, "${V[0]}", "", None),
+    ({}, "${V[1]}", "", None),
+    ({}, "${V[-1]}", "", "bad array subscript"),
+    ({"V": ""}, "${V[0]}", "", None),
+    ({"V": "hello"}, "${#V[0]}", "5", None),
+    ({"V": "hello"}, "${#V[1]}", "0", None),
+    ({"V": "hello"}, "${#V[-1]}", "", "bad array subscript"),
+    ({}, "${#V[0]}", "0", None),
+    ({}, "${#V[1]}", "0", None),
+    ({"V": "hello"}, "${V[1]-dflt}", "dflt", None),
+    ({"V": "hello"}, "${V[1]+alt}", "", None),
+    ({"V": "hello"}, "${V[0]-dflt}", "hello", None),
+    ({"V": "hello"}, "${V[1]#h}", "", None),
+    ({"V": "hello"}, "${V[1]/l/L}", "", None),
+    ({"V": "hello"}, "${V[0]:1:2}", "el", None),
+    ({"V": "hello"}, "${V[1]:1:2}", "", None),
+    ({"V": "hello"}, "${V[-1]:0:2}", "", "bad array subscript"),
+    ({"V": "hello"}, "${V[0]^^}", "HELLO", None),
+    ({"V": "hello"}, "${V[1]^^}", "", None),
+    ({"V": "hello"}, "${V[0]@U}", "HELLO", None),
+    ({"V": "hello"}, "${V[1]@U}", "", None),
+    ({"V": "hello"}, "${V[0]@Q}", "'hello'", None),
+    ({"V": "hello"}, "${V[1]@Q}", "", None),
+    ({"V": "hello"}, "${V[0]@A}", "V='hello'", None),
+    ({"V": "hello"}, "${V[1]@A}", "", None),
+]
+
+
+def bash_subscript(env, expr):
+    assignments = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "unset V\n" + assignments + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True,
+        env={k: v for k, v in os.environ.items() if k != "V"})
+    return proc
+
+
+class WordExpansionSubscripts(unittest.TestCase):
+    def test_subscripts_match_lean_guards(self):
+        for env, expr, expected, error in SUBSCRIPT_CASES:
+            with self.subTest(env=env, expr=expr):
+                proc = bash_subscript(env, expr)
+                self.assertEqual(proc.stdout, expected)
+                if error is None:
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                else:
+                    self.assertIn(error, proc.stderr)

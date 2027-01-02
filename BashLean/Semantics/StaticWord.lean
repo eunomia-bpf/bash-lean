@@ -2,6 +2,7 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Subscript
 
 /-!
 # Static word expansion
@@ -24,17 +25,21 @@ substring operators `${NAME:offset[:length]}` (see
 slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
-variables (ASCII values only; see `expandTransform`). Every other
+`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}` and
+`${NAME@A}` on plain named variables (ASCII values only for case
+conversion; see `expandTransform`), and the scalar indexed forms `${NAME[i]}` whose subscript is a
+statically determined integer literal (see
+`BashLean.Semantics.Subscript` for the index selection, shared by
+every operator through `lookupVar`). Every other
 construct — command or process substitution, arithmetic, globs, tilde,
 brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
-exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
-`${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+exit, so no pure expansion exists), the other transforms (`${NAME@P}`,
+`${NAME@a}`, `${NAME@K}`, `${NAME@k}`), positional and special
+parameters, and non-literal or out-of-range subscripts — is rejected
+with `none` rather than approximated. This is the boundary at which the
+redirection and pipeline layer below takes over: a redirect operand is
+only acted on when its expansion is statically determined.
 -/
 
 namespace BashLean.Semantics
@@ -46,21 +51,20 @@ def varName? : Parameter (List WordPart) → Option String
   | .variable name none => String.fromUTF8? name
   | _ => none
 
-/-- Expand a statically determined parameter. Only plain named variables
-occur; anything else is not statically determined. -/
-def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
-  | .variable name none =>
-    match String.fromUTF8? name with
-    | some n => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
-    | none => none
-  | _ => none
-
-/-- Look up a plain named variable: `some (Env.lookup env n)` when the
-parameter is a named variable with a decodable name, `none` for every
-other parameter shape. -/
+/-- Look up a named variable, or the scalar element selected by its
+statically determined subscript. -/
 def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option String) :=
-  match varName? p with
-  | some n => some (Env.lookup env n)
+  match scalarNameAndIndex? p with
+  | some (n, idx) => selectScalar (Env.lookup env n) idx
+  | none => none
+
+/-- Expand a statically determined parameter. Only plain named variables
+occur, at an unsubscripted index or a statically determined scalar
+subscript (`${NAME[i]}`); anything else is not
+statically determined. -/
+def expandParam (env : Env) (p : Parameter (List WordPart)) : Option (List UInt8) :=
+  match lookupVar p env with
+  | some val => some (Option.getD (val.map (fun s => s.toUTF8.toList)) [])
   | none => none
 
 mutual
@@ -633,22 +637,25 @@ for every transform, matching Bash, where only a set-but-empty value
 quotes as `''` under `@Q`. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
-  match varName? p with
+  match lookupVar p env with
   | none => none
-  | some n =>
-    match Env.lookup env n with
-    | none => some []
-    | some v =>
-      let bs := v.toUTF8.toList
-      if !asciiBytes bs then none
-      else match t with
-        | .upper => some (applyCase true true none bs)
-        | .lower => some (applyCase false true none bs)
-        | .upperFirst => some (applyCase true false none bs)
-        | .quoted => some (quoteBytes bs)
-        | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
-        | .escaped => some (decodeEscapes bs)
-        | _ => none
+  | some val =>
+    match scalarNameAndIndex? p with
+    | some (n, _) =>
+      match val with
+      | none => some []
+      | some v =>
+        let bs := v.toUTF8.toList
+        if !asciiBytes bs then none
+        else match t with
+          | .upper => some (applyCase true true none bs)
+          | .lower => some (applyCase false true none bs)
+          | .upperFirst => some (applyCase true false none bs)
+          | .quoted => some (quoteBytes bs)
+          | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
+          | .escaped => some (decodeEscapes bs)
+          | _ => none
+    | none => none
 
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
@@ -661,8 +668,8 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, true, p, op => expandIndirect env p op
   | env, false, p, .value => expandParam env p
   | env, false, p, .length =>
-    match varName? p with
-    | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+    match lookupVar p env with
+    | some val => some ((toString (Option.getD (val.map String.length) 0)).toUTF8.toList)
     | none => none
   | env, false, p, .defaulting op testNull operand => expandDefaulting env p op testNull operand
   | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
@@ -706,8 +713,8 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
   | env, p, .length =>
     match resolveIndirect env p with
     | some q =>
-      match varName? q with
-      | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+      match lookupVar q env with
+      | some val => some ((toString (Option.getD (val.map String.length) 0)).toUTF8.toList)
       | none => none
     | none => none
   | env, p, .defaulting op testNull operand =>

@@ -227,7 +227,8 @@ theorem hereStringBytes_bare (env : Env) (name : String) (s : Span) :
     rw [String.fromUTF8?, dite_eq_left name.isValidUTF8]
     rfl
   cases h : Env.lookup env name <;>
-    simp [staticWord?, expandParts, expandPart, expandParam, decode, h]
+    simp [staticWord?, expandParts, expandPart, expandParam, lookupVar,
+      scalarNameAndIndex?, decode, h]
 
 theorem hereStringBytes_quotedParam (val : String) :
     hereStringBytes [("X", val)]

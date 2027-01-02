@@ -313,8 +313,8 @@ theorem expandIndirect_value {env : Env} {n target v : String}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v) :
     expandIndirect env (.variable n.toUTF8 none) .value = some v.toUTF8.toList := by
-  simp [expandIndirect, resolveIndirect, expandParam, varName?, h, hname,
-    fromUTF8?_toByteArray, hv]
+  simp [expandIndirect, resolveIndirect, expandParam, lookupVar, scalarNameAndIndex?,
+    h, hname, fromUTF8?_toByteArray, hv]
 
 /-- An unset target expands to empty, not to `none`: the resolved
 variable is looked up like any other variable. -/
@@ -322,8 +322,8 @@ theorem expandIndirect_value_unset_target {env : Env} {n target : String}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = none) :
     expandIndirect env (.variable n.toUTF8 none) .value = some [] := by
-  simp [expandIndirect, resolveIndirect, expandParam, varName?, h, hname,
-    fromUTF8?_toByteArray, hv]
+  simp [expandIndirect, resolveIndirect, expandParam, lookupVar, scalarNameAndIndex?,
+    h, hname, fromUTF8?_toByteArray, hv]
 
 /-- An unset referrer rejects the word. -/
 theorem expandIndirect_value_unset_referrer {env : Env} {n : String}
@@ -343,7 +343,8 @@ theorem expandIndirect_length {env : Env} {n target v : String}
     (hv : Env.lookup env target = some v) :
     expandIndirect env (.variable n.toUTF8 none) .length =
       some ((toString v.length).toUTF8.toList) := by
-  simp [expandIndirect, resolveIndirect, varName?, h, hname, fromUTF8?_toByteArray, hv]
+  simp [expandIndirect, resolveIndirect, lookupVar, scalarNameAndIndex?, h, hname,
+    fromUTF8?_toByteArray, hv]
 
 /-- The defaulting operators apply to the resolved variable, so an
 unset target takes the default operand. -/
@@ -647,7 +648,7 @@ every other transform. -/
 theorem expandTransform_unset {env : Env} {n : String} {t : Transform}
     (h : Env.lookup env n = none) :
     expandTransform env (.variable n.toUTF8 none) t = some [] := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+  simp [expandTransform, lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, h]
 
 /-- `@A` is the variable name, an equals sign, and the `@Q` quoting of
 the value's bytes. -/
@@ -655,14 +656,14 @@ theorem expandTransform_assignment {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
     expandTransform env (.variable n.toUTF8 none) .assignment =
       some (n.toUTF8.toList ++ [61] ++ quoteBytes v.toUTF8.toList) := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+  simp [expandTransform, lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, hv, hascii]
 
 /-- `@E` decodes ANSI-C escapes in the value's bytes. -/
 theorem expandTransform_escaped {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
     expandTransform env (.variable n.toUTF8 none) .escaped =
       some (decodeEscapes v.toUTF8.toList) := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+  simp [expandTransform, lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, hv, hascii]
 
 /-- Named escapes decode byte-wise, including the control escapes. -/
 theorem decodeEscapes_named :
@@ -705,5 +706,6 @@ theorem decodeEscapes_literal_and_nul :
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
   · have h1 : digitValueOf.go 8 3 [48, 98] 0 = 0 := by decide
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+
 
 end BashLean.Semantics
