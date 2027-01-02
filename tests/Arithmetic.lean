@@ -268,6 +268,46 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "2 ** -1" = none
 #guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
 
+-- A `++`/`--` pair after `)` follows the same rule as after a number:
+-- only the first sign is an operator, and a pair before a name is an
+-- error; `]` keeps its own rule, so `x[0]++1` stays an error.
+#guard inEnv [("B", "5")] "(1)++1" = some (2, [("B", "5")])
+#guard inEnv [("B", "5")] "(1)--1" = some (2, [("B", "5")])
+#guard inEnv [("B", "5")] "(1)++B" = none
+#guard inEnv [("B", "5")] "(1)++ B" = none
+#guard inEnv [("B", "5")] "(1)+++B" = some (7, [("B", "6")])
+#guard inEnv [("B", "5")] "(1)-- --B" = some (5, [("B", "4")])
+#guard inEnv [("B", "5")] "(1)++ ++B" = some (7, [("B", "6")])
+#guard inEnv [("B", "5")] "(1)++-B" = some (-4, [("B", "5")])
+#guard inEnv [("B", "5")] "(1)++(B)" = some (6, [("B", "5")])
+#guard inEnv [("x", "5")] "x[0]++1" = none
+#guard parseArith "(1)++1" = some (.add (.lit 1) (.pos (.lit 1)))
+#guard parseArith "(1)++B" = none
+
+-- A constant exponent that folds to a negative value is an error at
+-- parse time, even in a branch never evaluated; a constant exponent
+-- that folds non-negative, or a division by zero, is not flagged
+-- statically (the latter still errors when evaluated).
+#guard value "2 ** (1-2)" = none
+#guard value "2 ** (0-1)" = none
+#guard value "2 ** (1+1)" = some 4
+#guard value "2 ** (2*2)" = some 16
+#guard value "2 ** (8>>1)" = some 16
+#guard value "2 ** ~-2" = some 2
+#guard value "2 ** -2 ** 3" = none
+#guard value "2 ** -2 ** 2" = some 16
+#guard value "2 ** (2 ** -1)" = none
+#guard value "2 ** ((1-2) ** 2)" = some 2
+#guard value "2 ** (1, -1)" = none
+#guard value "2 ** (1, 2)" = some 4
+#guard value "2 ** (1/0)" = none
+#guard value "0 && 2 ** (1-2)" = none
+#guard value "0 && 2 ** (1/0)" = some 0
+#guard value "1 ? 2 : 2 ** (1-2)" = none
+#guard value "0 && 2 ** ((1-2) ** 2)" = some 0
+#guard parseArith "2 ** (1-2)" = none
+#guard parseArith "2 ** (1+1)" = some (.pow (.lit 2) (.add (.lit 1) (.lit 1)))
+
 -- Direct number and parse checks.
 #guard parseNumber "0x10" = some 16
 #guard parseNumber "08" = none
