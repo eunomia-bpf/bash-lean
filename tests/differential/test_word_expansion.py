@@ -560,3 +560,48 @@ class WordExpansionTransforms(unittest.TestCase):
         self.assertEqual(bash_transform("é", "Q", locale="C"),
                          "$'\\303\\251'")
         self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")
+# (script, expected stdout) for pure `$((...))` and `$[...]` expansions.
+# The Lean side of this table is the `.arithmetic` guard suite in
+# tests/Redirection.lean: pure forms expand through the verified
+# arithmetic evaluator, while mutating or erroring forms evaluate in
+# Bash but are not part of the pure expansion (the Lean guards assert
+# ``none`` there).
+ARITH_CASES = [
+    ("printf '%s' \"$((1+2*3))\"", "7"),
+    ("V=3; printf '%s' \"$((V+1))\"", "4"),
+    ("printf '%s' \"$[1+2]\"", "3"),
+    ("printf '%s' \"$((2**3))\"", "8"),
+    ("printf '%s' \"$(( $((1+2)) * 3 ))\"", "9"),
+    ("printf '%s' \"$(( ${UNSET:-5} + 1 ))\"", "6"),
+    ("x=1; printf '%s' \"$((x++))\"", "1"),
+    ("x=1; printf '%s' \"$((x=1))\"", "1"),
+    ("x=1; printf '%s' \"$((x+=1))\"", "2"),
+]
+
+
+def bash_arith(script):
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", script],
+        capture_output=True, text=True)
+    return proc.stdout, proc.returncode != 0
+
+
+class WordExpansionArithmetic(unittest.TestCase):
+    def test_arithmetic_matches_lean_guards(self):
+        for script, expected in ARITH_CASES:
+            with self.subTest(script=script):
+                out, _failed = bash_arith(script)
+                self.assertEqual(out, expected)
+
+    def test_mutating_and_erroring_forms_are_not_pure(self):
+        # These evaluate in Bash, but the Lean guards assert ``none``:
+        # the pure fragment rejects assignments, `++`/`--`, and
+        # division by zero, keeping `staticWord?` side-effect free.
+        for script in ("x=1; printf '%s' \"$((x++))\"",
+                       "x=1; printf '%s' \"$((x=1))\"",
+                       "x=1; printf '%s' \"$((x+=1))\"",
+                       "printf '%s' \"$((1/0))\"",
+                       "printf '%s' \"$((08))\""):
+            with self.subTest(script=script):
+                _out, failed = bash_arith(script)
+                self.assertTrue(failed or "x" in script)

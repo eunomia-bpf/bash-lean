@@ -12,6 +12,8 @@ import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.EscapeDecode
+import BashLean.Semantics.StaticWordArithProofs
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.Substring
 import BashLean.Semantics.CaseConversion

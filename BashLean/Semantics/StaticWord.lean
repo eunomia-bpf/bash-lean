@@ -2,6 +2,7 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.EscapeDecode
 import BashLean.Semantics.Arithmetic
 
 /-!
@@ -23,6 +24,8 @@ for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), and indirect expansions `${!NAME}` whose value names the
+slicing), pure arithmetic `$((...))` and `$[...]` (see the `arithmetic`
+arm of `expandPart`), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
@@ -226,6 +229,25 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
 
+/-- Does an arithmetic expression mutate the environment? Assignments,
+compound assignments and `++`/`--` do, as does any subexpression that
+does. The comma and ternary branches are checked too, so an effect in
+an untaken branch still rejects: purity is decided on the syntax, not
+on the evaluation path. -/
+def arithPure : Arith → Bool
+  | .lit _ | .var _ => true
+  | .neg e | .pos e | .not e | .bitNot e => arithPure e
+  | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .pow l r
+  | .shl l r | .shr l r | .lt l r | .le l r | .gt l r | .ge l r
+  | .eq l r | .ne l r | .bitAnd l r | .bitXor l r | .bitOr l r
+  | .land l r | .lor l r | .comma l r =>
+    arithPure l && arithPure r
+  | .ternary c t e => arithPure c && arithPure t && arithPure e
+  | .preInc _ | .preDec _ | .postInc _ | .postDec _
+  | .assign _ _ | .addAssign _ _ | .subAssign _ _ | .mulAssign _ _
+  | .divAssign _ _ | .modAssign _ _ | .shlAssign _ _ | .shrAssign _ _
+  | .bitAndAssign _ _ | .bitXorAssign _ _ | .bitOrAssign _ _ => false
+
 /-- An arithmetic style has positive size, so a body list is strictly
 smaller than the `.arithmetic` part wrapping it. -/
 theorem sizeOf_arithmeticStyle (s : ArithmeticStyle) : 0 < sizeOf s := by
@@ -248,6 +270,21 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | .parameter (.names stem mode) => expandNames env stem mode
+  | .arithmetic _ parts =>
+    match expandParts env parts with
+    | some bytes =>
+      match String.fromUTF8? (List.toByteArray bytes) with
+      | some src =>
+        match parseArith src with
+        | some e =>
+          if arithPure e then
+            match evalArithDefault env e with
+            | some (v, env2) => if env2 == env then some (toString v).toUTF8.toList else none
+            | none => none
+          else none
+        | none => none
+      | none => none
+    | none => none
   | _ => none
 termination_by p => sizeOf p
 
@@ -525,107 +562,6 @@ close-escape-reopen form. -/
 def quoteBytes (bytes : List UInt8) : List UInt8 :=
   if bytes == [39] then [92, 39]
   else if bytes.all isPrintableByte then plainQuoted bytes else ansiQuoted bytes
-
-/-- The value of a hexadecimal digit byte, or `16` when `b` is not one. -/
-def hexValue (b : UInt8) : Nat :=
-  let n := b.toNat
-  if 48 ≤ n && n ≤ 57 then n - 48
-  else if 65 ≤ n && n ≤ 70 then n - 65 + 10
-  else if 97 ≤ n && n ≤ 102 then n - 97 + 10
-  else 16
-
-
-/-- The single-byte escapes of ANSI-C quoting for `${NAME@E}`. -/
-def escapeByteE : UInt8 → Option UInt8
-  | 97 => some 7 | 98 => some 8 | 101 => some 27 | 69 => some 27
-  | 102 => some 12 | 110 => some 10 | 114 => some 13 | 116 => some 9
-  | 118 => some 11 | 92 => some 92 | 39 => some 39 | 34 => some 34
-  | 63 => some 63 | _ => none
-
-/-- Encode a Unicode code point as UTF-8 bytes, including the
-surrogate range, which Bash prints as its three-byte form. -/
-def utf8OfCode (n : Nat) : List UInt8 :=
-  if n < 128 then [n.toUInt8]
-  else if n < 2048 then [(192 + n / 64).toUInt8, (128 + n % 64).toUInt8]
-  else if n < 65536 then
-    [(224 + n / 4096).toUInt8, (128 + (n / 64) % 64).toUInt8,
-     (128 + n % 64).toUInt8]
-  else
-    [(240 + n / 262144).toUInt8, (128 + (n / 4096) % 64).toUInt8,
-     (128 + (n / 64) % 64).toUInt8, (128 + n % 64).toUInt8]
-
-/-- How many digits of `base` (8 or 16) occur at the head of `bs`,
-capped at `limit`. -/
-def digitCount : Nat → Nat → List UInt8 → Nat
-  | _, 0, _ => 0
-  | _, _, [] => 0
-  | base, limit, b :: bs =>
-    let d := if base = 8 then
-      if b.toNat < 48 || 56 < b.toNat then 8 else b.toNat - 48
-      else hexValue b
-    if d < base then digitCount base (limit - 1) bs + 1 else 0
-
-/-- The value of up to `limit` digits of `base` at the head of `bs`,
-reading most-significant first and stopping at the first non-digit. -/
-def digitValueOf (base limit : Nat) (bs : List UInt8) : Nat :=
-  let rec go : Nat → List UInt8 → Nat → Nat
-    | 0, _, acc => acc
-    | _, [], acc => acc
-    | k, b :: rest, acc =>
-      let d := if base = 8 then
-        if b.toNat < 48 || 56 < b.toNat then 8 else b.toNat - 48
-        else hexValue b
-      if d < base then go (k - 1) rest (acc * base + d) else acc
-  go limit bs 0
-
-/-- Decode ANSI-C escapes in a byte string for `${NAME@E}`, following
-the same rules as `decodeAnsiC` on the value's bytes: named escapes,
-`\cX` control bytes, up to three octal digits, up to two hexadecimal
-digits, and `\u`/`\U` code points (encoded as UTF-8, surrogates
-included). An escape with no valid digit stays literal, as does a
-trailing backslash or an unknown escape letter; a NUL byte ends the
-value, and everything after it is dropped. -/
-def decodeEscapes : List UInt8 → List UInt8
-  | [] => []
-  | b :: bs =>
-    if b != 92 then if b == 0 then [] else b :: decodeEscapes bs
-    else match bs with
-      | [] => [92]
-      | c :: cs =>
-        match escapeByteE c with
-        | some e => if e == 0 then [] else e :: decodeEscapes cs
-        | none =>
-          if c == 99 then
-            match cs with
-            | [] => [92, 99]
-            | x :: xs =>
-              let ctrl := if x == 63 then 127 else x &&& 31
-              ctrl :: decodeEscapes
-                (if x == 92 && xs.head? == some 92 then xs.tail else xs)
-          else if c == 120 then
-            let k := digitCount 16 2 cs
-            if k == 0 then 92 :: c :: decodeEscapes cs
-            else if digitValueOf 16 2 cs == 0 then []
-            else (digitValueOf 16 2 cs).toUInt8 :: decodeEscapes (cs.drop k)
-          else if c == 117 || c == 85 then
-            let k := digitCount 16 (if c == 117 then 4 else 8) cs
-            if k == 0 then 92 :: c :: decodeEscapes cs
-            else utf8OfCode (digitValueOf 16 (if c == 117 then 4 else 8) cs) ++
-              decodeEscapes (cs.drop k)
-          else if c.toNat < 48 || 56 < c.toNat then
-            92 :: c :: decodeEscapes cs
-          else
-            let k := digitCount 8 3 (c :: cs)
-            if digitValueOf 8 3 (c :: cs) == 0 then []
-            else (digitValueOf 8 3 (c :: cs)).toUInt8 :: decodeEscapes ((c :: cs).drop k)
-termination_by bs => bs.length
-decreasing_by
-  all_goals
-    simp only [List.length_cons, List.length_drop]
-    first
-      | (split <;> cases xs <;> simp_all <;> omega)
-      | (split <;> omega)
-      | omega
 
 /-- Expand a transform `${NAME@…}`. Only plain named variables with an
 ASCII value are statically determined, with an unset variable treated

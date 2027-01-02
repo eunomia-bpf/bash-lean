@@ -60,6 +60,21 @@ def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
     (.defaulting op colon operand))]⟩
 
+
+-- Pure arithmetic `$((...))` and `$[...]`: expanded through the
+-- verified arithmetic evaluator; mutating or erroring forms stay `none`.
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "1+2*3".toUTF8]]⟩ == some "7".toUTF8.toList
+#guard staticWord? [("V", "3")] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "V+1".toUTF8]]⟩ == some "4".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .brackets [.literal "1+2".toUTF8]]⟩ == some "3".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "2**3".toUTF8]]⟩ == some "8".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.arithmetic .doubleParen [.literal "1+2".toUTF8], .literal " * 3".toUTF8]]⟩ == some "9".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.parameter (.braced false (.variable "UNSET".toUTF8 none) (.defaulting .useDefault true [.literal "5".toUTF8])), .literal " + 1".toUTF8]]⟩ == some "6".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "x=1".toUTF8]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "x++".toUTF8]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "x+=1".toUTF8]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "1/0".toUTF8]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.arithmetic .doubleParen [.literal "08".toUTF8]]⟩ == none
+
 -- Defaulting: colon tests null as well as unset; operands expand recursively.
 #guard staticWord? [] (dfltWord .useDefault true [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
 #guard staticWord? [] (dfltWord .useDefault false [.literal "dflt".toUTF8]) == some "dflt".toUTF8.toList
