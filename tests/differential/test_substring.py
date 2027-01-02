@@ -17,12 +17,13 @@ Outcomes are distinguished, not collapsed:
   own errors: a bad substitution (``${X:}``), an end before the
   start (``${X:5:-1}``), and a bound that is not an integer
   constant (``08``, ``'1'``, ``\\1``).
-- ``dynamic``: Bash would evaluate the bound as a general
-  arithmetic expression (``1+1``, ``x``), which is outside the
-  static fragment. The Lean guard asserts ``none`` and Bash is not
-  required to agree on a value; such rows are kept out of the
-  ``err`` set on purpose, so a future Lean acceptance of a dynamic
-  bound cannot be hidden behind a Bash error.
+- ``ok`` rows also cover arithmetic bounds: Bash evaluates the
+  bound as a general arithmetic expression (``1+1``, ``x``), and
+  the Lean side evaluates it with the same arithmetic evaluator,
+  so a name bound reads the variable's value (unset names read as
+  ``0``) and an erroring bound (``1/0``) rejects. A mutating bound
+  (``i++``) is outside the pure fragment: Bash applies the
+  increment, the Lean side rejects it.
 
 Changing only one side's expected value therefore fails the gate:
 the Lean ``#guard`` fails the Lean run, and the Bash row fails here.
@@ -34,10 +35,8 @@ BASH_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
 
 # (value of X, offset bound, length bound or None, expected)
 # ``value`` None means X is unset. ``expected`` is the printed bytes
-# for an ``ok`` row, ``"ERR"`` for a Bash-rejected row, or
-# ``"DYNAMIC"`` for a row Bash evaluates arithmetically but the
-# static fragment rejects. Bound strings are the exact strings the
-# Lean guards pass to ``bound``.
+# for an ``ok`` row, or ``"ERR"`` for a Bash-rejected row. Bound
+# strings are the exact strings the Lean guards pass to ``bound``.
 CASES = [
     # Basic positive offsets and lengths, character-wise.
     ("hello", "1", "3", "ell"),
@@ -137,11 +136,18 @@ CASES = [
     # An empty offset without a length is a bad substitution.
     ("hello", "", None, "ERR"),
     (None, "", None, "ERR"),
-    # Bounds Bash evaluates as arithmetic expressions are outside
-    # the static fragment: the Lean guard asserts `none`, and no
-    # Bash value is required here.
-    ("hello", "1+1", None, "DYNAMIC"),
-    ("hello", "x", None, "DYNAMIC"),
+    # Arithmetic bounds evaluate through the arithmetic evaluator:
+    # operators, names (unset names read as 0), and nested bounds.
+    ("hello", "1+1", None, "llo"),
+    ("hello", "x", None, "hello"),
+    ("hello", "2*2", None, "o"),
+    ("hello", "1", "2*2", "ello"),
+    # A bound that errors rejects.
+    ("hello", "1/0", None, "ERR"),
+    ("hello", "1", "1/0", "ERR"),
+    # An unset variable expands to empty without evaluating the
+    # bounds, so even an erroring bound yields empty.
+    (None, "1/0", None, ""),
 ]
 
 # Bound parts that are not literals in the Lean guards are checked
@@ -194,7 +200,7 @@ class SubstringDifferential(unittest.TestCase):
 
     def test_ok_rows_match_bash_byte_for_byte(self):
         for value, offset, length, expected in CASES:
-            if expected in ("ERR", "DYNAMIC"):
+            if expected == "ERR":
                 continue
             with self.subTest(value=value, offset=offset, length=length):
                 status, out, err = bash_substring(value, offset, length)
@@ -216,21 +222,22 @@ class SubstringDifferential(unittest.TestCase):
                     or "bad substitution" in err
                     or "syntax error" in err
                     or "invalid" in err
-                    or "value too great for base" in err,
+                    or "value too great for base" in err
+                    or "division by 0" in err,
                     err,
                 )
 
-    def test_dynamic_rows_are_kept_separate_from_errors(self):
-        # These bounds are arithmetic expressions, not integer
-        # constants: Bash evaluates them, so they must not be
-        # asserted as errors, and the Lean side pins them as `none`
-        # only through the static-fragment rule.
-        dynamic = [(v, o, l) for v, o, l, e in CASES if e == "DYNAMIC"]
-        self.assertGreaterEqual(len(dynamic), 2)
-        for value, offset, length in dynamic:
-            with self.subTest(value=value, offset=offset):
-                status, _out, _err = bash_substring(value, offset, length)
-                self.assertEqual(status, 0)
+    def test_arithmetic_bound_rows_match_bash(self):
+        # Arithmetic bounds (operators and names) evaluate with the
+        # same evaluator on both sides: the ok rows above pin the
+        # value, and these rows pin the name reading explicitly.
+        for value, offset, length, expected in CASES:
+            if offset not in ("1+1", "x", "2*2") and length != "2*2":
+                continue
+            with self.subTest(value=value, offset=offset, length=length):
+                status, out, err = bash_substring(value, offset, length)
+                self.assertEqual(status, 0, err)
+                self.assertEqual(out, ("<" + expected + ">").encode("utf-8"))
 
 
 if __name__ == "__main__":

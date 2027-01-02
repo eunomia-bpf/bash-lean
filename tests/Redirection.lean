@@ -435,7 +435,7 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.substring [.literal "0".toUTF8] (some [.literal "-6".toUTF8]))) == none
 #guard staticWord? [("REF", "X"), ("X", "hello")]
-    (indirectWord (.substring [.literal "x".toUTF8] none)) == none
+    (indirectWord (.substring [.literal "x".toUTF8] none)) == some "hello".toUTF8.toList
 #guard staticWord? []
     (indirectWord (.substring [.literal "1".toUTF8] none)) == none
 #guard staticWord? [("REF", "1X"), ("X", "hello")]
@@ -546,6 +546,10 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") none) == some []
 #guard staticWord? [] (substrWord (bound "1") (some (bound "2"))) == some []
 #guard staticWord? [] (substrWord (bound " -1 ") none) == some []
+-- An unset variable expands to empty without evaluating the bounds.
+#guard staticWord? [] (substrWord (bound "1/0") none) == some []
+#guard staticWord? [] (substrWord (bound "i++") none) == some []
+#guard staticWord? [] (substrWord (bound "1") (some (bound "1/0"))) == some []
 -- Negative lengths drop characters from the end of the value.
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -1 ")))
     == some "ell".toUTF8.toList
@@ -613,7 +617,7 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "0x2")))
     == some "he".toUTF8.toList
 -- A digit too large for its base, a base outside 2..64, a base# with
--- no digits, or an operator or name bound rejects the word.
+-- no digits, or a non-arithmetic bound rejects the word.
 #guard staticWord? [("X", "hello")] (substrWord (bound "08") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "0xG") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1#1") none) == none
@@ -621,10 +625,33 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound "2#102") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "2#") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "-") none) == none
-#guard staticWord? [("X", "hello")] (substrWord (bound "1+1") none) == none
-#guard staticWord? [("X", "hello")] (substrWord (bound "x") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1.5") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2x"))) == none
+-- Bounds are arithmetic expressions: operators and names evaluate
+-- through the arithmetic evaluator, and a division by zero rejects.
+#guard staticWord? [("X", "hello")] (substrWord (bound "1+1") none)
+    == some "llo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "2*2") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "(1+1)") none)
+    == some "llo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2*2")))
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1/0") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "1/0"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "x") none) == some "hello".toUTF8.toList
+-- A name bound reads the variable's arithmetic value.
+#guard staticWord? [("X", "hello"), ("i", "2")] (substrWord (bound "i") none)
+    == some "llo".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("i", "2")] (substrWord (bound "i+1") none)
+    == some "lo".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("i", "2")]
+    (substrWord [.parameter (.braced false (.variable "i".toUTF8 none) .value)] none)
+    == some "llo".toUTF8.toList
+-- Mutating bounds reject: a pure expansion cannot carry the write.
+#guard staticWord? [("X", "hello"), ("i", "2")] (substrWord (bound "i++") none) == none
+#guard staticWord? [("X", "hello"), ("i", "2")] (substrWord (bound "i=5") none) == none
+#guard staticWord? [("X", "hello"), ("i", "2")] (substrWord (bound "++i") none) == none
 #guard staticWord? [("X", "hello")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
     == some "hello".toUTF8.toList
 #guard staticWord? [("X", "hello"), ("Y", "2")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)

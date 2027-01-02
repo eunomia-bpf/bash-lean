@@ -26,9 +26,9 @@ characters, backslashes or substitution syntax, and the case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 `${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
 for the bytewise maps and single-character glob matcher), and the
-substring operators `${NAME:offset[:length]}` (see
-`BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
+substring operators `${NAME:offset[:length]}` whose bounds are
+arithmetic expressions (see `BashLean.Semantics.Substring` for the
+bound shape and character slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
 `${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
@@ -604,23 +604,11 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand a transform `${NAME@…}`. Only plain named variables are
 statically determined, with an unset variable treated as empty.
-`@U`, `@L` and `@u` reuse `applyCase` (every character, or only the
-first, no pattern) and accept values whose characters `transformCaseOk`
-admits: ASCII and Latin-1 pairs, plus the multibyte characters the
-bytewise maps leave unchanged. `@Q`, `@K` and `@k` re-quote the
-value's bytes (for a scalar, Bash 5.2 prints `@K` and `@k` exactly
-as `@Q`) with `quoteBytesUtf8`, which prints well-formed multibyte
-characters unchanged; `@E` decodes ANSI-C escapes in the value (see
-`decodeEscapes`), which is bytewise; `@P` decodes the state-free
-fragment of the prompt-string escapes (see `decodePrompt`),
-rejecting escapes that read shell state or run a substitution.
-The remaining transforms (`@A`, `@a`) read variable attributes, as
-do values outside the accepted fragments. An unset variable expands
-to empty for every transform, matching Bash, where only a set-but-empty
-value quotes as `''` under `@Q`, `@K` and `@k`. `@A` and `@a` report
-whether a variable is exported, and `Env` records no attributes, so a
-set variable rejects: an environment variable is exported in Bash and
-would report `declare -x` / `x`, which this model cannot show. -/
+`@U`, `@L` and `@u` reuse `applyCase` under `transformCaseOk`;
+`@Q`, `@K` and `@k` re-quote with `quoteBytesUtf8`; `@E` decodes
+ANSI-C escapes; `@P` decodes the state-free prompt-string fragment.
+`@A` and `@a` read variable attributes `Env` does not record, so a
+set variable rejects. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
   match varName? p with
@@ -730,37 +718,45 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     | none => none
 termination_by _ _ op  => (sizeOf op + 1, 0)
 
-/-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
-expand recursively and must read as statically determined integers
-(`boundsOk`, `intBound?`); the value is then taken character-wise, a negative offset
-counts from the end, and a negative length drops that many characters
-from the end of the value. A start before the value, or an end before
-the start, rejects the word, matching Bash's error; an absent length
-runs to the end. An unset variable expands to empty. -/
+/-- Evaluate a substring bound as an arithmetic expression read after
+word expansion, through the arithmetic evaluator. A bound that
+evaluates without changing the environment gives its value. -/
+def arithBound? (env : Env) (parts : List WordPart) : Option Int :=
+  if !boundOk parts then none
+  else match expandParts env parts with
+  | none => none
+  | some bs =>
+    match String.fromUTF8? bs.toByteArray with
+    | none => none
+    | some src =>
+      match evalArithText env src with
+      | .ok v env2 => if env2 == env then some v else none
+      | .err _ => none
+termination_by (sizeOf parts, 1)
+
+/-- Expand `${NAME:offset[:length]}` for a named variable. The
+bounds are arithmetic expressions via `arithBound?`; an unset
+variable expands to empty without evaluating any bound, as in Bash.
+The value is taken character-wise, a negative offset counts from
+the end, and a negative length drops that many characters from the
+end of the value. -/
 def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, offset, length =>
-    match if boundsOk offset length then lookupVar p env else none with
+    if !boundsOk offset length then none
+    else match lookupVar p env with
     | none => none
-    | some val =>
-      match val with
-      | none => some []
-      | some v =>
-        match expandParts env offset with
-        | none => none
-        | some obs =>
-          match intBound? obs with
+    | some none => some []
+    | some (some v) =>
+      match arithBound? env offset with
+      | none => none
+      | some off =>
+        match length with
+        | none => substringOf off none v
+        | some lenParts =>
+          match arithBound? env lenParts with
           | none => none
-          | some off =>
-            match length with
-            | none => substringOf off none v
-            | some lenParts =>
-              match expandParts env lenParts with
-              | none => none
-              | some lbs =>
-                match intBound? lbs with
-                | none => none
-                | some len => substringOf off (some len) v
+          | some len => substringOf off (some len) v
 termination_by _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
 end
 

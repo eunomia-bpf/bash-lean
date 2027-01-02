@@ -508,30 +508,72 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
 
+/-- An empty bound is `0`, matching Bash's blank offset. -/
+theorem arithBound?_empty (env : Env) :
+    arithBound? env [] = some 0 := by
+  simp only [arithBound?, boundOk, List.all_nil, expandParts]
+  rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
+  simp [evalArithText, parseArith, tokenizeChars, evalArithDefault, evalArith,
+    defaultFuel]
+  simp [wrap64]
+
+/-- A literal bound evaluates as an arithmetic constant. -/
+theorem arithBound?_literal {env : Env} {s : String} {v : Int}
+    (h : evalArithText env s = .ok v env) :
+    arithBound? env [.literal s.toUTF8] = some v := by
+  simp only [arithBound?, boundOk, expandParts, expandPart, List.append_nil]
+  simp only [boundPartOk, List.all_cons, List.all_nil, Bool.and_self,
+    Bool.not_true, ite_true]
+  rw [show String.fromUTF8? s.toUTF8.toList.toByteArray = some s from
+    fromUTF8?_toByteArray_toList s]
+  simp only
+  rw [h]
+  simp
+
 /-- Substring with no length applies to the resolved value. -/
 theorem expandIndirect_substring_none {env : Env} {n target v : String}
-    {offset : List WordPart} {obs : List UInt8} {off : Int}
+    {offset : List WordPart} {off : Int}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
-    (hbo : boundsOk offset none = true) (ho : expandParts env offset = some obs)
-    (hio : intBound? obs = some off) :
+    (hbo : boundsOk offset none = true) (hb : arithBound? env offset = some off) :
     expandIndirect env (.variable n.toUTF8 none) (.substring offset none) =
       substringOf off none v := by
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio]
+    fromUTF8?_toByteArray, h, hname, hv, hbo, hb]
 
 /-- Substring with a length applies to the resolved value. -/
 theorem expandIndirect_substring_some {env : Env} {n target v : String}
-    {offset lenParts : List WordPart} {obs lbs : List UInt8} {off : Int} {len : Int}
+    {offset lenParts : List WordPart} {off : Int} {len : Int}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
     (hbo : boundsOk offset (some lenParts) = true)
-    (ho : expandParts env offset = some obs) (hio : intBound? obs = some off)
-    (hlb : expandParts env lenParts = some lbs) (hilb : intBound? lbs = some len) :
+    (hb : arithBound? env offset = some off) (hlb : arithBound? env lenParts = some len) :
     expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
       substringOf off (some len) v := by
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb]
+    fromUTF8?_toByteArray, h, hname, hv, hbo, hb, hlb]
+
+/-- A direct substring applies to the value when both bounds evaluate. -/
+theorem expandSubstring_bounds {env : Env} {n v : String}
+    {offset lenParts : List WordPart} {off : Int} {len : Int}
+    (hv : Env.lookup env n = some v)
+    (hbo : boundsOk offset (some lenParts) = true)
+    (hb : arithBound? env offset = some off) (hlb : arithBound? env lenParts = some len) :
+    expandSubstring env (.variable n.toUTF8 none) offset (some lenParts) =
+      substringOf off (some len) v := by
+  simp [expandSubstring, lookupVar, varName?, fromUTF8?_toByteArray, hv, hbo, hb, hlb]
+
+/-- An unset variable expands to empty without evaluating the bounds. -/
+theorem expandSubstring_unset {env : Env} {n : String}
+    {offset : List WordPart} {length : Option (List WordPart)}
+    (h : Env.lookup env n = none) (hbo : boundsOk offset length = true) :
+    expandSubstring env (.variable n.toUTF8 none) offset length = some [] := by
+  simp [expandSubstring, lookupVar, varName?, fromUTF8?_toByteArray, h, hbo]
+
+/-- An empty offset without a length is a bad substitution. -/
+theorem expandSubstring_empty_offset_none {env : Env} {n : String} :
+    expandSubstring env (.variable n.toUTF8 none) [] none = none := by
+  simp [expandSubstring, boundsOk]
 
 /-- Case conversion applies to the resolved value, with no pattern. -/
 theorem expandIndirect_changeCase_none {env : Env} {n target v : String}

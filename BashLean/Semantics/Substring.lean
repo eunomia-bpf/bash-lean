@@ -17,54 +17,24 @@ namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser
 
-/-- Can the parts of a bound be read as an integer after expansion? Word
-expansion removes single quotes and backslashes, but Bash keeps them in a
-bound and reports an arithmetic error. -/
-def boundPartsOk : List WordPart → Bool
-  | [] => true
-  | .literal _ :: ps | .continuation :: ps | .parameter (.bare _) :: ps
-  | .parameter (.braced false _ .value) :: ps => boundPartsOk ps
-  | .doubleQuoted qs :: ps
-  | .parameter (.braced false _ (.defaulting _ _ qs)) :: ps =>
-    boundPartsOk qs && boundPartsOk ps
-  | _ :: _ => false
-termination_by ps => sizeOf ps
-
-/-- Are these bounds free of quoting? An empty offset reads as `0` in
+/-- Are these bounds well-formed? An empty offset reads as `0` in
 Bash only before a length: `${X::2}` is valid but `${X:}` is a bad
-substitution. -/
+substitution. Any other shape is decided by the arithmetic
+evaluation in `arithBound?`, not by quoting shape. -/
 def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :=
-  boundPartsOk offset && match length with
+  match length with
     | none => !offset.isEmpty
-    | some ps => boundPartsOk ps
+    | some _ => true
 
-/-- Trim spaces from both ends of a string, by character list. -/
-def trimSpaces (s : String) : String :=
-  String.ofList ((s.toList.dropWhile (· == ' ')).reverse.dropWhile (· == ' ') |>.reverse)
+/-- Whether a bound part may appear in an arithmetic bound: quoted,
+escaped, and localized text keep their source form in Bash, so they
+cannot be part of the arithmetic text. -/
+def boundPartOk : WordPart → Bool
+  | .singleQuoted _ | .ansiCQuoted _ | .escaped _ | .localized _ => false
+  | _ => true
 
-/-- Whether a bound's expanded bytes are a statically determined integer
-constant: after trimming surrounding spaces, an optional sign, then
-spaces again, then an integer constant read by `parseNumber` — decimal,
-leading-zero octal, `0x`/`0X` hex, or `base#digits` — and wrapped into
-signed 64 bits, as in arithmetic expansion. Empty or all-space bounds
-are zero, matching Bash's arithmetic reading of a blank offset. A
-digit too large for its base, a base outside `2..64`, a `base#` with
-no digits, or any other shape (operators, names, quotes, backslashes)
-is dynamic. -/
-def intBound? (bs : List UInt8) : Option Int :=
-  match String.fromUTF8? bs.toByteArray with
-  | none => none
-  | some src =>
-    let trimmed := trimSpaces src
-    if trimmed.isEmpty then some 0
-    else
-      let (neg, rest) :=
-        if trimmed.startsWith "-" then (true, String.ofList (trimmed.toList.drop 1))
-        else if trimmed.startsWith "+" then (false, String.ofList (trimmed.toList.drop 1))
-        else (false, trimmed)
-      let digits := trimSpaces rest
-      if digits.isEmpty then none
-      else (parseNumber digits).map fun v => if neg then wrap64 (-v) else v
+/-- Whether every part of a bound may appear in an arithmetic bound. -/
+def boundOk (parts : List WordPart) : Bool := parts.all boundPartOk
 
 /-- Take `n` characters from the front of a string, by character list. -/
 def takeChars (n : Nat) (s : String) : String := String.ofList (s.toList.take n)
@@ -145,44 +115,15 @@ theorem substringOf_past_end_neg_length (s : String) {off l : Int}
   have ho : ¬ (off < 0) := by omega
   simp only [substringOf, if_neg ho, if_pos h]
 
-/-- An empty bound is `0`, matching Bash's blank offset. -/
-theorem intBound?_empty : intBound? [] = some 0 := by
-  simp only [intBound?]
-  rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
-  simp [trimSpaces]
-
-/-- An unsigned bound is the `parseNumber` constant, unwrapped only by
-the grammar itself: `intBound?` delegates to the arithmetic-constant
-reader, so hex, `base#digits`, octal and wrapping all agree with
-`$((...))` literals. -/
-theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
-    (hdec : String.fromUTF8? bs.toByteArray = some src)
-    (ht : trimSpaces src = digits) (htrim : trimSpaces digits = digits)
-    (hne : digits ≠ "")
-    (hsign : !digits.startsWith "-" && !digits.startsWith "+") :
-    intBound? bs = parseNumber digits := by
-  simp only [intBound?, hdec, ht]
-  have h1 : digits.startsWith "-" = false := by
-    have h := hsign
-    simp only [Bool.and_eq_true] at h
-    cases hb : digits.startsWith "-" <;> simp_all
-  have h2 : digits.startsWith "+" = false := by
-    have h := hsign
-    simp only [Bool.and_eq_true] at h
-    cases hb : digits.startsWith "+" <;> simp_all
-  rw [h1, h2]
-  simp [htrim, hne]
-
 /-- `${X:}` is a bad substitution in Bash, so an empty offset without
 a length is rejected by `boundsOk`. -/
 theorem boundsOk_empty_offset_none : boundsOk [] none = false := by
   simp [boundsOk]
 
 /-- An empty offset before a length reads as `0`, so `boundsOk`
-depends only on the length. -/
+accepts any length bound. -/
 theorem boundsOk_empty_offset_some (ps : List WordPart) :
-    boundsOk [] (some ps) = boundPartsOk ps := by
-  unfold boundsOk
-  simp [boundPartsOk]
+    boundsOk [] (some ps) = true := by
+  simp [boundsOk]
 
 end BashLean.Semantics
