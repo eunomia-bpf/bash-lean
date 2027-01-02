@@ -229,6 +229,24 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "9")
 #guard (runSrc "B=9; (( (B=2, 0) && 2 ** -1 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
 
+-- A syntax error in `(( ... ))` fails closed when the text may have
+-- mutated the environment before the error (`B=5,`, `(B=5) +`,
+-- `B=5, 1 + $A` with an empty `A`, `B=5, 08`): Bash runs the
+-- assignment first, so the parse-first model must not report the
+-- stale environment. Pure syntax errors report status 1 with the
+-- environment unchanged, and a parseable assignment still runs.
+#guard statusOf "B=2; (( B=5, ))" == none
+#guard statusOf "B=2; (( (B=5) + ))" == none
+#guard statusOf "B=2; A=; (( B=5, 1 + $A ))" == none
+#guard statusOf "B=2; (( B=5, 08 ))" == none
+#guard (runSrc "B=2; (( B=5, ))").isNone
+#guard (runSrc "B=2; (( 1 + ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
+#guard (runSrc "B=2; (( 08 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
+#guard (runSrc "B=2; (( B=5 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (0, some "5")
+#guard statusOf "for (( i=0, ; i<1; i++ )); do true; done" == none
+#guard (runSrc "[[ 08 -eq 2 ]]").map (fun p => (flowStatus p.1)) == some 1
+#guard (runSrc "B=2; [[ B=5 -eq 2 ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "5")
+
 
 #guard statusOf "for (( i = 0; i < 3; i++ )); do false; done" == some 1
 #guard statusOf "for (( i = 0; i < 0; i++ )); do false; done" == some 0

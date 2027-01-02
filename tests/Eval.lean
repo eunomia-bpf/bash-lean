@@ -61,3 +61,10 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
   some (some "2")
 #guard (runEval "B=2; (( --B ** -1 ))").map (fun p => p.2.1) == some {}
 #guard (runEval "B=2; (( --B ** -1 )); true").map (fun p => flowStatus p.1) == some 0
+
+-- A syntax error in `(( ... ))` fails closed when the text may have
+-- mutated the environment before the error; a pure syntax error
+-- reports status 1.
+#guard evalStatus "B=2; (( B=5, ))" == none
+#guard evalStatus "B=2; (( B=5, 08 ))" == none
+#guard evalStatus "B=2; (( 1 + ))" == some 1

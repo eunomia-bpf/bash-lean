@@ -533,6 +533,66 @@ def evalArithText (env : Env) (src : String) : ArithResult :=
   | some e => evalArithDefault env e
   | none => .err env
 
+/-- Whether a token can mutate the environment if Bash evaluates it
+before a later syntax error: an assignment operator or a prefix or
+postfix `++`/`--`. A number, a name, and the other operators never
+write on their own. -/
+def mayMutateTok : Tok → Bool
+  | .op s => s == "=" || s == "++" || s == "--" ||
+      s == "+=" || s == "-=" || s == "*=" || s == "/=" || s == "%=" ||
+      s == "<<=" || s == ">>=" || s == "&=" || s == "^=" || s == "|="
+  | _ => false
+
+/-- Whether a character list holds a `++` or `--` pair. Only a
+pair, not a lone sign, can write, so this is the mutating part of
+the untokenizable-text scan. -/
+def hasSignPair : List Char → Bool
+  | [] => false
+  | [_] => false
+  | c :: d :: rest => ((c == '+' || c == '-') && c == d) || hasSignPair (d :: rest)
+
+/-- Whether unparseable arithmetic text can mutate the environment
+before its syntax error. Bash evaluates an arithmetic expression
+while it reads it, so `B=5,`, `(B=5) +` and `B=5, 1 + $A` all
+leave `B` set even though the whole expression is a syntax error;
+the text is scanned rather than parsed, so a mutating operator
+counts wherever it appears, including inside a parenthesized group
+or a variable value the text would expand. Text that does not even
+tokenize is scanned for an `=` or a `++`/`--` pair instead: a lone
+sign never writes, so `1\r+ 2` stays pure while `B=5\r` rejects. -/
+def mayMutateArithText (src : String) : Bool :=
+  match tokenizeChars src.toList with
+  | none => src.toList.any (· == '=') || hasSignPair src.toList
+  | some toks => toks.any mayMutateTok
+
+/-- Parse and evaluate an arithmetic expression for a stateful
+entry point. A parse failure in text that may mutate is rejected
+(`none`): Bash would have run the assignment or increment before
+the error, and the parse-first model has no reached environment to
+report, so keeping the old environment would be wrong. A parse
+failure in text with no mutating token reports `err` with the
+input environment, exactly as `evalArithText` does, since nothing
+in such text could have written. -/
+def evalArithTextChecked (env : Env) (src : String) : Option ArithResult :=
+  match parseArith src with
+  | some e => some (evalArithDefault env e)
+  | none => if mayMutateArithText src then none else some (.err env)
+
+theorem evalArithTextChecked_parse_some {env : Env} {src : String} {e : Arith}
+    (hp : parseArith src = some e) :
+    evalArithTextChecked env src = some (evalArithDefault env e) := by
+  simp [evalArithTextChecked, hp]
+
+theorem evalArithTextChecked_parse_none_pure {env : Env} {src : String}
+    (hp : parseArith src = none) (h : mayMutateArithText src = false) :
+    evalArithTextChecked env src = some (.err env) := by
+  simp [evalArithTextChecked, hp, h]
+
+theorem evalArithTextChecked_parse_none_mutating {env : Env} {src : String}
+    (hp : parseArith src = none) (h : mayMutateArithText src = true) :
+    evalArithTextChecked env src = none := by
+  simp [evalArithTextChecked, hp, h]
+
 /-- The success case of `evalArithText` as a pair, or `none` on
 any failure. The stateful entry points use `evalArithText` itself
 when the reached environment matters after an error. -/
