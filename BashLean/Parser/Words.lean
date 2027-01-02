@@ -80,21 +80,28 @@ def parameterOp (read : ReadParts) : P (Except SubstitutionError (ParamOp Parts)
     return .ok (.substring offset len)
   if c == '#' || c == '%' then
     advance
+    modify Cursor.skipContinuations
     let longest ← eat (String.singleton c)
     return .ok (.remove (if c == '#' then .start else .finish) longest (← read .operand "}"))
   if ← eat "/" then
     -- At most one of these belongs to the operator. Without `do`, all three
     -- reads would run.
+    modify Cursor.skipContinuations
     let mode ← do
       if ← eat "/" then pure ReplaceMode.all
       else if ← eat "#" then pure (.anchored .start)
       else if ← eat "%" then pure (.anchored .finish)
       else pure .first
+    -- In `${NAME///x}`, the third slash is the first byte of the pattern.
+    if mode == .all then modify Cursor.skipContinuations
+    let slash ← if mode == .all then eat "/" else pure false
     let pat ← read .operand "/}"
+    let pat := if slash then .literal "/".toUTF8 :: pat else pat
     let repl ← if ← eat "/" then some <$> read .operand "}" else pure none
     return .ok (.replace mode pat repl)
   if c == '^' || c == ',' || c == '~' then
     advance
+    modify Cursor.skipContinuations
     let all ← eat (String.singleton c)
     let pat ← read .casePattern "}"
     let pattern := if pat.isEmpty then none else some pat

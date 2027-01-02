@@ -522,7 +522,7 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.changeCase true true (some [.star]))) == some "HELLO".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.changeCase true true (some [.parameter (.bare (.variable "Y".toUTF8 none))])))
-    == some "hello".toUTF8.toList
+    == some "HELLO".toUTF8.toList
 -- Indirect transforms apply the transform to the resolved variable.
 #guard staticWord? [("REF", "X"), ("X", "hello World")]
     (indirectWord (.transform .upper)) == some "HELLO WORLD".toUTF8.toList
@@ -1078,12 +1078,13 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
     == some "A]b-c".toUTF8.toList
 #guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "^a-c".toUTF8]]))
     == some "HELLO".toUTF8.toList
--- An empty pattern is the identity, even for non-ASCII values; a
--- dynamic operand rejects.
-#guard staticWord? [("X", "hello")] (caseWord true true (some [])) == some "hello".toUTF8.toList
-#guard staticWord? [("X", "HeLLo")] (caseWord false false (some [])) == some "HeLLo".toUTF8.toList
-#guard staticWord? [("X", "é")] (caseWord true true (some [])) == some "é".toUTF8.toList
-#guard staticWord? [("X", "é")] (toggleWord true (some [])) == some "é".toUTF8.toList
+-- An empty pattern is the same as no pattern; a dynamic operand rejects.
+#guard staticWord? [("X", "hello")] (caseWord true true (some [])) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "HeLLo")] (caseWord false false (some [])) == some "heLLo".toUTF8.toList
+#guard staticWord? [("X", "é")] (caseWord true true (some [])) ==
+  staticWord? [("X", "é")] (caseWord true true none)
+#guard staticWord? [("X", "é")] (toggleWord true (some [])) ==
+  staticWord? [("X", "é")] (toggleWord true none)
 #guard staticWord? [("X", "hello")] (caseWord true true (some [.doubleQuoted []])) == none
 #guard staticWord? [("X", "hello")] (caseWord true true (some [.star,
     .command .dollarParen { terminated := [], final := none }])) == none
@@ -1142,7 +1143,23 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "*")] == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^\"$P\"}" [("X", "hello"), ("P", "*")] == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^$P}" [("X", "ab"), ("P", "a*")] == some "Ab".toUTF8.toList
-#guard patExpand "cmd ${X^^$UNSET}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^$UNSET}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^$UNSET}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X~~$UNSET}" == some "HELLO".toUTF8.toList
+-- A default can give a quoted empty pattern, which matches nothing in Bash.
+#guard patExpand "cmd ${X^^${E:-\"\"}}" [("X", "hello")] == none
+#guard patExpand "cmd ${X~~${E:-\"\"}}" [("X", "hello")] == none
+#guard patExpand "cmd ${X^^${E}}" [("X", "hello"), ("E", "")] == some "HELLO".toUTF8.toList
+-- A continuation can come between the bytes of an operator.
+#guard patExpand "cmd ${X//\\\n//-}" [("X", "a/b/c")] == some "a-b-c".toUTF8.toList
+#guard patExpand "cmd ${X/\\\n/b/-}" [("X", "abb")] == some "a--".toUTF8.toList
+#guard patExpand "cmd ${X^\\\n^}" [("X", "hello")] == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X%\\\n%o}" [("X", "hello")] == some "hell".toUTF8.toList
+-- The third slash belongs to the pattern.
+#guard patExpand "cmd ${X///}" [("X", "a/b/c")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X////-}" [("X", "a/b/c")] == some "a-b-c".toUTF8.toList
+#guard patExpand "cmd ${X///b/-}" [("X", "a/b/c")] == some "a-/c".toUTF8.toList
+#guard patExpand "cmd ${X/#//-}" [("X", "a/b")] == some "/-a/b".toUTF8.toList
 #guard patExpand "cmd ${X^^\"\"}" == none
 #guard patExpand "cmd ${X^^}" [] == some []
 #guard patExpand "cmd ${X^}" [] == some []
@@ -1264,7 +1281,7 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^[a-[:alpha:]]}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^[^a-[:alpha:]]}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:alpha:]]x}" == some "hello".toUTF8.toList
-#guard patExpand "cmd ${X^^$E}" [("X", "hello"), ("E", "")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^$E}" [("X", "hello"), ("E", "")] == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X~}" [("X", "HeLLo")] == some "heLLo".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:alpha:]-]z}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:alpha:]]*p}" == some "hello".toUTF8.toList

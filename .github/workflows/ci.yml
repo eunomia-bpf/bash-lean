@@ -43,6 +43,8 @@ jobs:
         run: lake env lean tests/Arithmetic.lean
       - name: Substring differential examples
         run: python3 tests/differential/test_substring.py
+      - name: Word-expansion differential examples
+        run: python3 tests/differential/test_word_expansion.py
       - name: Parser CLI and binary frames
         run: python3 tests/parser/test_cli.py
       - name: Proof escapes check

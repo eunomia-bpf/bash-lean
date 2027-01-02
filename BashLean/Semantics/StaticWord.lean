@@ -568,13 +568,11 @@ def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
         | some patParts =>
           match compilePattern env patParts with
           | some toks =>
-            -- An empty pattern compiles to no tokens and matches no
-            -- character, so the value is unchanged in every locale:
-            -- it is not gated by `caseSupported`.
-            if toks.isEmpty && emptyPatternPartsOk patParts
-            then some v.toUTF8.toList
-            else if caseSupported (some toks) v.toUTF8.toList
-            then some (applyCase upper all (some toks) v.toUTF8.toList) else none
+            -- An empty expansion is the same as no pattern.
+            let empty := toks.isEmpty
+            let toks := if empty then none else some toks
+            if (!empty || emptyCasePartsOk patParts) && caseSupported toks v.toUTF8.toList
+            then some (applyCase upper all toks v.toUTF8.toList) else none
           | none => none
 termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
@@ -594,13 +592,10 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
         | some patParts =>
           match compilePattern env patParts with
           | some toks =>
-            -- An empty pattern matches no character, so the value
-            -- is unchanged in every locale: not gated by
-            -- `caseSupported`.
-            if toks.isEmpty && emptyPatternPartsOk patParts
-            then some v.toUTF8.toList
-            else if caseSupported (some toks) v.toUTF8.toList
-            then some (toggleApply all (some toks) v.toUTF8.toList) else none
+            let empty := toks.isEmpty
+            let toks := if empty then none else some toks
+            if (!empty || emptyCasePartsOk patParts) && caseSupported toks v.toUTF8.toList
+            then some (toggleApply all toks v.toUTF8.toList) else none
           | none => none
 termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 

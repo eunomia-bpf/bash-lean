@@ -10,8 +10,8 @@ open BashLean.Syntax BashLean.Parser BashLean.OS
 Kernel proofs that an empty pattern is the identity for removal and
 for unanchored replacement, and that the anchored replacement modes
 insert the replacement at the start or the end of the value, while
-an empty case-conversion pattern leaves the value unchanged in
-every locale (ungated by `caseSupported`).
+an empty case-conversion pattern is the same as no pattern, unless
+it can have quotes.
 -/
 
 namespace BashLean.Semantics
@@ -94,27 +94,33 @@ theorem expandRemove_empty_quoted_none {env : Env} {n v : String}
   simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, hv, expandParts, expandPart,
     emptyPatternPartsOk, literalBytesOk, literalPartsOk, quotedPartsOk, whenQuotedOk]
 
-/-- An empty case-conversion pattern leaves the value unchanged,
-even for a non-ASCII value that `caseSupported` would gate. -/
-theorem expandChangeCase_empty_e_acute {env : Env}
-    (hv : Env.lookup env "X" = some "é") :
-    expandChangeCase env (.variable "X".toUTF8 none) true true (some []) =
-      some [195, 169] := by
-  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv,
-    compilePattern, caseSupported, emptyPatternPartsOk]
-  rw [byteArray_toList_eq_data_toList]
-  rfl
+/-- A case conversion with an empty pattern is the conversion without a pattern. -/
+theorem expandChangeCase_empty (env : Env) (p : Parameter (List WordPart)) (upper all : Bool) :
+    expandChangeCase env p upper all (some []) = expandChangeCase env p upper all none := by
+  simp [expandChangeCase, compilePattern, emptyCasePartsOk]
 
-/-- An empty toggle pattern leaves the value unchanged, even for a
-non-ASCII value that `caseSupported` would gate. -/
-theorem expandToggleCase_empty_e_acute {env : Env}
-    (hv : Env.lookup env "X" = some "é") :
-    expandToggleCase env (.variable "X".toUTF8 none) true (some []) =
-      some [195, 169] := by
-  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, hv,
-    compilePattern, caseSupported, emptyPatternPartsOk]
-  rw [byteArray_toList_eq_data_toList]
-  rfl
+/-- A toggle with an empty pattern is the toggle without a pattern. -/
+theorem expandToggleCase_empty (env : Env) (p : Parameter (List WordPart)) (all : Bool) :
+    expandToggleCase env p all (some []) = expandToggleCase env p all none := by
+  simp [expandToggleCase, compilePattern, emptyCasePartsOk]
+
+/-- The same for a pattern `$E`, as the parser gives it, if `E` is empty. -/
+theorem expandChangeCase_empty_variable {env : Env} {n : String} (hn : Env.lookup env n = some "")
+    (p : Parameter (List WordPart)) (upper all : Bool) :
+    expandChangeCase env p upper all (some [.parameter (.bare (.variable n.toUTF8 none))]) =
+      expandChangeCase env p upper all none := by
+  have h : compilePattern env [.parameter (.bare (.variable n.toUTF8 none))] = some [] := by
+    simp [compilePattern, expandParam, fromUTF8?_toByteArray, hn, compileBytes,
+      compileBytesFuel]
+  simp only [expandChangeCase, h]
+  simp [emptyCasePartsOk]
+
+/-- An empty pattern that can have quotes, such as `${E:-""}`, rejects. -/
+theorem expandChangeCase_empty_maybe_quoted {env : Env} {n v : String} {parts : List WordPart}
+    (hv : Env.lookup env n = some v) (upper all : Bool)
+    (h : compilePattern env parts = some []) (hq : emptyCasePartsOk parts = false) :
+    expandChangeCase env (.variable n.toUTF8 none) upper all (some parts) = none := by
+  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv, h, hq]
 
 /-- A quoted empty case pattern piece still rejects. -/
 theorem expandChangeCase_empty_quoted_none {env : Env} {n v : String}
@@ -122,6 +128,6 @@ theorem expandChangeCase_empty_quoted_none {env : Env} {n v : String}
     expandChangeCase env (.variable n.toUTF8 none) true true
       (some [.doubleQuoted []]) = none := by
   simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv,
-    compilePattern, emptyPatternPartsOk, expandParts, expandPart, caseSupported]
+    compilePattern, emptyCasePartsOk, expandParts, expandPart, caseSupported]
 
 end BashLean.Semantics

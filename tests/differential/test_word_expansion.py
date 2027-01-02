@@ -68,6 +68,13 @@ PATTERN_CASES = [
     ("hello", "${X/l/L}", "heLlo"),
     ("hello", "${X//l/L}", "heLLo"),
     ("hello", "${X/z/Z}", "hello"),
+    ("a/b/c", "${X///}", "abc"),
+    ("a/b/c", "${X////-}", "a-b-c"),
+    ("a/b/c", "${X///b/-}", "a-/c"),
+    ("a/b", "${X/#//-}", "/-a/b"),
+    ("a/b/c", "${X//\\\n//-}", "a-b-c"),
+    ("abb", "${X/\\\n/b/-}", "a--"),
+    ("hello", "${X%\\\n%o}", "hell"),
     ("hello", "${X/ell/ELL}", "hELLo"),
     ("hello", "${X//ell/}", "ho"),
     ("hello", "${X/l}", "helo"),
@@ -273,13 +280,16 @@ class WordExpansionCaseConversion(unittest.TestCase):
             with self.subTest(expr=expr):
                 self.assertEqual(bash_case({"X": "hello"}, expr), expected)
 
-    def test_empty_patterns_are_not_static(self):
+    def test_empty_patterns(self):
         # Bash 5.2 distinguishes the two empty forms: an unquoted
         # expansion that yields nothing acts like no pattern at all,
-        # while a quoted empty pattern matches nothing. The fragment
-        # rejects both as unstatically determined; the Lean guards
-        # assert ``none`` for ``$UNSET`` and ``""`` patterns.
+        # as in the Lean guards, while a quoted empty pattern matches
+        # nothing. The Lean guard for ``""`` asserts ``none``.
         self.assertEqual(bash_case({"X": "hello"}, "${X^^$UNSET}"), "HELLO")
+        self.assertEqual(bash_case({"X": "hello"}, "${X^$UNSET}"), "Hello")
+        self.assertEqual(bash_case({"X": "hello"}, "${X~~$UNSET}"), "HELLO")
+        # The Lean guard asserts ``none``: the bytes do not show the quotes.
+        self.assertEqual(bash_case({"X": "hello"}, '${X^^${UNSET:-""}}'), "hello")
         self.assertEqual(bash_case({"X": "hello"}, r'${X^^""}'), "hello")
 
 
@@ -647,10 +657,6 @@ class WordExpansionIndices(unittest.TestCase):
                 self.assertEqual(bash_indices(env, name, mode), expected)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
 # ${V@Q}, ${V@K}, ${V@k} and ${V@E}. ``None`` means V is unset. The expected values
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
@@ -763,7 +769,8 @@ TRANSFORM_CASES = [
     ("\\12", "P", "\n"),
     ("\\12x", "P", "\\12x"),
     ("\\q\\x41", "P", "\\q\\x41"),
-    ("\\$x\\`y", "P", "#x`y"),
+    # Prompt `\$` depends on the user; the Lean guard asserts ``none``.
+    ("\\$x\\`y", "P", "#x`y" if os.geteuid() == 0 else "$x`y"),
     ("abc\\", "P", "abc\\"),
     ("\\8", "P", "\\8"),
     (None, "P", ""),
@@ -935,8 +942,7 @@ class WordExpansionArith(unittest.TestCase):
                 ("B=2", "(( 2 ** -1 + (B=5) ))", 1, "2"),
                 ("B=9", "(( B=2, 1 / 0, C=3 ))", 1, "2"),
                 ("B=0", "(( 2 ** (B[0-1]) ))", 0, "0"),
-                ("B=0", "(( 0 && 2 ** (B[2 ** -1]) ))", 0, "0"),
-                ("B=0", "(( 2 ** (B[2 ** -1]) ))", 1, "0")]:
+                ("B=0", "(( 0 && 2 ** (B[2 ** -1]) ))", 1, "0")]:
             with self.subTest(src=src):
                 proc = subprocess.run(
                     ["bash", "--noprofile", "--norc", "-c",
@@ -944,6 +950,12 @@ class WordExpansionArith(unittest.TestCase):
                      "printf '%s %s' \"$rc\" \"${B-unset}\""],
                     capture_output=True, text=True)
                 self.assertEqual(proc.stdout, f"{status} {b if b is not None else 'unset'}")
+        # An error in a subscript that Bash evaluates ends the script.
+        proc = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-c",
+             "B=0; (( 2 ** (B[2 ** -1]) )); echo after"],
+            capture_output=True, text=True)
+        self.assertEqual((proc.stdout, proc.returncode), ("", 1))
 
     def test_mutating_forms_change_the_environment(self):
         for src in ("x=3", "x+=1", "x++", "++x", "x--"):
@@ -1133,3 +1145,7 @@ class WordExpansionConditionals(unittest.TestCase):
         # Regex matching is outside the Lean fragment (the Lean guards
         # assert `none`); pin the Bash side only.
         self.assertEqual(bash_conditional("X=hello; [[ $X =~ ^h ]]"), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
