@@ -485,9 +485,11 @@ the `exit` flow propagates through `evalListChains` unchanged. -/
 theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
     {st : UInt8} {chain : AndOr} {sep : Separator}
     {rest : List (AndOr × Separator)} {final : Option AndOr}
+    (hsep : sep ≠ .background)
     (h : evalAndOr fuel state prev chain = some (.exit st, state)) :
     evalListChains (fuel + 1) state prev ((chain, sep) :: rest) final =
       some (.exit st, state) := by
   simp only [evalListChains, h, flowIsExit, flowStatus, ite_true]
+  cases sep <;> simp_all
 
 end BashLean.Semantics
