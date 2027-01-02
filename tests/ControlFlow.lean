@@ -287,19 +287,35 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
 -- A builtin that is not modelled rejects: 127 would select a wrong branch.
 #guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard statusOf "X=new echo $X" == some 1
+-- The default world opens no descriptors, so a bare `echo` writes
+-- to a closed descriptor `1` and reports `1`; a shell started from
+-- a terminal has descriptor `1` open, which `stdoutWorld` models
+-- by opening two files (the second takes descriptor `1`). The
+-- closed-descriptor case is pinned through `runSrc`, not `statusOf`,
+-- so the differential test replays only the open-descriptor guards.
+def stdoutWorld : World :=
+  let (a, _, w1) := OS.run {} (.syscall (.open "/out0" { access := .wronly, creat := true }))
+  let (b, _, w2) := OS.run w1 (.syscall (.open "/out" { access := .wronly, creat := true }))
+  match a, b with
+  | .ok (.okFd 0), .ok (.okFd 1) => w2
+  | _, _ => {}
+
+def statusOfStdout (src : String) : Option UInt8 :=
+  (runSrcIn stdoutWorld src).map (fun p => flowStatus p.1)
+
+#guard statusOfStdout "X=new echo $X" == some 0
+#guard (runSrc "echo").map (fun p => flowStatus p.1) == some 1
 #guard unmodelledBuiltins.all fun name => statusOf name == none
 
 -- `echo` writes through descriptor `1`, so a redirection captures
--- it; on the default world descriptor `1` is closed, so a bare
--- `echo` reports `1` rather than writing anywhere.
+-- it, and with descriptor `1` open a bare `echo` succeeds.
 #guard statusOf "echo hi > out" == some 0
-#guard statusOf "echo" == some 1
+#guard statusOfStdout "echo" == some 0
 #guard statusOf "echo -n hi > out" == some 0
 #guard statusOf "echo -e \"a\\tb\" > out" == some 0
 #guard statusOf "echo -- -n > out" == some 0
-#guard statusOf "echo a || false" == some 1
-#guard statusOf "echo a && false" == some 1
+#guard statusOfStdout "echo a || false" == some 0
+#guard statusOfStdout "echo a && false" == some 1
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
@@ -394,9 +410,10 @@ def toolWorld : World :=
 #guard ((runSrcIn toolWorld "X=old; PATH=/bin X=new tool \"$X\"").map
     fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "old")
 
--- A quoted builtin name, and a name from an expansion, reject too.
-#guard statusOf "\"echo\" a" == some 1
-#guard statusOf "C=echo; $C a" == some 1
+-- A quoted builtin name, and a name from an expansion, reach the
+-- same `echo` arm, with descriptor `1` open.
+#guard statusOfStdout "\"echo\" a" == some 0
+#guard statusOfStdout "C=echo; $C a" == some 0
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
