@@ -17,7 +17,11 @@ def pipeline (parse : ReadList) (read : ReadParts) : P Pipeline := do
     else break
     spaces
   if let x :: xs := flags.toList then
-    if ["", ";", "\n", "&", ")"].contains (← token) then return .prefixOnly ⟨x, xs⟩
+    -- A bare prefix is a complete pipeline only before `;`, a newline
+    -- or end of input. Before any other token (a pipe, `&&`, `||`,
+    -- `;;`, `&`, a reserved word, or `)`) the prefix needs a command,
+    -- so fall through to `command`, which rejects the bare prefix.
+    if ["", ";", "\n"].contains (← token) then return .prefixOnly ⟨x, xs⟩
   let first ← command parse read
   let mut rest := #[]
   for _ in [:(← remaining)] do

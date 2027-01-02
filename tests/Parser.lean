@@ -436,6 +436,57 @@ def issue (src : String) : Option Problem :=
 #guard issue "x >2>f" == some .error
 #guard issue "x >&>f" == some .error
 
+-- A bare `!` or `time` prefix is a complete pipeline only before `;`,
+-- a newline or end of input. Before `)`, a pipe, `&&`, `||`, `;;` or
+-- `&` it still needs a command, so the parse fails. Checked with
+-- `bash -n` on both sides of this boundary.
+#guard issue "(!)" == some .error
+#guard issue "(time)" == some .error
+#guard issue "( ! )" == some .error
+#guard issue "( time )" == some .error
+#guard issue "! | cat" == some .error
+#guard issue "time | cat" == some .error
+#guard issue "! && echo x" == some .error
+#guard issue "! || echo x" == some .error
+#guard issue "time && echo x" == some .error
+#guard issue "! ;;" == some .error
+#guard issue "! &" == some .error
+#guard issue "time &" == some .error
+#guard issue "( ! & )" == some .error
+#guard issue "case x in a) ! ;; esac" == some .error
+#guard issue "! done" == some .error
+#guard issue "time done" == some .error
+
+-- The separator and end-of-input forms stay `prefixOnly` pipelines.
+private def prefixOnlyPipeline (first : PipelineF Command) : Bool :=
+  match first with | .prefixOnly _ => true | _ => false
+
+#guard parses "!" fun s => Id.run do
+  let some first := s.body.final | return false
+  return prefixOnlyPipeline first.first
+#guard parses "time" fun s => Id.run do
+  let some first := s.body.final | return false
+  return prefixOnlyPipeline first.first
+#guard parses "( ! ; )" fun s => Id.run do
+  let [⟨_, .compound (.subshell body) _⟩] := s.body.commands | return false
+  let [⟨first, _⟩] := body.terminated | return false
+  return prefixOnlyPipeline first.first
+#guard parses "(time;)" fun s => Id.run do
+  let [⟨_, .compound (.subshell body) _⟩] := s.body.commands | return false
+  let [⟨first, _⟩] := body.terminated | return false
+  return prefixOnlyPipeline first.first
+#guard parses "! ; echo x" fun s => Id.run do
+  let [⟨first, _⟩] := s.body.terminated | return false
+  return prefixOnlyPipeline first.first
+#guard parses "! foo &" fun s => Id.run do
+  let [⟨first, _⟩] := s.body.terminated | return false
+  match first.first with
+  | .commands [.negate] _ _ => true
+  | _ => false
+#guard parses "if !; then echo y; fi" fun s => Id.run do
+  let [⟨_, .compound (.ifThen _ _) _⟩] := s.body.commands | return false
+  return true
+
 -- Oils parse-errors.test.sh and GNU cond.tests. Unselected branches
 -- can contain a substitution that would fail at expansion time.
 #guard parses "echo ${%}\n" fun s => Id.run do
