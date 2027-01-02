@@ -10,10 +10,13 @@ glob pattern. The operand compilation and environment lookup live in
 `BashLean.Semantics.StaticWord`, which expands unquoted expansions
 first and reads their bytes as glob syntax again, as Bash does.
 
-Conversion is bytewise over the value's UTF-8 bytes. How Bash converts
+Conversion is bytewise over the value's UTF-8 bytes. An empty compiled
+pattern matches no character, so case conversion and toggling leave the
+value unchanged. How Bash converts
 a letter outside ASCII depends on the locale, which `Env` does not
 determine, so `caseSupported` admits only ASCII values. It also admits
-only patterns whose single-character match is certain.
+only patterns whose single-character match is certain, plus the empty
+pattern, which matches no character and so leaves the value unchanged.
 -/
 
 namespace BashLean.Semantics
@@ -182,6 +185,7 @@ extended globs such as `+(a)` can match. -/
 def caseSupported (pat : Option (List GlobTok)) (v : List UInt8) : Bool :=
   v.all (· < 128) && match pat with
     | none => true
+    | some [] => true
     | some [t] => tokSupported t
     | some _ => false
 
@@ -591,6 +595,33 @@ theorem patternMatchesHead_nil (value : List UInt8) :
 /-- A single literal token matches the head byte. -/
 theorem patternMatchesHead_single {b c : UInt8} {rest : List UInt8} :
     patternMatchesHead [.lit b] (c :: rest) = (b == c) := rfl
+
+/-- An empty pattern matches no head, so case conversion leaves every
+character unchanged, doubled or not. -/
+theorem applyCase_empty (upper all : Bool) (v : List UInt8) :
+    applyCase upper all (some []) v = v := by
+  induction v generalizing all with
+  | nil => rfl
+  | cons b bs ih =>
+    show applyCaseFuel (bs.length + 1 + 1) upper all (some []) (b :: bs) = b :: bs
+    rw [applyCaseFuel.eq_4, patternMatchesHead_nil]
+    by_cases hall : all = true
+    · subst hall
+      rw [if_neg (by decide : ¬ (false = true)), if_pos rfl, ← applyCase.eq_def, ih true]
+    · simp only [if_neg (by omega : ¬ all = true), if_neg (by decide : ¬ (false = true))]
+
+/-- An empty pattern matches no head, so toggling leaves every
+character unchanged, doubled or not. -/
+theorem toggleApply_empty (all : Bool) (v : List UInt8) : toggleApply all (some []) v = v := by
+  induction v generalizing all with
+  | nil => rfl
+  | cons b bs ih =>
+    show toggleApplyFuel (bs.length + 1 + 1) all (some []) (b :: bs) = b :: bs
+    rw [toggleApplyFuel.eq_4, patternMatchesHead_nil]
+    by_cases hall : all = true
+    · subst hall
+      rw [if_neg (by decide : ¬ (false = true)), if_pos rfl, ← toggleApply.eq_def, ih true]
+    · simp only [if_neg (by omega : ¬ all = true), if_neg (by decide : ¬ (false = true))]
 
 /-- An absent pattern converts only the first character when `all` is
 false: the head is converted by the one-character map and the rest

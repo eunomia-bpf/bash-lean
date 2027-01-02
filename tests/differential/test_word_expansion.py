@@ -123,15 +123,32 @@ class WordExpansionPatterns(unittest.TestCase):
         # Bash 5.2 replaces an unquoted ``&`` with the matched text.
         self.assertEqual(bash_pattern("hello", "${X/h/&&}"), "hhello")
 
-    def test_quoted_and_empty_patterns_are_not_static(self):
+    def test_quoted_patterns_are_not_static(self):
         # Quoted pattern pieces keep their quotes in Bash and match the
-        # quote bytes, and empty patterns match everywhere; both are
-        # rejected by the Lean fragment rather than approximated.
-        # The backslashes keep the quotes inside the pattern in the
-        # double-quoted printf argument, as in the Lean guards.
+        # quote bytes, so they are rejected by the Lean fragment rather
+        # than approximated. The backslashes keep the quotes inside the
+        # pattern in the double-quoted printf argument, as in the Lean
+        # guards.
         self.assertEqual(bash_pattern("hello", r'${X#\"h\"}'), "hello")
         self.assertEqual(bash_pattern("hello", r'${X#\"\"}'), "hello")
         self.assertEqual(bash_pattern("hello", r'${X/\\l/L}'), "hello")
+
+    def test_empty_patterns_match_nothing(self):
+        # An empty pattern matches the empty string: removal and
+        # unanchored replacement leave the value unchanged, and anchored
+        # replacement inserts the replacement at the start or end.
+        # An unset expansion is such an empty pattern; a quoted empty
+        # pattern keeps its quote bytes and still rejects (above).
+        self.assertEqual(bash_pattern("hello", "${X#}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X##}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X%}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X%%}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X/}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X//}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X/$UNSET/L}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X//$UNSET/L}"), "hello")
+        self.assertEqual(bash_pattern("hello", "${X/#$UNSET/-}"), "-hello")
+        self.assertEqual(bash_pattern("hello", "${X/%$UNSET/-}"), "hello-")
 
 
 # (environment assignments, expression, expected expansion)
@@ -213,14 +230,22 @@ class WordExpansionCaseConversion(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertEqual(bash_case({"X": "ab]"}, "${X^^" + pattern + "}"), expected)
 
-    def test_empty_patterns_are_not_static(self):
-        # Bash 5.2 distinguishes the two empty forms: an unquoted
-        # expansion that yields nothing acts like no pattern at all,
-        # while a quoted empty pattern matches nothing. The fragment
-        # rejects both as unstatically determined; the Lean guards
-        # assert ``none`` for ``$UNSET`` and ``""`` patterns.
+    def test_empty_patterns_match_nothing(self):
+        # Bash 5.2 distinguishes three forms. A pattern operand of only
+        # unquoted expansions that vanish counts as *no pattern*, so
+        # conversion behaves as if the pattern were absent. A quoted
+        # piece, even an empty one, makes the pattern present-but-empty
+        # and so an identity. The Lean guards assert ``some`` for both
+        # forms now; the values below are Bash 5.2's.
         self.assertEqual(bash_case({"X": "hello"}, "${X^^$UNSET}"), "HELLO")
-        self.assertEqual(bash_case({"X": "hello"}, r'${X^^""}'), "hello")
+        self.assertEqual(bash_case({"X": "hello"}, "${X^$UNSET}"), "Hello")
+        self.assertEqual(bash_case({"X": "hello"}, "${X~~$UNSET}"), "HELLO")
+        self.assertEqual(bash_case({"X": "hello"}, "${X^^$E$UNSET}"), "HELLO")
+        self.assertEqual(bash_case({"X": "hello"}, "${X^^$UNSET\"\"}"), "hello")
+        self.assertEqual(bash_case({"X": "hello"}, "${X^^\"\"}"), "hello")
+        self.assertEqual(bash_case({"X": "hello"}, "${X^^''}"), "hello")
+        self.assertEqual(bash_case({"X": "hello"}, "${X,,\"\"}"), "hello")
+        self.assertEqual(bash_case({"X": "hello"}, "${X^^}"), "HELLO")
 
 
 class WordExpansionDefaults(unittest.TestCase):

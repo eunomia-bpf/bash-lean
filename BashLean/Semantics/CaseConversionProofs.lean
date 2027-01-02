@@ -48,4 +48,33 @@ theorem expandToggleCase_none_all {env : Env} {n v : String}
   rw [expandToggleCase.eq_def]
   simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, hv, ite_true]
 
+/-- An empty pattern is admitted: no character matches it, so case
+conversion leaves the value unchanged. -/
+theorem caseSupported_empty {v : List UInt8} (hv : v.all (· < 128) = true) :
+    caseSupported (some []) v = true := by simp [caseSupported, hv]
+
+/-- An empty operand list counts as no pattern: case conversion behaves
+as if the pattern were absent. -/
+theorem expandChangeCase_empty_pattern {env : Env} {n v : String}
+    {upper all : Bool} (h : Env.lookup env n = some v)
+    (hv : v.toUTF8.toList.all (· < 128) = true) :
+    expandChangeCase env (.variable n.toUTF8 none) upper all (some []) =
+      some (applyCase upper all none v.toUTF8.toList) := by
+  rw [expandChangeCase.eq_def]
+  simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, compilePattern, noPatternPartsOk,
+    caseSupported, hv, emptyPatternPartsOk, Bool.and_eq_true, Bool.true_and]
+  rw [if_pos trivial]
+
+/-- An empty operand list counts as no pattern: case toggling behaves
+as if the pattern were absent. -/
+theorem expandToggleCase_empty_pattern {env : Env} {n v : String}
+    {all : Bool} (h : Env.lookup env n = some v)
+    (hv : v.toUTF8.toList.all (· < 128) = true) :
+    expandToggleCase env (.variable n.toUTF8 none) all (some []) =
+      some (toggleApply all none v.toUTF8.toList) := by
+  rw [expandToggleCase.eq_def]
+  simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, compilePattern, noPatternPartsOk,
+    caseSupported, hv, emptyPatternPartsOk, Bool.and_eq_true, Bool.true_and]
+  rw [if_pos trivial]
+
 end BashLean.Semantics

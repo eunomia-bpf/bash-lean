@@ -279,32 +279,89 @@ theorem expandRemove_glob_none {env : Env} {n v : String}
     (hp : expandParts env pattern = some pat)
     (hbad : literalBytesOk pat = false) :
     expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
+  have hpat : pat ≠ [] := by intro hp0; subst hp0; exact Bool.noConfusion hbad
+  have hne : pat.isEmpty = false := by
+    cases h : pat.isEmpty with
+    | true => rw [List.isEmpty_iff] at h; exact absurd h hpat
+    | false => rfl
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hne, hbad]
 
 /-- A glob metacharacter in the pattern rejects replacement. -/
 theorem expandReplace_glob_none {env : Env} {n v : String}
     {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
-    {pat : List UInt8} (h : Env.lookup env n = some v)
+    {pat : List UInt8}     (h : Env.lookup env n = some v)
     (hp : expandParts env pattern = some pat)
     (hbad : literalBytesOk pat = false) :
     expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
+  have hpat : pat ≠ [] := by intro hp0; subst hp0; exact Bool.noConfusion hbad
+  have hne : pat.isEmpty = false := by
+    cases h : pat.isEmpty with
+    | true => rw [List.isEmpty_iff] at h; exact absurd h hpat
+    | false => rfl
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hne, hbad]
 
-/-- An empty pattern rejects removal. -/
-theorem expandRemove_empty_none {env : Env} {n v : String}
+/-- An empty pattern from unquoted literals, continuations or expansions
+removes nothing: it matches the empty string. -/
+theorem expandRemove_empty {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
+    (hp : expandParts env pattern = some [])
+    (hok : emptyPatternPartsOk pattern = true) :
+    expandRemove env (.variable n.toUTF8 none) side longest pattern =
+      some v.toUTF8.toList := by
+  cases side
+  · simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hok, removePrefix_empty]
+  · simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hok, removeSuffix_empty]
 
-/-- An empty pattern rejects replacement. -/
-theorem expandReplace_empty_none {env : Env} {n v : String}
+/-- A quoted empty pattern still rejects removal: the quote bytes are part
+of the pattern, not an empty match. -/
+theorem expandRemove_empty_quoted_none {env : Env} {n v : String}
+    {side : Side} {longest : Bool}
+    (h : Env.lookup env n = some v) :
+    expandRemove env (.variable n.toUTF8 none) side longest [.doubleQuoted []] = none := by
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h,
+    expandParts, expandPart, whenQuotedOk, quotedPartsOk, emptyPatternPartsOk]
+
+/-- An empty pattern from unquoted literals, continuations or expansions
+is the identity for unanchored replacement and inserts the replacement at
+the start or end for anchored replacement. -/
+theorem expandReplace_empty {env : Env} {n v : String}
     {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
+    {repl : List UInt8}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
+    (hp : expandParts env pattern = some [])
+    (hok : emptyPatternPartsOk pattern = true)
+    (hr : ∀ replParts, replacement = some replParts →
+      ∃ repl, expandParts env replParts = some repl ∧ replacementBytesOk repl = true ∧
+        literalPartsOk replParts = true) :
+    (∃ repl, expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
+      some (replaceMode mode [] repl v.toUTF8.toList)) ∨
+      (replacement = none ∧ expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
+        some (replaceMode mode [] [] v.toUTF8.toList)) := by
+  cases replacement with
+  | none => exact Or.inr ⟨rfl, by simp [expandReplace, lookupVar, varName?,
+      fromUTF8?_toByteArray, h, hp, hok]⟩
+  | some replParts =>
+    obtain ⟨repl, hre, hok', hparts'⟩ := hr replParts rfl
+    exact Or.inl ⟨repl, by simp [expandReplace, lookupVar, varName?,
+      fromUTF8?_toByteArray, h, hp, hok, hre, hok', hparts']⟩
+
+/-- An empty pattern is the identity for unanchored replacement. -/
+theorem replaceMode_empty_first (repl value : List UInt8) :
+    replaceMode .first [] repl value = value := rfl
+
+theorem replaceMode_empty_all (repl value : List UInt8) :
+    replaceMode .all [] repl value = value := rfl
+
+/-- An empty anchored pattern inserts the replacement at the start. -/
+theorem replaceMode_empty_start (repl value : List UInt8) :
+    replaceMode (.anchored .start) [] repl value = repl ++ value := by
+  simp [replaceMode, hasPrefix]
+
+/-- An empty anchored pattern inserts the replacement at the end. -/
+theorem replaceMode_empty_finish (repl value : List UInt8) :
+    replaceMode (.anchored .finish) [] repl value = value ++ repl := by
+  simp [replaceMode, hasPrefix, List.take_of_length_le (Nat.le_refl _)]
 
 
 /-- The resolved lookup: an indirect `${!REF}` reads the variable
