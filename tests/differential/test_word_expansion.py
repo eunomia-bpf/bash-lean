@@ -467,6 +467,38 @@ class WordExpansionNames(unittest.TestCase):
                 self.assertEqual(bash_names(env, stem, mode), expected)
 
 
+# (env, name, mode, expected) for ${!name[@]} / ${!name[*]}: a set scalar
+# has the single index `0`, set-but-empty included; an unset variable has
+# no indices. The Lean side is the ``indicesWord`` guards in
+# tests/Redirection.lean.
+INDICES_CASES = [
+    ([("FOO", "hello")], "FOO", "@", "0"),
+    ([("FOO", "hello")], "FOO", "*", "0"),
+    ([("FOO", "")], "FOO", "@", "0"),
+    ([], "FOO", "@", ""),
+    ([], "FOO", "*", ""),
+    ([("BAR", "1")], "FOO", "@", ""),
+]
+
+
+def bash_indices(env, name, mode):
+    assignments = "".join(f"{k}={v!r}\n" for k, v in env)
+    expr = "${!" + name + "[" + mode + "]}"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         assignments + "printf '%s' \"" + expr + "\"\n"],
+        capture_output=True, text=True, check=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    return proc.stdout
+
+
+class WordExpansionIndices(unittest.TestCase):
+    def test_indices_match_lean_guards(self):
+        for env, name, mode, expected in INDICES_CASES:
+            with self.subTest(env=env, name=name, mode=mode):
+                self.assertEqual(bash_indices(env, name, mode), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
 

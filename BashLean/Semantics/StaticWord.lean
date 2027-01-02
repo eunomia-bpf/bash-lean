@@ -25,7 +25,8 @@ substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
-`${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
+`${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
+`${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}` and
 `${NAME@A}` on plain named variables (ASCII values only; see
 `expandTransform`), and pure arithmetic expansions `$(( ... ))` and
@@ -230,6 +231,20 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
   | none => none
 
 mutual
+/-- Expand `${!name[@]}` and `${!name[*]}`: the indices of a variable.
+Under the scalar reading of `Env` a set variable has the single index
+`0`, including a set-but-empty value, and an unset variable has no
+indices. A name that is not a plain variable name or not valid UTF-8
+is a bad substitution and rejects with `none`, as in Bash. -/
+def expandIndices (env : Env) (name : ByteArray) (_mode : AllElements) : Option (List UInt8) :=
+  match String.fromUTF8? name with
+  | some n =>
+    if !isVarName n then none
+    else match Env.lookup env n with
+      | some _ => some [48]
+      | none => some []
+  | none => none
+
 /-- Expand one statically determined word part. Dynamic parts return
 `none`. -/
 def expandPart (env : Env) : WordPart → Option (List UInt8)
@@ -246,6 +261,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | .parameter (.names stem mode) => expandNames env stem mode
+  | .parameter (.indices name mode) => expandIndices env name mode
   | .arithmetic _ parts => expandArith env parts
   | _ => none
 termination_by p  => (sizeOf p, 0)
