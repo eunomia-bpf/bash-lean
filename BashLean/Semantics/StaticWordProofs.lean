@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.StaticWordTail
 import BashLean.Semantics.ByteList
 
 open BashLean.Syntax BashLean.Parser BashLean.OS

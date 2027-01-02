@@ -571,6 +571,49 @@ class WordExpansionIndices(unittest.TestCase):
                 self.assertEqual(bash_indices(env, name, mode), expected)
 
 
+# Redirect operands on quoted list expansions: Bash reports an
+# ``ambiguous redirect`` (status 1) and opens nothing when the list has
+# zero or several fields, and opens the single field when there is one.
+# The Lean side is the ``ambiguousQuotedList?`` / ``planRedirs`` guards
+# in tests/Redirection.lean. ``*`` always joins to one field, so it
+# reaches the open step (failing only on a missing file, not ambiguous).
+# (assignments in order, quoted redirect operand, expected ambiguous?)
+# Status is 1 either way for a missing file, so the diagnostic is the
+# distinguishing signal: only the ambiguous forms print it.
+AMBIGUOUS_REDIRECT_CASES = [
+    ([("F_a", "1"), ("F_b", "2")], '<"${!F_@}"', True),
+    ([("F_a", "1"), ("F_b", "2")], '>"${!F_@}"', True),
+    ([("F_a", "1"), ("F_b", "2")], '>&"${!F_@}"', True),
+    ([("FOO", "1")], '<"${!ZZZ@}"', True),
+    ([], '<"${!F_@}"', True),
+    ([("F_a", "1")], '<"${!F_@}"', False),
+    ([("F_a", "1"), ("F_b", "2")], '<"${!F_*}"', False),
+    ([("F_a", "1")], '<"${!F_*}"', False),
+    ([], '<"${!FOO[@]}"', True),
+    ([("FOO", "1")], '<"${!FOO[@]}"', False),
+    ([], '<"${!FOO[*]}"', False),
+]
+
+
+def bash_redirect_ambiguous(assignments, operand):
+    prefix = "".join(f"{k}={v!r}\n" for k, v in assignments)
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + ": " + operand + "; echo $?\n"],
+        capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    assert proc.stdout.strip().splitlines()[-1] == "1", proc.stdout
+    return "ambiguous redirect" in proc.stderr
+
+
+class WordExpansionAmbiguousRedirect(unittest.TestCase):
+    def test_quoted_list_redirects(self):
+        for assignments, operand, expected in AMBIGUOUS_REDIRECT_CASES:
+            with self.subTest(assignments=assignments, operand=operand):
+                self.assertEqual(
+                    bash_redirect_ambiguous(assignments, operand), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
 

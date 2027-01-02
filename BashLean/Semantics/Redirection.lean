@@ -75,9 +75,78 @@ def unquotedParam : WordPart → Bool
   | .parameter _ => true
   | _ => false
 
+mutual
+/-- Whether any part of a part list is, or is nested inside quotes,
+defaults or other expansions, a list expansion whose field count can
+differ from one. A quoted `${!prefix@}` yields one field per matched
+name, and a quoted `${!name[@]}` one per index, so a redirect on it is
+ambiguous unless exactly one element matches; `${!prefix*}` always
+joins to one field, and `${!name[*]}` is a single scalar index under
+`Env`. -/
+def ambiguousQuotedListPart? (env : Env) : WordPart → Bool
+  | .parameter (.names stem .at) =>
+    match String.fromUTF8? stem with
+    | some stemStr =>
+      if stemStr.isEmpty || !isVarName stemStr then false
+      else (matchingNames env stemStr).length != 1
+    | none => false
+  | .parameter (.indices name .at) =>
+    match String.fromUTF8? name with
+    | some n => isVarName n && (Env.lookup env n).isNone
+    | none => false
+  | .doubleQuoted parts | .localized parts =>
+    ambiguousQuotedListParts? env parts
+  | .parameter (.braced _ _ (.defaulting _ _ operand)) =>
+    ambiguousQuotedListParts? env operand
+  | .parameter (.braced _ _ (.substring offset _)) =>
+    ambiguousQuotedListParts? env offset
+  | .parameter (.braced _ _ (.remove _ _ pattern)) =>
+    ambiguousQuotedListParts? env pattern
+  | .parameter (.braced _ _ (.replace _ pattern _)) =>
+    ambiguousQuotedListParts? env pattern
+  | .parameter (.braced _ _ (.changeCase _ _ _)) => false
+  | .parameter (.braced _ _ (.toggleCase _ _)) => false
+  | .parameter (.braced _ _ (.transform _)) => false
+  | .arithmetic _ parts => ambiguousQuotedListParts? env parts
+  | .parameter _ => false
+  | _ => false
+termination_by p => sizeOf p
+decreasing_by
+  all_goals decreasing_tactic
+  all_goals
+    have h : sizeOf offset < sizeOf (WordPartF.parameter (.braced _ _ (.substring offset _))) := by
+      simp [sizeOf]; omega
+    exact h
+  all_goals
+    have h : sizeOf pattern < sizeOf (WordPartF.parameter (.braced _ _ (.replace _ pattern _))) := by
+      simp [sizeOf]; omega
+    exact h
+
+/-- Whether any part in a part list carries an ambiguous quoted list
+expansion, including expansions nested inside another expansion. -/
+def ambiguousQuotedListParts? (env : Env) : List WordPart → Bool
+  | [] => false
+  | p :: ps => ambiguousQuotedListPart? env p || ambiguousQuotedListParts? env ps
+termination_by parts => sizeOf parts
+decreasing_by
+  all_goals decreasing_tactic
+  all_goals
+    have : sizeOf ps < sizeOf (p :: ps) := by simp [sizeOf]
+    exact this
+end
+
+/-- Whether the whole word can produce a field count other than one
+through a quoted `${!prefix@}` or `${!name[@]}` expansion, wherever
+nested. A redirect whose operand would be ambiguous rejects rather
+than opening a joined name. -/
+def ambiguousQuotedList? (env : Env) (w : Word) : Bool :=
+  ambiguousQuotedListParts? env w.parts
+
 /-- The path named by a statically determined redirect operand. -/
 def operandPath? (env : Env) (w : Word) : Option String :=
-  if w.parts.any unquotedParam then none else staticString? env w
+  if w.parts.any unquotedParam then none
+  else if ambiguousQuotedList? env w then none
+  else staticString? env w
 
 /-- Plan a file redirection onto its target descriptor. -/
 def planFile (env : Env) (dir : Direction) (source : FdSource)
@@ -117,6 +186,7 @@ Unquoted parameters stay rejected: their expansion may split or vanish. -/
 def dupWord? (env : Env) (dir : Direction) (source : FdSource)
     (w : Word) : Option (List RedirStep) := do
   if w.parts.any unquotedParam then none
+  else if ambiguousQuotedList? env w then none
   else
     let dst ← targetFd? dir source
     let s ← staticString? env w
@@ -148,41 +218,45 @@ def planDup (env : Env) (dir : Direction) (source : FdSource)
 theorem dupWord?_close {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousQuotedList? env w = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some "-") :
     dupWord? env dir source w = some [.close dst] := by
-  simp [dupWord?, hparts, ht, hs]
+  simp [dupWord?, hparts, hamb, ht, hs]
 
 theorem dupWord?_move {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousQuotedList? env w = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .bare)
     (hmove : digitsValue? (String.ofList s.toList.dropLast) = some src) (hne : src ≠ dst) :
     dupWord? env dir source w = some [.dup2 src dst, .close src] := by
-  simp [dupWord?, hparts, ht, hs, hclose, hdash, hmove, hne]
+  simp [dupWord?, hparts, hamb, ht, hs, hclose, hdash, hmove, hne]
 
 theorem dupWord?_number {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousQuotedList? env w = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .absent)
     (hnum : digitsValue? s = some src) (hne : src ≠ dst) :
     dupWord? env dir source w = some [.dup2 src dst] := by
-  simp [dupWord?, hparts, ht, hs, hclose, hdash, hnum, hne]
+  simp [dupWord?, hparts, hamb, ht, hs, hclose, hdash, hnum, hne]
 
 /-- Every other word is a file, and only for output to descriptor `1`. -/
 theorem dupWord?_file {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousQuotedList? env w = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .absent) (hnum : digitsValue? s = none) :
     dupWord? env dir source w =
       if dir = .output ∧ dst = 1 then some [.open s (fileFlags .write) [1, 2]] else none := by
-  simp [dupWord?, hparts, ht, hs, hclose, hdash, hnum]
+  simp [dupWord?, hparts, hamb, ht, hs, hclose, hdash, hnum]
 
 /-- Plan a `&>` / `&>>` redirection: install the file on both `1` and `2`,
 so the two descriptors share one open file description and one offset. -/
@@ -238,6 +312,66 @@ theorem planDup_move {env : Env} {dir : Direction} {source : FdSource}
     {src dst : Fd} (ht : targetFd? dir source = some dst) (different : src ≠ dst) :
     planDup env dir source (.move src) = some [.dup2 src dst, .close src] := by
   simp [planDup, ht, different]
+
+/-- An ambiguous quoted name list never plans an open, whatever its
+count would join to. -/
+theorem operandPath?_ambiguous_none {env : Env} {w : Word}
+    (h : ambiguousQuotedList? env w = true) :
+    operandPath? env w = none := by
+  simp [operandPath?, h]
+
+/-- A quoted `${!prefix@}` matching zero names is ambiguous: it
+expands to no fields, so no path is planned. -/
+theorem ambiguousQuotedList?_names_zero (env : Env) (stem : String)
+    (hne : stem ≠ "") (hname : isVarName stem = true)
+    (h : matchingNames env stem = []) :
+    ambiguousQuotedList? env ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names stem.toUTF8 .at)]]⟩ =
+      true := by
+  simp only [ambiguousQuotedList?, ambiguousQuotedListParts?, ambiguousQuotedListPart?]
+  rw [fromUTF8?_toUTF8 stem]
+  simp [hne, hname, h]
+
+/-- A quoted `${!prefix@}` matching two or more names is ambiguous:
+the joined string is not one of the names, so no path is planned. -/
+theorem ambiguousQuotedList?_names_many (env : Env) (stem : String)
+    (hne : stem ≠ "") (hname : isVarName stem = true)
+    (h : (matchingNames env stem).length ≠ 1) :
+    ambiguousQuotedList? env ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names stem.toUTF8 .at)]]⟩ =
+      true := by
+  simp [ambiguousQuotedList?, ambiguousQuotedListParts?, ambiguousQuotedListPart?,
+    fromUTF8?_toByteArray, hne, hname, h]
+
+/-- A quoted `${!name[@]}` on an unset variable is ambiguous: it
+expands to no fields, so no path is planned. -/
+theorem ambiguousQuotedList?_indices_unset (env : Env) (name : String)
+    (hname : isVarName name = true) (h : Env.lookup env name = none) :
+    ambiguousQuotedList? env ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.indices name.toUTF8 .at)]]⟩ =
+      true := by
+  simp [ambiguousQuotedList?, ambiguousQuotedListParts?, ambiguousQuotedListPart?,
+    fromUTF8?_toByteArray, hname, h]
+
+/-- A quoted `${!name[@]}` on a set variable is exactly one field:
+the single scalar index `0`, so the gate is clear. -/
+theorem ambiguousQuotedList?_indices_set (env : Env) (name : String)
+    (hname : isVarName name = true) (h : Env.lookup env name ≠ none) :
+    ambiguousQuotedList? env ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.indices name.toUTF8 .at)]]⟩ =
+      false := by
+  cases hlookup : Env.lookup env name with
+  | none => exact absurd hlookup h
+  | some v => simp [ambiguousQuotedList?, ambiguousQuotedListParts?, ambiguousQuotedListPart?,
+      fromUTF8?_toByteArray, hname, hlookup]
+
+/-- An ambiguous quoted name list never plans a file open. -/
+theorem planFile_ambiguous_none {env : Env} {dir : Direction} {source : FdSource}
+    {op : FileOp} {w : Word} (h : ambiguousQuotedList? env w = true) :
+    planFile env dir source op w = none := by
+  simp [planFile, operandPath?, h]
+
+/-- An ambiguous quoted name list never plans a `&>` open. -/
+theorem planBoth_ambiguous_none {env : Env} {append : Bool} {w : Word}
+    (h : ambiguousQuotedList? env w = true) :
+    planBoth env append w = none := by
+  simp [planBoth, operandPath?, h]
 
 /-- A dynamic `{varname}` source never plans. -/
 theorem planRedir_variable_source_none {env : Env} {op : FileOp} {w : Word} :

@@ -1176,6 +1176,72 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard (planRedirs [] ((firstRedirs "cmd {fd}>out").getD [])) == none
 #guard (planRedirs [] ((firstRedirs "cmd <<EOF\nbody\nEOF\n").getD [])) == none
 
+-- Quoted `${!prefix@}` name lists plan an open only for exactly one
+-- match. Zero or several matches are ambiguous: Bash reports an
+-- ambiguous redirect before opening anything, so the joined name is
+-- never opened. The `*` form joins to one field and is unaffected.
+#guard ambiguousQuotedList? [("F_a", "1"), ("F_b", "2")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ == true
+#guard ambiguousQuotedList? [("FOO", "1")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZZ".toUTF8 .at)]]⟩ == true
+#guard ambiguousQuotedList? []
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ == true
+#guard ambiguousQuotedList? [("F_a", "1"), ("F_b", "2")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .star)]]⟩ == false
+#guard ambiguousQuotedList? [("FOO", "1")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.indices "FOO".toUTF8 .at)]]⟩ == false
+#guard ambiguousQuotedList? []
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.indices "FOO".toUTF8 .at)]]⟩ == true
+#guard ambiguousQuotedList? [("FOO", "1")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.indices "FOO".toUTF8 .star)]]⟩ == false
+#guard ambiguousQuotedList? [("F_a", "1"), ("F_b", "2")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at), .literal "x".toUTF8]]⟩ == true
+-- Nested inside a default operand, the same count still rejects.
+#guard ambiguousQuotedList? [("F_a", "1"), ("F_b", "2")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.braced false (.variable "X".toUTF8 none)
+      (.defaulting .useDefault true [.parameter (.names "F_".toUTF8 .at)]))]]⟩ == true
+#guard operandPath? [("F_a", "1"), ("F_b", "2")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ == none
+#guard operandPath? [("F_a", "1")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ == some "F_a"
+#guard operandPath? [("FOO", "1")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZZ".toUTF8 .at)]]⟩ == none
+#guard operandPath? [("FOO", "1")]
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.indices "FOO".toUTF8 .at)]]⟩ == some "0"
+#guard operandPath? []
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.indices "FOO".toUTF8 .at)]]⟩ == none
+#guard planFile [("F_a", "1"), ("F_b", "2")] .input .implicitFd .read
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ == none
+#guard planFile [("F_a", "1")] .input .implicitFd .read
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ ==
+  some [.open "F_a" { access := .rdonly } [0]]
+#guard planFile [("F_a", "1"), ("F_b", "2")] .output .implicitFd .write
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ == none
+#guard planBoth [("F_a", "1"), ("F_b", "2")] false
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]]⟩ == none
+-- Parsed quoted operands: ambiguous lists plan no open, a single
+-- match plans the open of the matched name, and `*` joins to one.
+#guard (firstRedirs "cmd <\"${!F_@}\"").map (planRedirs [("F_a", "1"), ("F_b", "2")] ·)
+    == some none
+#guard (firstRedirs "cmd <\"${!F_@}\"").map (planRedirs [("F_a", "1")] ·)
+    == some (some [.open "F_a" { access := .rdonly } [0]])
+#guard (firstRedirs "cmd <\"${!F_@}\"").map (planRedirs [("FOO", "1")] ·) == some none
+#guard (firstRedirs "cmd <\"${!F_*}\"").map (planRedirs [("F_a", "1"), ("F_b", "2")] ·)
+    == some (some [.open "F_a F_b" { access := .rdonly } [0]])
+#guard (firstRedirs "cmd <\"${!F_*}\"").map (planRedirs [("F_a", "1")] ·)
+    == some (some [.open "F_a" { access := .rdonly } [0]])
+#guard (firstRedirs "cmd >\"${!F_@}\"").map (planRedirs [("F_a", "1"), ("F_b", "2")] ·)
+    == some none
+#guard (firstRedirs "cmd >&\"${!F_@}\"").map (planRedirs [("F_a", "1"), ("F_b", "2")] ·)
+    == some none
+#guard (firstRedirs "cmd >&\"${!F_@}\"").map (planRedirs [("F_a", "1")] ·)
+    == some (some [.open "F_a" { access := .wronly, creat := true, trunc := true } [1, 2]])
+#guard (firstRedirs "cmd <\"${!FOO[@]}\"").map (planRedirs [("FOO", "1")] ·)
+    == some (some [.open "0" { access := .rdonly } [0]])
+#guard (firstRedirs "cmd <\"${!FOO[@]}\"").map (planRedirs [] ·) == some none
+#guard (firstRedirs "cmd <\"${!FOO[*]}\"").map (planRedirs [] ·)
+    == some (some [.open "" { access := .rdonly } [0]])
+
 -- Execution: `>out` installs the opened file on descriptor 1, and
 -- writing through 1 writes the file; `2>&1` afterwards shares that
 -- description, so both write the same offset.

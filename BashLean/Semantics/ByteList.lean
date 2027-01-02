@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Brace
 
 /-!
 # Byte-array contents as lists
@@ -114,5 +115,19 @@ theorem staticWord?_names_multibyte_sep :
     staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")]
         ⟨⟨0, 0⟩, [.parameter (.names "ZZ".toUTF8 .star)]⟩ =
       some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
-  simp only [staticWord?, expandParts, expandPart, expandNames_star_multibyte_sep, List.append_nil]
+  have h : expandPartsWords (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+      (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps)
+      [.parameter (.names "ZZ".toUTF8 .star)] =
+      some [("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList)] := by
+    unfold expandPartsWords
+    rw [show listMeasure [.parameter (.names "ZZ".toUTF8 .star)] = 1 from by simp [listMeasure, partMeasure]]
+    unfold expandPartsWordsAux
+    simp only [expandPartWords]
+    rw [show expandPartsWordsAux (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+        (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps) 1 [] = some [[]] from rfl]
+    simp only [expandPart, expandNames_star_multibyte_sep, List.isEmpty_cons, Bool.false_or,
+      List.flatMap_cons, List.flatMap_nil, List.map_cons, List.map_nil, List.cons_append,
+      List.nil_append, List.append_nil, Bool.false_eq_true, if_false]
+  unfold staticWord? staticWords?
+  rw [h]
 
