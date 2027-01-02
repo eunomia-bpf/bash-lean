@@ -9,6 +9,7 @@ abbrev ReadList := List String → Bool → P CommandList
 inductive Mode where
   | normal | hereString | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | defaultWord
   | quotedDefault | delimiter | regex | testPattern | pattern | bracket | brace | casePattern
+  | conditional
   deriving BEq
 
 abbrev ReadParts := Mode → String → P Parts
@@ -269,6 +270,7 @@ def Mode.globEnabled (m : Mode) (ctx : ParseCtx) : Bool :=
   match m with
   | .pattern | .testPattern | .casePattern => true
   | .normal | .hereString | .operand | .defaultWord | .brace => ctx.extglob
+  | .conditional => false
   | _ => false
 
 /-- A plus may be part of a tilde prefix or begin an extended pattern.
@@ -384,7 +386,7 @@ def braceParts (read : ReadParts) : P Parts := do
 
 def stopWord (s : Cursor) (m : Mode) (stops : String) (depth : Nat) : Bool :=
   s.done || (depth == 0 && stops.contains s.char) ||
-    ((m == .normal || m == .testPattern || m == .brace || m == .delimiter || m == .bracket) &&
+    ((m == .normal || m == .testPattern || m == .conditional || m == .brace || m == .delimiter || m == .bracket) &&
       boundary s && !s.processStart) ||
     (m == .regex && depth == 0 && (blank s.char || "\n)".contains s.char))
 
@@ -490,6 +492,11 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool)
   if m.globEnabled s.ctx then
     if let some op := globStart? s then
       return some (← extglob read op stops)
+  -- Inside `[[ ... ]]` a value operand is not a pattern: `*`, `?` and
+  -- `[` stay literal bytes, as brace syntax already does in this mode.
+  if m == .conditional && (c == '*' || c == '?' || c == '[') then
+    advance
+    return some (.escaped c.toNat.toUInt8)
   if c == '*' then advance; return some .star
   if c == '?' then advance; return some .question
   if c == '[' then

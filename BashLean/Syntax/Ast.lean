@@ -185,6 +185,11 @@ def WordPartF.isSequence {cmd : Type} : WordPartF cmd → Bool
   | .sequence _ _ _ => true
   | _ => false
 
+/-- Whether a word part is a brace alternative set such as `{a,b}`. -/
+def WordPartF.isAlternatives {cmd : Type} : WordPartF cmd → Bool
+  | .alternatives _ _ _ => true
+  | _ => false
+
 /-! ## Assignments and redirections -/
 
 inductive AssignOp where

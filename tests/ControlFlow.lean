@@ -559,3 +559,31 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard (runSrc "X=5; [[ (X++ -eq 5) ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "6")
 #guard (runSrc "[[ $'1\r+2' -eq 0 ]]").map (fun p => flowStatus p.1) == some 1
 #guard (runSrc "[[ 0 -eq $'1\r+2' ]]").map (fun p => flowStatus p.1) == some 1
+
+-- Brace syntax stays literal in `[[ ... ]]` value operands (GNU Bash 5.2):
+-- no alternative or sequence expansion on either side of a comparison,
+-- including unary operands and numeric comparisons, where the literal
+-- text fails arithmetic as Bash reports.
+#guard statusOf "[[ {a,b} = \"{a,b}\" ]]" == some 0
+#guard statusOf "[[ {a,b} == \"{a,b}\" ]]" == some 0
+#guard statusOf "[[ {a,b} != \"{a,b}\" ]]" == some 1
+#guard statusOf "[[ \"{a,b}\" = {a,b} ]]" == some 0
+#guard statusOf "[[ a = {a,b} ]]" == some 1
+#guard statusOf "[[ {a,b} = {a,b} ]]" == some 0
+#guard statusOf "[[ {1..1} = \"{1..1}\" ]]" == some 0
+#guard statusOf "[[ {1..1} = 1 ]]" == some 1
+#guard statusOf "[[ {1..1} -eq 1 ]]" == some 1
+#guard statusOf "[[ -n {a,b} ]]" == some 0
+#guard statusOf "[[ -z {a,b} ]]" == some 1
+#guard statusOf "[[ {a,b} ]]" == some 0
+#guard statusOf "[[ {a,b} > a ]]" == some 0
+#guard statusOf "[[ {a,b} < a ]]" == some 1
+-- Glob punctuation is literal in value operands too, and the pattern
+-- side keeps its meaning: `*` as a pattern matches the literal `*`.
+#guard statusOf "[[ a*b = \"a*b\" ]]" == some 0
+#guard statusOf "[[ * = \"*\" ]]" == some 0
+#guard statusOf "[[ ? = \"?\" ]]" == some 0
+#guard statusOf "[[ [a] = \"[a]\" ]]" == some 0
+#guard statusOf "[[ x = * ]]" == some 0
+-- A brace-free conditional operand still evaluates normally.
+#guard statusOf "[[ p1 = p1 ]]" == some 0
