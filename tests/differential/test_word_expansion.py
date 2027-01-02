@@ -100,10 +100,33 @@ PATTERN_CASES = [
 
 
 def bash_pattern(value, expr):
+    return bash_pattern_env({"X": value}, expr)
+
+
+def bash_pattern_env(env, expr):
+    assignments = "\n".join(f"{k}={v!r}" for k, v in env.items())
     proc = subprocess.run(
         ["bash", "--noprofile", "--norc", "-c",
-         f"X={value!r}\nprintf '%s' \"{expr}\"\n"],
+         f"{assignments}\nprintf '%s' \"{expr}\"\n"],
         capture_output=True, text=True, check=True)
+    return proc.stdout
+
+
+def bash_pattern_file(env, expr):
+    # A script file keeps bare quotes inside ``${...}`` intact: the
+    # ``-c`` harness above would turn them into escaped-quote parts.
+    import tempfile
+    assignments = "\n".join(f"{k}={v!r}" for k, v in env.items())
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".sh", delete=False) as f:
+        f.write(f"{assignments}\nprintf '%s' \"{expr}\"\n")
+        path = f.name
+    try:
+        proc = subprocess.run(
+            ["bash", "--noprofile", "--norc", path],
+            capture_output=True, text=True, check=True)
+    finally:
+        os.unlink(path)
     return proc.stdout
 
 
@@ -119,19 +142,34 @@ class WordExpansionPatterns(unittest.TestCase):
         # boundary, not a value difference.
         self.assertEqual(bash_pattern("hello", "${X#*}"), "hello")
 
-    def test_ampersand_replacement_is_not_static(self):
-        # Bash 5.2 replaces an unquoted ``&`` with the matched text.
+    def test_ampersand_replacement_uses_matched_text(self):
+        # An unquoted ``&`` in the replacement stands for the matched
+        # text; escaped and quoted ``&`` stay literal. These are the
+        # values the Lean ``#guard`` suite asserts for the same words.
         self.assertEqual(bash_pattern("hello", "${X/h/&&}"), "hhello")
+        self.assertEqual(bash_pattern("hello", "${X/h/x&y}"), "xhyello")
+        self.assertEqual(bash_pattern("hello", r"${X/h/\&}"), "&ello")
+        self.assertEqual(bash_pattern("hello", "${X/h/'&'}"), "&ello")
+        self.assertEqual(bash_pattern_file({"X": "hello"}, '${X/h/"&"}'), "&ello")
 
-    def test_quoted_and_empty_patterns_are_not_static(self):
-        # Quoted pattern pieces keep their quotes in Bash and match the
-        # quote bytes, and empty patterns match everywhere; both are
-        # rejected by the Lean fragment rather than approximated.
-        # The backslashes keep the quotes inside the pattern in the
-        # double-quoted printf argument, as in the Lean guards.
-        self.assertEqual(bash_pattern("hello", r'${X#\"h\"}'), "hello")
-        self.assertEqual(bash_pattern("hello", r'${X#\"\"}'), "hello")
-        self.assertEqual(bash_pattern("hello", r'${X/\\l/L}'), "hello")
+    def test_quoted_escaped_and_expansion_operands_are_literal(self):
+        # Quoted and escaped pattern pieces compile to literal bytes,
+        # and unquoted expansions contribute their bytes when they are
+        # not glob syntax. These are the values the Lean ``#guard``
+        # suite asserts for the same words.
+        self.assertEqual(bash_pattern_file({"X": "hello"}, '${X#"h"}'), "ello")
+        self.assertEqual(bash_pattern("hello", "${X#'h'}"), "ello")
+        self.assertEqual(bash_pattern("hello", r"${X#\h}"), "ello")
+        self.assertEqual(bash_pattern_file({"X": "hello"}, '${X#"he"}'), "llo")
+        self.assertEqual(bash_pattern_env({"X": "hello", "P": "he"}, "${X#$P}"), "llo")
+        self.assertEqual(bash_pattern_env({"X": "hello", "P": "h*"}, "${X#\"$P\"}"), "hello")
+        self.assertEqual(bash_pattern_env({"X": "hello", "P": "lo"}, "${X%$P}"), "hel")
+        self.assertEqual(bash_pattern("hello", r"${X/\l/L}"), "heLlo")
+        self.assertEqual(bash_pattern_env({"X": "hello", "P": "Z"}, "${X/h/$P}"), "Zello")
+        self.assertEqual(bash_pattern_env({"X": "hello", "P": "Z"}, "${X/h/\"$P\"}"), "Zello")
+        # An empty double-quoted pattern still compiles to nothing and
+        # matches nothing, as in the Lean guards.
+        self.assertEqual(bash_pattern("hello", r'${X//\"\"/X}'), "hello")
 
 
 # (environment assignments, expression, expected expansion)

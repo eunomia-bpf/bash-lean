@@ -11,6 +11,7 @@ import BashLean.OS.PipeInstall
 import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
+import BashLean.Semantics.ReplChunk
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.Substring

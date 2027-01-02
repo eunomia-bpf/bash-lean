@@ -228,13 +228,13 @@ theorem expandReplace_unset {env : Env} {n : String} {mode : ReplaceMode}
     expandReplace env (.variable n.toUTF8 none) mode pattern replacement = some [] := by
   simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
-/-- A set variable with a statically literal pattern expands under removal. -/
-theorem expandRemove_of_literal {env : Env} {n v : String}
+/-- A set variable with a pattern that compiles to a nonempty literal byte
+string expands under removal. -/
+theorem expandRemove_of_compiled {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
-    (hl : pat ≠ [] ∧ literalBytesOk pat = true)
-    (hparts : literalPartsOk pattern = true) :
+    (hp : compilePatternBytes env pattern = some pat)
+    (hne : pat ≠ []) :
     expandRemove env (.variable n.toUTF8 none) side longest pattern =
       some (match side with
         | .start => removePrefix pat v.toUTF8.toList
@@ -242,67 +242,70 @@ theorem expandRemove_of_literal {env : Env} {n v : String}
   have hempty : pat.isEmpty = false := by
     cases he : pat.isEmpty with
     | false => rfl
-    | true => rw [List.isEmpty_iff] at he; exact absurd he hl.1
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts] <;> rfl
+    | true => rw [List.isEmpty_iff] at he; exact absurd he hne
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hempty] <;> rfl
 
-/-- A set variable with a statically literal pattern and replacement expands
-under replacement. -/
-theorem expandReplace_of_literal {env : Env} {n v : String}
-    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
-    {pat : List UInt8} (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
-    (hl : pat ≠ [] ∧ literalBytesOk pat = true)
-    (hparts : literalPartsOk pattern = true)
-    (hr : ∀ replParts, replacement = some replParts →
-      ∃ repl, expandParts env replParts = some repl ∧ replacementBytesOk repl = true ∧
-        literalPartsOk replParts = true) :
-    (∃ repl, expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
-      some (replaceMode mode pat repl v.toUTF8.toList)) ∨
-      (replacement = none ∧ expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
-        some (replaceMode mode pat [] v.toUTF8.toList)) := by
+/-- A set variable with a nonempty compiled pattern and no replacement
+deletes the matched bytes under replacement. -/
+theorem expandReplace_of_compiled_none {env : Env} {n v : String}
+    {mode : ReplaceMode} {pattern : List WordPart} {pat : List UInt8}
+    (h : Env.lookup env n = some v)
+    (hp : compilePatternBytes env pattern = some pat)
+    (hne : pat ≠ []) :
+    expandReplace env (.variable n.toUTF8 none) mode pattern none =
+      some (replaceModeC mode pat [] v.toUTF8.toList) := by
   have hempty : pat.isEmpty = false := by
     cases he : pat.isEmpty with
     | false => rfl
-    | true => rw [List.isEmpty_iff] at he; exact absurd he hl.1
-  cases replacement with
-  | none => exact Or.inr ⟨rfl, by simp [expandReplace, lookupVar, varName?,
-      fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts]⟩
-  | some replParts =>
-    obtain ⟨repl, hre, hok, hparts'⟩ := hr replParts rfl
-    exact Or.inl ⟨repl, by simp [expandReplace, lookupVar, varName?,
-      fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts, hre, hok, hparts']⟩
+    | true => rw [List.isEmpty_iff] at he; exact absurd he hne
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hempty]
 
-/-- A glob metacharacter in the pattern rejects removal. -/
-theorem expandRemove_glob_none {env : Env} {n v : String}
-    {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
+/-- A set variable with a nonempty compiled pattern and a compiled
+replacement expands under replacement. -/
+theorem expandReplace_of_compiled_some {env : Env} {n v : String}
+    {mode : ReplaceMode} {pattern replParts : List WordPart}
+    {pat : List UInt8} {chunks : List ReplChunk}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
-    (hbad : literalBytesOk pat = false) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
+    (hp : compilePatternBytes env pattern = some pat)
+    (hne : pat ≠ [])
+    (hr : compileReplacement env replParts = some chunks) :
+    expandReplace env (.variable n.toUTF8 none) mode pattern (some replParts) =
+      some (replaceModeC mode pat chunks v.toUTF8.toList) := by
+  have hempty : pat.isEmpty = false := by
+    cases he : pat.isEmpty with
+    | false => rfl
+    | true => rw [List.isEmpty_iff] at he; exact absurd he hne
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hempty, hr]
 
-/-- A glob metacharacter in the pattern rejects replacement. -/
-theorem expandReplace_glob_none {env : Env} {n v : String}
-    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
-    {pat : List UInt8} (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
-    (hbad : literalBytesOk pat = false) :
-    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
-
-/-- An empty pattern rejects removal. -/
-theorem expandRemove_empty_none {env : Env} {n v : String}
+/-- A pattern that does not compile to literal bytes rejects removal. -/
+theorem expandRemove_none {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
+    (hp : compilePatternBytes env pattern = none) :
     expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
   simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
 
-/-- An empty pattern rejects replacement. -/
+/-- A pattern that does not compile to literal bytes rejects replacement. -/
+theorem expandReplace_none {env : Env} {n v : String}
+    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
+    (h : Env.lookup env n = some v)
+    (hp : compilePatternBytes env pattern = none) :
+    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
+
+/-- An empty compiled pattern rejects removal. -/
+theorem expandRemove_empty_none {env : Env} {n v : String}
+    {side : Side} {longest : Bool} {pattern : List WordPart}
+    (h : Env.lookup env n = some v)
+    (hp : compilePatternBytes env pattern = some []) :
+    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
+
+/-- An empty compiled pattern rejects replacement. -/
 theorem expandReplace_empty_none {env : Env} {n v : String}
     {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
+    (hp : compilePatternBytes env pattern = some []) :
     expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
   simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
 
@@ -360,14 +363,17 @@ theorem expandIndirect_remove {env : Env} {n target v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
-    (hp : expandParts env pattern = some pat) (hne : pat ≠ [])
-    (hlit : literalBytesOk pat = true) (hparts : literalPartsOk pattern = true) :
+    (hp : compilePatternBytes env pattern = some pat) (hne : pat ≠ []) :
     expandIndirect env (.variable n.toUTF8 none) (.remove side longest pattern) =
       some (match side with
         | .start => removePrefix pat v.toUTF8.toList
         | .finish => removeSuffix pat v.toUTF8.toList) := by
+  have hempty : pat.isEmpty = false := by
+    cases he : pat.isEmpty with
+    | false => rfl
+    | true => rw [List.isEmpty_iff] at he; exact absurd he hne
   simp [expandIndirect, resolveIndirect, expandRemove, lookupVar, varName?, h, hname,
-    fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts] <;> rfl
+    fromUTF8?_toByteArray, hv, hp, hempty] <;> rfl
 
 /-- Deduplication keeps exactly the members of the input list. -/
 theorem dedupNamesAux_mem {l seen : List String} {n : String} :
@@ -541,18 +547,132 @@ theorem expandNames_invalid_utf8 (env : Env) :
 
 /-- Replacement applies to the resolved value. -/
 theorem expandIndirect_replace {env : Env} {n target v : String}
-    {mode : ReplaceMode} {pattern replParts : List WordPart} {pat repl : List UInt8}
+    {mode : ReplaceMode} {pattern replParts : List WordPart} {pat : List UInt8}
+    {chunks : List ReplChunk}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
-    (hp : expandParts env pattern = some pat) (hne : pat ≠ [])
-    (hlit : literalBytesOk pat = true) (hparts : literalPartsOk pattern = true)
-    (hrp : expandParts env replParts = some repl)
-    (hrlit : replacementBytesOk repl = true) (hrparts : literalPartsOk replParts = true) :
+    (hp : compilePatternBytes env pattern = some pat) (hne : pat ≠ [])
+    (hr : compileReplacement env replParts = some chunks) :
     expandIndirect env (.variable n.toUTF8 none)
         (.replace mode pattern (some replParts)) =
-      some (replaceMode mode pat repl v.toUTF8.toList) := by
+      some (replaceModeC mode pat chunks v.toUTF8.toList) := by
+  have hempty : pat.isEmpty = false := by
+    cases he : pat.isEmpty with
+    | false => rfl
+    | true => rw [List.isEmpty_iff] at he; exact absurd he hne
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
-    fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
+    fromUTF8?_toByteArray, hv, hp, hempty, hr]
+
+/-- A match at the head renders the compiled replacement against the matched
+bytes and recurses past the pattern. -/
+theorem replaceFirstC_of_hasPrefix {pat : List UInt8} {chunks : List ReplChunk}
+    {value : List UInt8} (hne : pat ≠ []) (h : hasPrefix pat value = true) :
+    replaceFirstC pat chunks value = renderRepl chunks (List.take pat.length value) ++
+      (List.drop pat.length value) := by
+  cases value with
+  | nil =>
+    have hpat : pat = [] := by
+      cases pat with
+      | nil => rfl
+      | cons _ _ => simp [hasPrefix] at h
+    exact absurd hpat hne
+  | cons b bs =>
+    simp only [replaceFirstC, h]
+    cases pat with
+    | nil => simp at hne
+    | cons _ _ => simp [List.take_cons, List.drop_cons, List.drop]
+
+/-- An empty pattern is the identity for `replaceAllC`. -/
+theorem replaceAllC_empty (chunks : List ReplChunk) (value : List UInt8) :
+    replaceAllC [] chunks value = value := by
+  simp [replaceAllC]
+
+/-- A match at the head consumes the pattern and recurses. -/
+theorem replaceAllC_of_hasPrefix {pat : List UInt8} {chunks : List ReplChunk}
+    {b : UInt8} {bs : List UInt8}
+    (hne : pat ≠ []) (h : hasPrefix pat (b :: bs) = true) :
+    replaceAllC pat chunks (b :: bs) =
+      renderRepl chunks (List.take pat.length (b :: bs)) ++
+        replaceAllC pat chunks (List.drop (pat.length - 1) bs) := by
+  cases pat with
+  | nil => exact absurd rfl hne
+  | cons _ _ => simp [replaceAllC, h]
+
+/-- A non-match at the head recurses on the tail. -/
+theorem replaceAllC_of_not_hasPrefix {pat : List UInt8} {chunks : List ReplChunk}
+    {b : UInt8} {bs : List UInt8}
+    (hne : pat ≠ []) (h : hasPrefix pat (b :: bs) = false) :
+    replaceAllC pat chunks (b :: bs) = b :: replaceAllC pat chunks bs := by
+  cases pat with
+  | nil => exact absurd rfl hne
+  | cons _ _ => simp [replaceAllC, h]
+
+/-- A single literal chunk renders as the byte replacement under first
+replacement. -/
+theorem replaceFirstC_bytes {pat repl value : List UInt8} :
+    replaceFirstC pat [.bytes repl] value = replaceFirst pat repl value := by
+  induction value generalizing pat with
+  | nil => rfl
+  | cons b bs ih =>
+    cases pat with
+    | nil => simp [replaceFirstC, replaceFirst, hasPrefix, renderRepl]
+    | cons p ps =>
+      by_cases h : hasPrefix (p :: ps) (b :: bs)
+      · simp [replaceFirstC, replaceFirst, h, renderRepl]
+      · simp only [replaceFirstC, replaceFirst, h, Bool.false_eq_true, ↓reduceIte]
+        rw [ih]
+
+/-- A single literal chunk renders as the byte replacement under all
+replacement, by induction on a fuel bound for the value length. -/
+theorem replaceAllC_bytes_aux {pat repl : List UInt8} :
+    ∀ (fuel : Nat) (value : List UInt8), value.length ≤ fuel →
+      replaceAllC pat [.bytes repl] value = replaceAll pat repl value := by
+  intro fuel
+  induction fuel with
+  | zero =>
+      intro value hlen
+      have hval : value = [] := by
+        cases value with
+        | nil => rfl
+        | cons _ _ => simp at hlen
+      subst hval; cases pat <;> simp [replaceAllC, replaceAll]
+  | succ fuel ih =>
+    intro value hlen
+    cases value with
+    | nil => cases pat <;> simp [replaceAllC, replaceAll]
+    | cons b bs =>
+      cases pat with
+      | nil => simp [replaceAllC, replaceAll]
+      | cons p ps =>
+        by_cases h : hasPrefix (p :: ps) (b :: bs) = true
+        · rw [replaceAllC_of_hasPrefix (by simp) h, replaceAll_of_hasPrefix (by simp) h]
+          have hrender : renderRepl [ReplChunk.bytes repl]
+              (List.take (p :: ps).length (b :: bs)) = repl := by simp [renderRepl]
+          rw [hrender]
+          congr 1
+          apply ih
+          rw [List.length_drop]
+          simp only [List.length_cons] at *
+          omega
+        · have h' : hasPrefix (p :: ps) (b :: bs) = false := by cases hpb : hasPrefix (p :: ps) (b :: bs) <;> simp_all
+          rw [replaceAllC_of_not_hasPrefix (by simp) h', replaceAll_of_not_hasPrefix (by simp) h']
+          congr 1
+          apply ih
+          simp only [List.length_cons] at *
+          omega
+
+theorem replaceAllC_bytes {pat repl value : List UInt8} :
+    replaceAllC pat [.bytes repl] value = replaceAll pat repl value :=
+  replaceAllC_bytes_aux value.length value (Nat.le_refl _)
+
+/-- A single literal chunk renders as the byte replacement in every mode. -/
+theorem replaceModeC_bytes {mode : ReplaceMode} {pat repl value : List UInt8} :
+    replaceModeC mode pat [.bytes repl] value = replaceMode mode pat repl value := by
+  cases mode with
+  | first => exact replaceFirstC_bytes
+  | all => exact replaceAllC_bytes
+  | anchored side =>
+    cases side <;> simp [replaceModeC, replaceMode, renderRepl]
 
 /-- Substring with no length applies to the resolved value. -/
 theorem expandIndirect_substring_none {env : Env} {n target v : String}
