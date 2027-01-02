@@ -239,3 +239,34 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=5; [[ $X -ge 6 ]]" == some 1
 #guard statusOf "X=hello; [[ $X < \"i\" ]]" == some 0
 #guard statusOf "X=hello; [[ $X > \"i\" ]]" == some 1
+
+-- `[[ ]]` numeric comparisons: an arithmetic error in either
+-- operand makes the comparison false (status 1), as in Bash, and
+-- does not read as 0. Side effects of operands that evaluate
+-- successfully persist in the environment.
+#guard statusOf "[[ 08 -eq 8 ]]" == some 1
+#guard statusOf "[[ 08 -eq 0 ]]" == some 1
+#guard statusOf "[[ 09 -eq 9 ]]" == some 1
+#guard statusOf "[[ 1 -lt 1/0 ]]" == some 1
+#guard statusOf "[[ 1/0 -eq 0 ]]" == some 1
+#guard statusOf "[[ 1 -lt 1.0 ]]" == some 1
+#guard statusOf "[[ 2#2 -eq 2 ]]" == some 1
+#guard statusOf "[[ 1 -lt 08 ]]" == some 1
+#guard statusOf "[[ 08 -eq 8 || 1 -eq 1 ]]" == some 0
+#guard statusOf "[[ 1 -eq 1 || 08 -eq 8 ]]" == some 0
+#guard statusOf "[[ 08 -eq 8 && 1 -eq 1 ]]" == some 1
+#guard statusOf "[[ ! 08 -eq 8 ]]" == some 0
+#guard statusOf "X=1; [[ X++ -eq 1 ]]" == some 0
+#guard (runSrc "X=1; [[ X++ -eq 1 ]]").map (fun p => p.2.2) == some [("X", "2")]
+#guard (runSrc "X=1; [[ X++ -eq 1 ]] ; [[ X -eq 2 ]]").map (fun p => flowStatus p.1) == some 0
+#guard (runSrc "X=1; [[ X++ -eq 08 ]]").map (fun p => p.2.2) == some [("X", "2")]
+#guard (runSrc "X=1; [[ 08 -eq X++ ]]").map (fun p => p.2.2) == some [("X", "1")]
+#guard (runSrc "X=1; [[ X++ -eq 1 && X++ -eq 2 ]]").map (fun p => p.2.2) == some [("X", "3")]
+#guard (runSrc "X=1; [[ X++ -eq 1 && X -eq 2 ]]").map (fun p => p.2.2) == some [("X", "2")]
+#guard (runSrc "X=1; [[ 1 -eq 1 || X++ -eq 1 ]]").map (fun p => p.2.2) == some [("X", "1")]
+#guard (runSrc "X=1; [[ X++ -eq 1 || X++ -eq 2 ]]").map (fun p => p.2.2) == some [("X", "2")]
+#guard (runSrc "X=1; [[ ! X++ -eq 1 ]]").map (fun p => p.2.2) == some [("X", "2")]
+#guard (runSrc "[[ X=5 -eq 5 ]]").map (fun p => p.2.2) == some [("X", "5")]
+#guard statusOf "[[ X=5 -eq 5 ]]" == some 0
+#guard statusOf "X=5; [[ X++ -eq 6 ]]" == some 1
+#guard (runSrc "X=5; [[ X++ -eq 6 ]]").map (fun p => p.2.2) == some [("X", "6")]
