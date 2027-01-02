@@ -1,5 +1,6 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
+import BashLean.Semantics.Brace
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
 
@@ -25,9 +26,12 @@ slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
-variables (ASCII values only; see `expandTransform`). Every other
-construct — command or process substitution, arithmetic, globs, tilde,
-brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
+variables (ASCII values only; see `expandTransform`), and brace
+expansion `{a,b,…}` alternatives and `{x..y[..step]}` integer and
+single-letter sequences (see `BashLean.Semantics.Brace`): the whole
+word expands to a list of words, and `staticWord?` returns a result
+only when the list has exactly one word. Every other construct —
+command or process substitution, arithmetic, globs, tilde, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
 `${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
@@ -777,9 +781,14 @@ end
 /-- Expand a statically determined word to bytes, or `none` when any part
 is dynamic. Quote removal is exact: quotes are consumed by the case
 analysis, backslash escapes keep the escaped byte, and `literal` payloads
-are already post-parse. -/
+are already post-parse. Brace expansion is a whole-word operation:
+`expandWordList?` generates the words Bash would produce, and this keeps
+the single result only when the word expands to exactly one word, so a
+multi-word result rejects. -/
 def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
-  expandParts env w.parts
+  match expandWordList? (expandPart env) w.parts with
+  | some [v] => some v
+  | _ => none
 
 /-- The same expansion decoded as a UTF-8 string, or `none` when the word
 is dynamic or its expansion is not valid UTF-8. -/

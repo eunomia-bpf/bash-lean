@@ -1,5 +1,6 @@
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.BraceProofs
 
 /-!
 # Heredoc and here-string bodies
@@ -118,10 +119,13 @@ theorem hereBodyBytes_glob_none (env : Env) :
       none := by
   simp [hereBodyBytes, whenQuotedOk, expandParts, expandPart]
 
-/-- The ordinary static expansion, when available, is sufficient.
-In particular there is no extra premise about unquoted parameters. -/
+/-- The sequential static expansion, when available for a brace-free
+word, is sufficient. In particular there is no extra premise about
+unquoted parameters. Brace parts stay data in a here-string, so the
+premise is `expandParts`, not `staticWord?`. -/
 theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
-    (h : staticWord? env w = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
+    (h : expandParts env w.parts = some bs) (hf : w.parts.all braceFree = true) :
+    hereStringBytes env w = some (bs ++ [10]) := by
   suffices ∀ ps : List WordPart, ∀ v, expandParts env ps = some v →
       expandParts env (ps.flatMap (hereStringPart env)) = some v by
     rw [hereStringBytes, this w.parts bs h, Option.map_some]
@@ -214,20 +218,20 @@ theorem hereStringBytes_quote_bare (env : Env) (s t : Span)
 theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =
       some (s.toUTF8.toList ++ [10]) := by
-  apply hereStringBytes_of_static
-  exact staticWord?_literal env s.toUTF8
+  refine hereStringBytes_of_static ?_ rfl
+  simp [expandParts, expandPart]
 
 /-- An unquoted scalar contributes its entire value. A missing variable
 contributes no bytes, so the final newline is still present. -/
 theorem hereStringBytes_bare (env : Env) (name : String) (s : Span) :
     hereStringBytes env ⟨s, [.parameter (.bare (.variable name.toUTF8 none))]⟩ =
       some (((Env.lookup env name).getD "").toUTF8.toList ++ [10]) := by
-  apply hereStringBytes_of_static
+  refine hereStringBytes_of_static ?_ rfl
   have decode : String.fromUTF8? name.toByteArray = some name := by
     rw [String.fromUTF8?, dite_eq_left name.isValidUTF8]
     rfl
   cases h : Env.lookup env name <;>
-    simp [staticWord?, expandParts, expandPart, expandParam, decode, h]
+    simp [expandParts, expandPart, expandParam, decode, h]
 
 theorem hereStringBytes_quotedParam (val : String) :
     hereStringBytes [("X", val)]

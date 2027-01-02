@@ -55,6 +55,37 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
+-- Brace expansion: a whole word expands to exactly one word only for a
+-- single alternative or a single-element sequence; multi-word results
+-- and dynamic arms reject.
+#guard staticWord? [] ⟨⟨0, 0⟩, [.alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] []]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.sequence "1".toUTF8 "3".toUTF8 none]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.sequence "1".toUTF8 "1".toUTF8 none]⟩ == some "1".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.sequence "a".toUTF8 "a".toUTF8 none]⟩ == some "a".toUTF8.toList
+#guard expandWordList? (expandPart []) [.alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] []]
+    == some ["a".toUTF8.toList, "b".toUTF8.toList]
+#guard expandWordList? (expandPart []) [.sequence "01".toUTF8 "3".toUTF8 none]
+    == some ["01".toUTF8.toList, "02".toUTF8.toList, "03".toUTF8.toList]
+#guard expandWordList? (expandPart []) [.sequence "3".toUTF8 "1".toUTF8 none]
+    == some ["3".toUTF8.toList, "2".toUTF8.toList, "1".toUTF8.toList]
+#guard expandWordList? (expandPart []) [.sequence "e".toUTF8 "a".toUTF8 (some "2".toUTF8)]
+    == some ["e".toUTF8.toList, "c".toUTF8.toList, "a".toUTF8.toList]
+#guard expandWordList? (expandPart []) [.sequence "1".toUTF8 "5".toUTF8 (some "-2".toUTF8)]
+    == some ["1".toUTF8.toList, "3".toUTF8.toList, "5".toUTF8.toList]
+#guard expandWordList? (expandPart []) [.sequence "1".toUTF8 "z".toUTF8 none] == none
+#guard expandWordList? (expandPart []) [.sequence "1".toUTF8 "100000000".toUTF8 none] == none
+#guard expandWordList? (expandPart [])
+    [.literal "pre".toUTF8, .alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] [],
+     .literal "post".toUTF8]
+    == some ["pre".toUTF8.toList ++ "a".toUTF8.toList ++ "post".toUTF8.toList,
+             "pre".toUTF8.toList ++ "b".toUTF8.toList ++ "post".toUTF8.toList]
+#guard expandWordList? (expandPart [])
+    [.alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] [],
+     .alternatives [.literal "c".toUTF8] [.literal "d".toUTF8] []]
+    == some ["a".toUTF8.toList ++ "c".toUTF8.toList, "a".toUTF8.toList ++ "d".toUTF8.toList,
+             "b".toUTF8.toList ++ "c".toUTF8.toList, "b".toUTF8.toList ++ "d".toUTF8.toList]
+#guard expandWordList? (expandPart []) [.sequence "1".toUTF8 "3".toUTF8 none]
+    == some ["1".toUTF8.toList, "2".toUTF8.toList, "3".toUTF8.toList]
 /-- A `${V…operand}` defaulting word. -/
 def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
