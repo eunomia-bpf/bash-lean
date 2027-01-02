@@ -172,6 +172,9 @@ inductive WordPartF (cmd : Type) where
   | question
   | bracket (parts : List (WordPartF cmd))
   | extglob (op : GlobOp) (patterns : OneOrMore (List (WordPartF cmd)))
+  /-- A substitution pattern ended before this group closed. Keep
+  the operator and its arms distinct from a literal byte sequence. -/
+  | unclosedExtglob (op : GlobOp) (patterns : OneOrMore (List (WordPartF cmd)))
 
 structure WordF (cmd : Type) where
   span : Span

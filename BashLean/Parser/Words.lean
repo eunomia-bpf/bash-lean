@@ -201,15 +201,136 @@ def globOp? : Char → Option GlobOp
   | '@' => some .exactlyOne | '!' => some .except
   | _ => none
 
-def extglob (read : ReadParts) (op : GlobOp) : P WordPart := do
-  advance 2
+/-- Recognize an extended pattern operator and its opening parenthesis
+in the logical word. The caller decides whether patterns are enabled. -/
+def globStart? (s : Cursor) : Option GlobOp :=
+  (globOp? s.char).filter fun _ => s.nextJoined.char == '('
+
+theorem globStart?_iff {s : Cursor} {op : GlobOp} :
+    globStart? s = some op ↔ globOp? s.char = some op ∧
+      ∃ t, Cursor.Joins s.inBackquote { s with pos := s.pos + 1 } t ∧ t.char = '(' := by
+  simp only [globStart?, Option.filter_eq_some_iff, beq_iff_eq]
+  apply and_congr_right
+  intro _
+  constructor
+  · intro h
+    exact ⟨s.nextJoined, s.joins_nextJoined, h⟩
+  · rintro ⟨t, steps, paren⟩
+    have eq : s.nextJoined = t := steps.skipJoins (by rw [paren]; decide)
+    rw [eq, paren]
+
+def extglobBody (read : ReadParts) (op : GlobOp) (stops : String) : P WordPart := do
   let first ← read .pattern "|)"
   let mut rest := #[]
   for _ in [:(← remaining)] do
     if !(← eat "|") then break
     rest := rest.push (← read .pattern "|)")
+  let c ← peek
+  if "/}]".contains c && stops.contains c then
+    return .unclosedExtglob op ⟨first, rest.toList⟩
   expect ")"
   return .extglob op ⟨first, rest.toList⟩
+
+def extglob (read : ReadParts) (op : GlobOp) (stops : String := "") : P WordPart := do
+  modify Cursor.nextJoined
+  advance
+  extglobBody read op stops
+
+/-- Even across an arbitrary run of joins, enter the pattern body
+just past the first logical parenthesis. All other state is intact. -/
+theorem extglob_run {s : Cursor} {op : GlobOp} (read : ReadParts)
+    (h : globStart? s = some op) (stops : String := "") :
+    ∃ t, Cursor.Joins s.inBackquote { s with pos := s.pos + 1 } t ∧ t.char = '(' ∧
+      s.pos + 2 ≤ t.pos + 1 ∧ t.pos + 1 ≤ s.src.size ∧
+      (extglob read op stops).run s = (extglobBody read op stops).run { s with pos := t.pos + 1 } := by
+  obtain ⟨_, t, steps, paren⟩ := globStart?_iff.mp h
+  have eq : s.nextJoined = t := steps.skipJoins (by rw [paren]; decide)
+  have lt := Cursor.pos_lt_of_char (s := t) (by rw [paren]; decide)
+  have frame : t = { s with pos := t.pos } := steps.frame.2
+  have src := congrArg Cursor.src frame
+  change t.src = s.src at src
+  refine ⟨t, steps, paren, Nat.succ_le_succ steps.frame.1, by rw [← src]; exact lt, ?_⟩
+  change (extglobBody read op stops).run { s.nextJoined with pos := s.nextJoined.pos + 1 } = _
+  rw [eq, frame]
+
+/-- Pattern arms and conditional pattern operands also accept extended
+patterns when the option is off. -/
+def Mode.globEnabled (m : Mode) (ctx : ParseCtx) : Bool :=
+  match m with
+  | .pattern | .testPattern => true
+  | .normal | .hereString | .operand | .defaultWord | .brace => ctx.extglob
+  | _ => false
+
+/-- A plus may be part of a tilde prefix or begin an extended pattern.
+Abandon the whole prefix when a pattern starts inside the proposed stem. -/
+private def tildeStem? (patterns : Bool) (s : Cursor) (stem : ByteArray) :
+    Option (ByteArray × Cursor) :=
+  if patterns && (globStart? s).isSome then none
+  else if _more : s.pos < s.src.size && (nameChar s.char || ".+-".contains s.char) then
+    tildeStem? patterns s.nextJoined (stem.push s.char.toNat.toUInt8)
+  else some (stem, s)
+termination_by s.src.size - s.pos
+decreasing_by
+  have step : s.pos + 1 ≤ s.nextJoined.pos := s.joins_nextJoined.frame.1
+  have src := congrArg Cursor.src s.joins_nextJoined.frame.2
+  change s.nextJoined.src = s.src at src
+  simp at _more
+  rw [src]
+  omega
+
+/-- The caller selects sites, including colons in here-strings. The
+end of a pattern arm is still inside the same here-string word. -/
+def tilde? (m : Mode) (stops : String) : P (Option WordPart) := do
+  let s ← get
+  let some (stem, t) := tildeStem? (m.globEnabled s.ctx) s.nextJoined ByteArray.empty
+    | return none
+  let wordEnd := match m with
+    | .operand | .defaultWord => stops.contains t.char
+    | .regex => t.done || blank t.char || "\n)".contains t.char
+    | .pattern => t.char == '}' && stops.contains '}'
+    | .brace => stops.contains t.char || (boundary t && !t.processStart)
+    | _ => boundary t && !t.processStart
+  if "/:".contains t.char || wordEnd then
+    set t
+    return some (.tilde stem)
+  return none
+
+/-- A sequence of possible tilde stem bytes, with continuations
+between logical bytes. The empty prefix covers a bare tilde. -/
+inductive TildePrefix : Cursor → Cursor → Prop where
+  | refl (s) : TildePrefix s s
+  | step {s t : Cursor} (byte : nameChar s.char || ".+-".contains s.char)
+      (tail : TildePrefix s.nextJoined t) : TildePrefix s t
+
+private theorem tildeStem?_before_glob {s t : Cursor} {op : GlobOp}
+    (prefixBytes : TildePrefix s t) (start : globStart? t = some op) (stem : ByteArray) :
+    tildeStem? true s stem = none := by
+  induction prefixBytes generalizing stem with
+  | refl =>
+    rw [tildeStem?]
+    simp [start]
+  | @step s t byte _ ih =>
+    have lt := Cursor.pos_lt_of_char (s := s) (by
+      intro h
+      rw [h] at byte
+      simp at byte
+      revert byte
+      decide)
+    rw [tildeStem?]
+    split
+    · rfl
+    · simp only [lt, decide_true, byte, Bool.and_self, ↓reduceDIte]
+      exact ih start _
+
+/-- A pattern after any candidate stem leaves the entire prefix
+unconsumed. Joins are allowed on either side of the operator. -/
+theorem tilde?_before_glob {m : Mode} {s t : Cursor} {op : GlobOp} (stops : String)
+    (enabled : m.globEnabled s.ctx = true) (prefixBytes : TildePrefix s.nextJoined t)
+    (start : globStart? t = some op) :
+    (tilde? m stops).run s = .ok (none, s) := by
+  simp only [tilde?, StateT.run_bind, StateT.run_get, pure_bind, enabled,
+    tildeStem?_before_glob prefixBytes start]
+  rfl
 
 private def sequence? (raw : ByteArray) : Option WordPart := do
   let str ← String.fromUTF8? raw
@@ -284,8 +405,8 @@ def escapedPart (m : Mode) : P WordPart := do
   return .escaped c.toNat.toUInt8
 
 /-- Return none for ordinary bytes, including unmatched pattern brackets. -/
-def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
-    P (Option WordPart) := do
+def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool)
+    (stops : String := "") : P (Option WordPart) := do
   let here := heredocMode m
   let rawStart ← position
   if here && (← get).inBackquote then unquoteHereByte
@@ -338,26 +459,13 @@ def part? (parse : ReadList) (read : ReadParts) (m : Mode) (first : Bool) :
     modify Cursor.nextJoined
     advance
     return some (.process (if c == '<' then .input else .output) (← nested parse false))
-  if first && c == '~' then
-    advance
-    let stem ← takeWhile fun b => nameChar b || ".+-".contains b
-    if boundary (← get) || "/:".contains (← peek) || (← peek) == '}' then
-      return some (.tilde stem)
-    set s
+  if first && c == '~' && m != .pattern then return ← tilde? m stops
   -- Pattern punctuation in a double-quoted default is literal. Leave
   -- quotes and substitutions visible to the quoted operand check.
   if m == .regex || m == .quotedDefault then return none
-  if s.char 1 == '(' && (s.ctx.extglob || m == .pattern || m == .testPattern) then
-    if let some op := globOp? c then
-      if m != .defaultWord then return some (← extglob read op)
-      -- A default word may end before the closing parenthesis.
-      -- In that case read the opening punctuation as ordinary parts.
-      match (extglob read op).run s with
-      | .ok (part, t) =>
-        set t
-        return some part
-      | .error d =>
-        if d.kind != .error || ({ s with pos := d.offset } : Cursor).char != '}' then throw d
+  if m.globEnabled s.ctx then
+    if let some op := globStart? s then
+      return some (← extglob read op stops)
   if c == '*' then advance; return some .star
   if c == '?' then advance; return some .question
   if c == '[' then
@@ -476,25 +584,6 @@ theorem trimHereTabs_append_empty {a : ByteArray} (b : ByteArray)
   unfold trimHereTabs
   rw [endPos, ByteArray.size_append, ByteArray.extract_append_size_add]
 
-/-- In a here-string an unquoted colon also introduces a tilde prefix.
-Keep the source position through continuations. A pattern arm ending
-in a parenthesis or bar is still inside the same word. -/
-private def hereTilde? (m : Mode) : P (Option WordPart) := do
-  let s ← get
-  let mut t := s.nextJoined
-  let mut stem := ByteArray.empty
-  for _ in [s.pos:s.src.size] do
-    if nameChar t.char || ".+-".contains t.char then
-      stem := stem.push t.char.toNat.toUInt8
-      t := t.nextJoined
-    else break
-  let wordEnd := if m == .defaultWord then t.char == '}'
-    else m != .pattern && boundary t && !t.processStart
-  if "/:".contains t.char || wordEnd then
-    set t
-    return some (.tilde stem)
-  return none
-
 /-- A default operand inherits the outer quotes. In POSIX mode a
 colon introduces another prefix in the here-string itself but not
 in a default operand. Braces and patterns remain in the same word. -/
@@ -510,6 +599,22 @@ private def tildeContext (parent : TildeContext) (m : Mode) : TildeContext :=
   else if m == .defaultWord || m == .brace || m == .pattern || m == .bracket then parent
   else .ordinary
 
+/-- Outside a substitution pattern, an unmatched opener contributes
+ordinary punctuation. Reuse its parts so nested substitutions are
+read only once. The enclosing delimiter is still at the cursor. -/
+private def pushPart (ps : Array WordPart) (s : Cursor) (stops : String)
+    (part : WordPart) : Array WordPart := Id.run do
+  let .unclosedExtglob op arms := part | return ps.push part
+  if stops.contains '/' then return ps.push part
+  let head : WordPart := match op with
+    | .optional => WordPartF.question
+    | .zeroOrMore => .star
+    | _ => .literal (s.src.extract s.pos (s.pos + 1))
+  let mut out := (ps.push head).push (.literal "(".toUTF8) ++ arms.first.toArray
+  for arm in arms.rest do
+    out := out.push (.literal "|".toUTF8) ++ arm.toArray
+  return out
+
 private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
   | 0 => fun _ _ _ => depthError
   | fuel + 1 => fun inside m stops => do
@@ -519,12 +624,14 @@ private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
     let m := if m == .hereString then .normal
       else if m == .defaultWord && ctx == .quoted then .quotedDefault
       else m
-    -- Pattern scans must not consume the closing brace of a default
-    -- operand. Quotes and nested substitutions have their own stops.
-    let bounded := m == .defaultWord || (m == .pattern && stops.contains '}')
+    -- Pattern arms and brackets inherit the outer operand delimiters.
+    -- Quotes and substitutions have their own delimiters.
+    let bounded := m == .defaultWord || m == .operand || m == .pattern
     let read : ReadParts := fun mode ends =>
-      let guardBrace := bounded && (mode == .bracket || mode == .pattern)
-      readPartsIn parse fuel ctx mode (if guardBrace then ends.push '}' else ends)
+      let ends := if bounded && (mode == .bracket || mode == .pattern) then
+          ends ++ String.ofList (stops.toList.filter (fun c => "/}]".contains c))
+        else ends
+      readPartsIn parse fuel ctx mode ends
     let mut ps : Array WordPart := #[]
     let mut start ← position
     -- Continuations contribute no input to a logical heredoc line. Every
@@ -549,13 +656,15 @@ private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
       if (m == .arithmetic || m == .regex) && s.char == ')' then depth := depth - 1
       if m == .arithmetic && stops == "]" && s.char == '[' then depth := depth + 1
       if m == .arithmetic && stops == "]" && s.char == ']' then depth := depth - 1
-      let part ← if tildeStart && s.char == '~' then hereTilde? m
-        else part? parse read m (ctx == .ordinary && ps.isEmpty && start == s.pos)
+      let part ← if tildeStart && s.char == '~' then
+          -- A here-string retains brace punctuation as data.
+          tilde? m (if m == .brace then "" else stops)
+        else part? parse read m (ctx == .ordinary && ps.isEmpty && start == s.pos) stops
       if let some part := part then
         -- Quoted, escaped and expanded colons cannot start a new prefix.
         tildeStart := match part with | .continuation => tildeStart | _ => false
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
-        ps := ps.push part
+        ps := pushPart ps s stops part
         leading := match part with | .continuation => leading | _ => false
         start ← position
       else
