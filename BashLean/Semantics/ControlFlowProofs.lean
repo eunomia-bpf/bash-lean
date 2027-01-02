@@ -1,5 +1,6 @@
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.BraceProofs
+import BashLean.Semantics.FieldGuardProofs
 
 namespace BashLean.Semantics
 
@@ -79,7 +80,7 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, fieldGuard_literal,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -90,7 +91,7 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, fieldGuard_literal,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -169,7 +170,7 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, fieldGuard_literal,
     runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
   obtain ⟨h1, h2, h3, h4⟩ := hn
@@ -188,7 +189,7 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, fieldGuard_literal,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   simp [h1, h2, h3, h4, hb]
@@ -454,7 +455,7 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
       some (.exit st, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     splitAssignmentPrefix, expandPrefix, staticString?, staticWord?, staticWords?,
-    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, h,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, fieldGuard_literal, h,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap, restoreShellWorld_self]
 
@@ -476,23 +477,73 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
 
 /-- An unquoted word whose expansion is empty yields no field. -/
 theorem expandArgs_unquoted_empty (env : Env) (w : Word) (ws : List Word)
+    (hg : fieldGuard env w = true)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
     (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, hg, h, hq, hrest]
 
 /-- A quoted word whose expansion is empty yields one empty field. -/
 theorem expandArgs_quoted_empty (env : Env) (w : Word) (ws : List Word)
+    (hg : fieldGuard env w = true)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = true)
     (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [""] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, hg, h, hq, hrest]
 
 /-- A nonempty word yields one field with its expansion. -/
 theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
+    (hg : fieldGuard env w = true)
     (h : staticString? env w = some "a") (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some ["a"] := by
-  simp [expandArgs, h, hrest]
+  simp [expandArgs, hg, h, hrest]
+
+/-- An unquoted expansion containing an `IFS` character is rejected
+by `expandArgs`: Bash splits it into several fields, which this
+layer does not model. -/
+theorem expandArgs_unquoted_ifs_reject {env : Env} {n : String}
+    (h : Env.lookup env "IFS" = none) (hv : Env.lookup env n = some "true false")
+    (ws : List Word) :
+    expandArgs env (⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ :: ws) = none := by
+  simp only [expandArgs, fieldGuard_unquoted_space h hv, Bool.not_false, ↓reduceIte]
+
+/-- An unquoted expansion containing a glob metacharacter is
+rejected by `expandArgs`: Bash pathname-expands it, which this layer
+does not model. -/
+theorem expandArgs_unquoted_glob_reject {env : Env} {n : String}
+    (hv : Env.lookup env n = some "a*b") (ws : List Word) :
+    expandArgs env (⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ :: ws) = none := by
+  simp only [expandArgs, fieldGuard_unquoted_glob hv, Bool.not_false, ↓reduceIte]
+
+/-- A command name from an unquoted expansion containing an `IFS`
+character rejects: `$X` with `X='true false'` runs `true` with the
+argument `false`, not a command named `true false`. -/
+theorem evalSimple_command_name_ifs_reject {fuel : Nat} {w : World} {env : Env} {n : String}
+    (h : Env.lookup env "IFS" = none) (hv : Env.lookup env n = some "true false") :
+    evalSimple (fuel + 1) (w, env) 0
+        ⟨.word ⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩, []⟩ = none := by
+  simp only [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
+    expandPrefix, List.filterMap, SimplePartF.redirection?, List.foldl_nil,
+    staticString?_bare_set hv, fieldGuard_unquoted_space h hv, Bool.not_false, ↓reduceIte]
+
+/-- A quoted argument containing a space is accepted unchanged: the
+guard exempts quoted parts, so the field keeps its space. -/
+theorem expandArgs_quoted_space (env : Env) (ws : List Word)
+    (hrest : expandArgs env ws = some []) :
+    expandArgs env (⟨⟨0, 0⟩,
+      [.doubleQuoted [.literal "true false".toUTF8]]⟩ :: ws) =
+      some ("true false" :: []) := by
+  have hss : staticString? env ⟨⟨0, 0⟩,
+      [.doubleQuoted [.literal "true false".toUTF8]]⟩ = some "true false" := by
+    simp [staticString?, staticWord?, staticWords?, expandPartsWords,
+      expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+      expandParts, expandPart, whenQuotedOk, quotedPartsOk, quotedPartOk,
+      fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList]
+  unfold expandArgs
+  simp only [fieldGuard, List.all_cons, List.all_nil, Bool.and_true, Bool.not_true,
+    ↓reduceIte]
+  rw [hss]
+  simp [hrest, wordHasQuotedPart]
 
 /-! ## Arithmetic commands and the reached environment -/
 

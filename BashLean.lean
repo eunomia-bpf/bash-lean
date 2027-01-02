@@ -24,6 +24,7 @@ import BashLean.Semantics.StaticWordTildeProofs
 import BashLean.Semantics.TransformProofs
 import BashLean.Semantics.PromptProofs
 import BashLean.Semantics.StaticWordLength
+import BashLean.Semantics.FieldGuardProofs
 import BashLean.Semantics.IndicesProofs
 import BashLean.Semantics.Substring
 import BashLean.Semantics.CaseConversion

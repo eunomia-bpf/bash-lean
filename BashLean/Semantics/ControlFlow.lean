@@ -5,6 +5,7 @@ import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.FieldGuard
 import BashLean.Parser.Parser
 
 /-! # Generic shell control-flow evaluator
@@ -228,7 +229,8 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
           match staticString? envRun firstWord with
           | none => none
           | some name =>
-            match expandArgs envRun argWords with
+            if !fieldGuard envRun firstWord then none
+            else match expandArgs envRun argWords with
             | none => none
             | some argStrings =>
               match name with
@@ -264,19 +266,6 @@ def expandPrefix (fuel : Nat) (env : Env) : List (Located (Assignment Word)) →
       match applyAssignment env a.value with
       | none => none
       | some env' => expandPrefix fuel env' rest
-
-/-- Expand argument words, in order. An unquoted empty expansion yields no field; a quoted word always yields one field, possibly empty. -/
-def expandArgs (env : Env) : List Word → Option (List String)
-  | [] => some []
-  | w :: ws =>
-    match staticString? env w with
-    | none => none
-    | some s =>
-      match expandArgs env ws with
-      | none => none
-      | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then some rest
-          else some (s :: rest)
 
 /-- Run one command. `fuel` bounds compound recursion; simple commands
 delegate to `evalSimple`. -/
