@@ -525,27 +525,6 @@ def defaultFuel : Nat := 1000
 def evalArithDefault (env : Env) (e : Arith) : ArithResult :=
   evalArith defaultFuel env e
 
-/-- Parse and evaluate an arithmetic expansion body in one step.
-Unparseable source is `err` with the input environment; other
-failures carry the environment reached at the failure. -/
-def evalArithText (env : Env) (src : String) : ArithResult :=
-  match parseArith src with
-  | some e => evalArithDefault env e
-  | none => .err env
-
-/-- The success case of `evalArithText` as a pair, or `none` on
-any failure. The stateful entry points use `evalArithText` itself
-when the reached environment matters after an error. -/
-def evalArithTextOk (env : Env) (src : String) : Option (Int × Env) :=
-  match evalArithText env src with
-  | .ok v env2 => some (v, env2)
-  | .err _ => none
-
-/-- The result of an expansion as decimal text, with the updated
-environment. This is what `$(( ... ))` splices into the word. -/
-def evalArithTextString (env : Env) (src : String) : Option (String × Env) :=
-  (evalArithTextOk env src).map fun (v, env2) => (toString v, env2)
-
 theorem evalArith_lit (fuel : Nat) (env : Env) (n : Int) :
     evalArith fuel env (.lit n) = .ok (wrap64 n) env := by simp [evalArith]
 

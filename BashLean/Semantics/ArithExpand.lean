@@ -1,4 +1,5 @@
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithReplay
 
 /-!
 # Pure arithmetic expansion
