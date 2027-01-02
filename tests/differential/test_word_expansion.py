@@ -472,9 +472,11 @@ if __name__ == "__main__":
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
-# ${V@Q}, ${V@A} and ${V@E}. ``None`` means V is unset. The expected values
-# are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
-# same inputs. @A is ``V=`` followed by the @Q quoting of the value, and @E
+# ${V@Q}, ${V@A}, ${V@E}, ${V@K} and ${V@k}. ``None`` means V is unset.
+# The expected values
+# the ``trWord`` guards in tests/Redirection.lean assert for the same
+# inputs. @A is ``V=`` followed by the @Q quoting of the value, @K and
+# @k quote a scalar exactly as @Q does, and @E
 # decodes ANSI-C escapes in the value (named, \cX, octal, hex, \u/\U);
 # unknown or digit-less escapes stay literal and a NUL truncates the value.
 # The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
@@ -524,6 +526,21 @@ TRANSFORM_CASES = [
     ("\\x4", "E", "\x04"),
     ("abc", "E", "abc"),
     (None, "E", ""),
+    # @K and @k quote a scalar exactly as @Q does.
+    ("abc", "K", "'abc'"),
+    ("", "K", "''"),
+    ("a b", "K", "'a b'"),
+    ("a'b", "K", "'a'\\''b'"),
+    ("a\nb", "K", "$'a\\nb'"),
+    ("'", "K", "\\'"),
+    (None, "K", ""),
+    ("abc", "k", "'abc'"),
+    ("", "k", "''"),
+    ("a b", "k", "'a b'"),
+    ("a'b", "k", "'a'\\''b'"),
+    ("a\nb", "k", "$'a\\nb'"),
+    ("'", "k", "\\'"),
+    (None, "k", ""),
 ]
 
 

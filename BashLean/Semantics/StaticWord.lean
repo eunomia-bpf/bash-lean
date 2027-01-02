@@ -625,8 +625,11 @@ decreasing_by
 ASCII value are statically determined, with an unset variable treated
 as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
 only the first, no pattern); `@Q` re-quotes the value's bytes; `@A`
-prefixes `name=` to that quoting; `@E` decodes ANSI-C escapes in the
-value (see `decodeEscapes`). The other transforms depend on the
+prefixes `name=` to that quoting; `@E` decodes ANSI-C escapes in the value (see `decodeEscapes`). `@K` and `@k` quote the value's
+bytes as `@Q` does: for a plain named variable Bash prints the
+same quoting for all three, and they differ only for arrays, which
+`Env` does not model and `varName?` rejects. The other transforms
+depend on the
 shell's prompt, quoting and word-splitting state, so they return
 `none`, as do non-ASCII values. An unset variable expands to empty
 for every transform, matching Bash, where only a set-but-empty value
@@ -648,6 +651,8 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .quoted => some (quoteBytes bs)
         | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
         | .escaped => some (decodeEscapes bs)
+        | .quotedPairs => some (quoteBytes bs)
+        | .splitPairs => some (quoteBytes bs)
         | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form

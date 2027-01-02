@@ -694,6 +694,20 @@ theorem decodeEscapes_unicode :
   have h4 : digitValueOf.go 16 4 [68, 56, 48, 48] 0 = 55296 := by decide
   simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, utf8OfCode, h1, h2, h3, h4]
 
+/-- `@K` and `@k` quote a scalar value exactly as `@Q` does. -/
+theorem expandTransform_quotedPairs {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .quotedPairs =
+      some (quoteBytes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
+/-- `@k` agrees with `@Q` on a scalar value. -/
+theorem expandTransform_splitPairs {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .splitPairs =
+      some (quoteBytes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
 /-- Unknown escapes and digit-less numeric escapes stay literal, and a
 NUL byte truncates the value. -/
 theorem decodeEscapes_literal_and_nul :
