@@ -13,6 +13,8 @@ import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.Quote
+import BashLean.Semantics.QuoteProofs
 import BashLean.Semantics.Substring
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.CaseConversionProofs
