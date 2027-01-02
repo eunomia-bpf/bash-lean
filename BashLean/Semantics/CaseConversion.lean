@@ -106,37 +106,70 @@ def toggleChar : List UInt8 → List UInt8
     if latin1Lead b && latin1Letter? b' then togglePair b b' ++ toggleChar rest
     else toggleByte b :: toggleChar (b' :: rest)
 
+/-- Whether a byte belongs to a POSIX class in the `C` locale. -/
+def posixClassContains (name : List UInt8) (b : UInt8) : Bool :=
+  match name with
+  | [97, 108, 112, 104, 97, 58] => (65 ≤ b.toNat && b.toNat ≤ 90) || (97 ≤ b.toNat && b.toNat ≤ 122)
+  | [100, 105, 103, 105, 116, 58] => 48 ≤ b.toNat && b.toNat ≤ 57
+  | [97, 108, 110, 117, 109, 58] => (48 ≤ b.toNat && b.toNat ≤ 57) ||
+      (65 ≤ b.toNat && b.toNat ≤ 90) || (97 ≤ b.toNat && b.toNat ≤ 122)
+  | [115, 112, 97, 99, 101, 58] => b == 9 || b == 10 || b == 11 || b == 12 || b == 13 || b == 32
+  | [117, 112, 112, 101, 114, 58] => 65 ≤ b.toNat && b.toNat ≤ 90
+  | [108, 111, 119, 101, 114, 58] => 97 ≤ b.toNat && b.toNat ≤ 122
+  | [112, 117, 110, 99, 116, 58] => (33 ≤ b.toNat && b.toNat ≤ 47) ||
+      (58 ≤ b.toNat && b.toNat ≤ 64) || (91 ≤ b.toNat && b.toNat ≤ 96) ||
+      (123 ≤ b.toNat && b.toNat ≤ 126)
+  | [120, 100, 105, 103, 105, 116, 58] => (48 ≤ b.toNat && b.toNat ≤ 57) ||
+      (65 ≤ b.toNat && b.toNat ≤ 70) || (97 ≤ b.toNat && b.toNat ≤ 102)
+  | [99, 110, 116, 114, 108, 58] => b.toNat ≤ 31 || b == 127
+  | [103, 114, 97, 112, 104, 58] => 33 ≤ b.toNat && b.toNat ≤ 126
+  | [112, 114, 105, 110, 116, 58] => 32 ≤ b.toNat && b.toNat ≤ 126
+  | [98, 108, 97, 110, 107, 58] => b == 9 || b == 32
+  | _ => false
+
+/-- One member of a bracket class: a single byte, a byte range, a
+POSIX character class, or a collating element (`[[.h.]]`), which
+matches its single byte. A range whose endpoints are not both
+single bytes never forms, so such a bracket matches nothing. -/
+inductive BracketItem where
+  | single (b : UInt8)
+  | range (lo hi : UInt8)
+  | posix (name : List UInt8)
+  | collating (b : UInt8)
+  | invalid
+  deriving Repr, DecidableEq
+
+/-- Whether a bracket item matches a byte. A reversed range matches
+nothing. -/
+def bracketItemMatches : BracketItem → UInt8 → Bool
+  | .single b, c => b == c
+  | .range lo hi, c => lo ≤ c && c ≤ hi
+  | .posix name, c => posixClassContains name c
+  | .collating b, c => b == c
+  | .invalid, _ => false
+
 /-- A compiled single-character glob token: a literal byte, the
 single-character wildcard, the whole-word wildcard, or a bracket
-class. The bracket class keeps its raw member bytes, with the
-`^`/`!` negation flag already peeled off. -/
+class. The bracket class keeps its items, with the `^`/`!`
+negation flag already peeled off. -/
 inductive GlobTok where
   | lit (b : UInt8)
   | any
   | all
-  | bracket (negated : Bool) (members : List UInt8)
+  | bracket (negated : Bool) (items : List BracketItem)
   deriving Repr, DecidableEq
 
-/-- Read a bracket class's member list from raw bytes: a `-` between
-two members is a range, a `-` at the start or end is a literal
-member, and a reversed range matches nothing. -/
-def bracketMembers : List UInt8 → List (UInt8 × UInt8)
-  | [] => []
-  | [b] => [(b, b)]
-  | b :: [b'] => [(b, b), (b', b')]
-  | b :: b' :: b'' :: rest =>
-    if b' == 45 then (b, b'') :: bracketMembers rest
-    else (b, b) :: bracketMembers (b' :: b'' :: rest)
-
 /-- Whether a byte is a member of a bracket class, ignoring negation. -/
-def bracketContains (members : List (UInt8 × UInt8)) (b : UInt8) : Bool :=
-  members.any fun (lo, hi) => lo ≤ b && b ≤ hi
+def bracketContains (items : List BracketItem) (b : UInt8) : Bool :=
+  items.any (fun item => bracketItemMatches item b)
 
 /-- Whether a bracket class matches a byte: membership, flipped by
 negation. -/
-def bracketMatch (negated : Bool) (members : List UInt8) (b : UInt8) : Bool :=
-  let m := bracketContains (bracketMembers members) b
-  if negated then !m else m
+def bracketMatch (negated : Bool) (items : List BracketItem) (b : UInt8) : Bool :=
+  if items.contains BracketItem.invalid then false
+  else
+    let m := bracketContains items b
+    if negated then !m else m
 
 /-- Whether a compiled pattern matches a single value byte. A `star`
 token matches any byte, including a literal `*`. -/
@@ -144,125 +177,257 @@ def tokMatches : GlobTok → UInt8 → Bool
   | .lit b, c => b == c
   | .any, _ => true
   | .all, _ => true
-  | .bracket negated members, c => bracketMatch negated members c
+  | .bracket negated items, c => bracketMatch negated items c
 
-/-- Whether a compiled pattern matches the head byte of a value. The
-empty pattern matches nothing. -/
+/-- Whether a compiled pattern matches one whole character as a
+single-character glob: `*` tokens consume no character of their
+own, and at most one non-star token consumes the character. A
+pattern with no non-star token matches every character; a pattern
+with two or more matches none. -/
+def singleCharMatch : List GlobTok → UInt8 → Bool
+  | [], _ => false
+  | .all :: rest, c => singleCharMatch rest c
+  | t :: rest, c => tokMatches t c && rest.all (· == .all)
+
+/-- Whether a compiled pattern matches the head byte of a value as a
+single-character glob: the pattern must be `*` tokens around at
+most one non-star token. -/
 def patternMatchesHead : List GlobTok → List UInt8 → Bool
   | [], _ => false
   | _ :: _, [] => false
-  | t :: _, c :: _ => tokMatches t c
+  | toks, c :: _ => toks.all (· == .all) || singleCharMatch toks c
 
-/-- The bytes of a bracket class's parts. A quoted or escaped member is
-rejected: in `[a\-c]` Bash reads the `-` as a member, not as a range. -/
-def bracketPartBytes : List WordPart → Option (List UInt8)
+/-- Whether a pattern has at most one non-star token, so its
+single-character glob match is decided by that token alone. -/
+def patternSingleChar (toks : List GlobTok) : Bool :=
+  toks.countP (fun t => t != .all) ≤ 1
+
+/-- A member of a bracket class as parsed from its parts: a single
+byte, a POSIX class name, or a collating element. -/
+inductive BracketMember where
+  | byte (b : UInt8)
+  | class (name : List UInt8)
+  | collating (b : UInt8)
+  deriving Repr, DecidableEq
+
+/-- Flatten unquoted literals and continuations to bytes. -/
+def bracketBytes : List WordPart → Option (List UInt8)
   | [] => some []
-  | .literal b :: ps => (bracketPartBytes ps).map (b.toList ++ ·)
-  | .continuation :: ps => bracketPartBytes ps
+  | .literal b :: ps =>
+    (bracketBytes ps).map fun rest =>
+      if b.toList.head? == some 91 && b.toList.getLast? == some 58 then
+        b.toList ++ [93] ++ rest
+      else b.toList ++ rest
+  | .continuation :: ps => bracketBytes ps
+  | .bracket inner :: ps =>
+    (bracketBytes inner).bind fun innerBytes =>
+      (bracketBytes ps).map ((if innerBytes.head? == some 91 then innerBytes else [91] ++ innerBytes) ++ [93] ++ ·)
   | _ :: _ => none
 
-/-- Compile the parts of a bracket class into a token. The parser keeps a
-leading `!`/`^` inside the parts, so it is peeled here. -/
-def bracketTok (parts : List WordPart) : Option GlobTok :=
-  (bracketPartBytes parts).map fun bs =>
-    if bs.head? == some 94 || bs.head? == some 33 then .bracket true (bs.drop 1)
-    else .bracket false bs
+/-- Read a nested `.bracket` part as a POSIX class or collating
+element: `[:name:]` (leading `:`, then a name ending in `:`) or
+`[[.c.]]` (leading `.`, then one byte, then `.`). -/
+def bracketClassOf : List WordPart → Option BracketMember
+  | .literal first :: ps =>
+    if first.toList.head? == some 91 then
+      match (if first.toList.length = 1 then [] else
+        [.literal (first.toList.drop 1).toByteArray]) ++ ps with
+      | .literal second :: rest =>
+        if second.toList.head? == some 58 then
+          (bracketBytes ((if second.toList.length = 1 then [] else
+            [.literal (second.toList.drop 1).toByteArray]) ++ rest)).bind fun bytes =>
+            if bytes.getLast? == some 58 then some (.class bytes) else none
+        else if second.toList.head? == some 46 then
+          match second.toList with
+          | _ :: [c, 46] => some (.collating c)
+          | _ :: restBytes =>
+            match bracketBytes ((if restBytes.isEmpty then [] else [.literal restBytes.toByteArray]) ++ rest) with
+            | some ([c, 46]) => some (.collating c)
+            | _ => none
+          | [] => none
+        else none
+      | _ => none
+    else if first.toList.head? == some 58 then
+      (bracketBytes ((if first.toList.length = 1 then [] else
+        [.literal (first.toList.drop 1).toByteArray]) ++ ps)).bind fun bytes =>
+        if bytes.getLast? == some 58 then some (.class bytes) else none
+    else if first.toList.head? == some 46 then
+      match first.toList with
+      | _ :: [c, 46] => some (.collating c)
+      | _ :: restBytes =>
+        match bracketBytes ((if restBytes.isEmpty then [] else [.literal restBytes.toByteArray]) ++ ps) with
+        | some ([c, 46]) => some (.collating c)
+        | _ => none
+      | [] => none
+    else none
+  | _ => none
 
-/-- Is the match of this token certain? A `[` or `\` inside a bracket class
-may start a class such as `[:alpha:]` or quote the next member. -/
+/-- Flatten a bracket class's parts into member bytes, keeping a
+nested `.bracket` part as its own member. Only unquoted literals
+and continuations supply bytes; anything else rejects the class. -/
+def bracketMembers : List WordPart → Option (List BracketMember)
+  | [] => some []
+  | .literal b :: ps => (bracketMembers ps).map (fun rest => b.toList.map BracketMember.byte ++ rest)
+  | .continuation :: ps => bracketMembers ps
+  | .bracket inner :: ps =>
+    match bracketClassOf inner with
+    | none => none
+    | some member => (bracketMembers ps).map (member :: ·)
+  | .star :: ps => (bracketMembers ps).map (BracketMember.byte 42 :: ·)
+  | .question :: ps => (bracketMembers ps).map (BracketMember.byte 63 :: ·)
+  | _ :: _ => none
+
+/-- Convert a class's member list to items. A `-` between two
+single bytes forms a range; a `-` at the end, or next to a class
+or collating element, is a literal member. A range with a class
+or collating element as an endpoint never forms, so the whole
+class matches nothing there. -/
+def bracketItemsOf : List BracketMember → Option (List BracketItem)
+  | [] => some []
+  | [.byte lo, .byte 45, .byte hi] => some [.range lo hi]
+  | .byte lo :: .byte 45 :: member :: rest =>
+    match member with
+    | .byte hi => (bracketItemsOf rest).map (.range lo hi :: ·)
+    | .class _ | .collating _ => (bracketItemsOf rest).map (.invalid :: ·)
+  | .byte b :: rest => (bracketItemsOf rest).map (.single b :: ·)
+  | .class name :: rest => (bracketItemsOf rest).map (.posix name :: ·)
+  | .collating b :: rest => (bracketItemsOf rest).map (.collating b :: ·)
+
+/-- Is the match of this token certain? A `[` or `\` inside a bracket
+class may start a class such as `[:alpha:]` or quote the next
+member; a non-ASCII member would depend on the locale. -/
 def tokSupported : GlobTok → Bool
   | .lit b => b < 128
   | .any | .all => true
-  | .bracket _ members => members.all fun b => b < 128 && b != 91 && b != 92
+  | .bracket _ items => items.all fun item => match item with
+      | .single b => b < 128
+      | .range lo hi => lo < 128 && hi < 128
+      | .collating b => b < 128
+      | .posix name => name.all (· < 128)
+      | .invalid => true
 
 /-- Does the model convert this value with this pattern as Bash does? The value
-must be ASCII. Bash matches the pattern against one whole character, so a
-pattern of several tokens is rejected: most match nothing, but `a*` and
-extended globs such as `+(a)` can match. -/
+must be ASCII. Bash matches the pattern against one whole character,
+so a pattern with two or more non-star tokens matches nothing
+certainly, and a pattern with at most one is decided by that token. -/
 def caseSupported (pat : Option (List GlobTok)) (v : List UInt8) : Bool :=
   v.all (· < 128) && match pat with
     | none => true
-    | some [t] => tokSupported t
-    | some _ => false
+    | some toks => !toks.isEmpty && toks.all tokSupported
 
-/-- Scan a bracket class's members after its first member byte,
-accumulating `acc` in reverse. A `]` closes the class; running out
-of bytes rejects it. -/
-def bracketScan (negated : Bool) (acc : List UInt8) : List UInt8 → Option (GlobTok × List UInt8)
+/-- Scan a POSIX class name after `[:`, up to and including the
+closing `:`. Returns the name bytes and the rest after the colon. -/
+def posixName : List UInt8 → Option (List UInt8 × List UInt8)
   | [] => none
   | b :: bs =>
-    if b == 93 then some (.bracket negated acc.reverse, bs)
-    else bracketScan negated (b :: acc) bs
+    if b == 58 then
+      match bs with
+      | 93 :: rest => some ([b], rest)
+      | _ => none
+    else match posixName bs with
+      | none => none
+      | some (name, rest) => some (b :: name, rest)
 
-/-- The tail returned by a successful `bracketScan` is no longer
-than its input. -/
-theorem bracketScan_length_le {negated : Bool} {acc l : List UInt8}
-    {tok : GlobTok} {rest : List UInt8}
-    (h : bracketScan negated acc l = some (tok, rest)) : rest.length ≤ l.length := by
-  induction l generalizing acc with
-  | nil => simp [bracketScan] at h
-  | cons b bs ih =>
-    simp only [bracketScan] at h
-    split at h
-    · injection h with hrest
-      have := congrArg Prod.snd hrest
-      simp at this
-      subst this
-      simp
-    · have := ih h
-      simp only [List.length_cons]
-      omega
+/-- Scan a collating element after `[[.`: exactly one byte, then
+`.` and `]`. Returns the byte and the rest after the element. -/
+def collateChar : List UInt8 → Option (UInt8 × List UInt8)
+  | b :: 46 :: 93 :: rest => some (b, rest)
+  | _ => none
 
-/-- Read a bracket class body after the opening `[` and any
-negation flag. The first byte is a member even when it is `]`;
-an empty class rejects. -/
-def bracketBody (negated : Bool) : List UInt8 → Option (GlobTok × List UInt8)
-  | [] => none
-  | b :: bs =>
-    if b == 93 then none
-    else bracketScan negated [b] bs
+/-- Parse bracket items until the closing `]`, accumulating items in
+reverse, with fuel. A `-` between two single bytes forms a range; a
+`-` at the end, or next to a class or collating element, is a literal
+member. A range with a class or collating element as an endpoint
+never forms, so the whole class matches nothing there. -/
+def bracketItemsFuel : Nat → Bool → List BracketItem → List UInt8 → Option (GlobTok × List UInt8)
+  | 0, _, _, _ => none
+  | _ + 1, negated, acc, [] => if acc.isEmpty then none else some (.bracket negated acc.reverse, [])
+  | fuel + 1, negated, acc, b :: bs =>
+    if b == 93 && !acc.isEmpty then some (.bracket negated acc.reverse, bs)
+    else if b == 93 then
+      match bs with
+      | c :: rest =>
+        if c == 45 then
+          match rest with
+          | hi :: rest' => bracketItemsFuel fuel negated (BracketItem.range b hi :: acc) rest'
+          | [] => bracketItemsFuel fuel negated (BracketItem.single b :: BracketItem.single 45 :: acc) bs
+        else bracketItemsFuel fuel negated (BracketItem.single b :: acc) bs
+      | [] => none
+    else if b == 91 && bs.head? == some 58 then
+      match posixName (List.drop 1 bs) with
+      | none => none
+      | some (name, rest) => bracketItemsFuel fuel negated (BracketItem.posix name :: acc) rest
+    else if b == 91 && bs.head? == some 46 then
+      match collateChar (List.drop 1 bs) with
+      | none => none
+      | some (c, rest) => bracketItemsFuel fuel negated (BracketItem.collating c :: acc) rest
+    else match bs with
+      | c :: rest =>
+        if c == 45 then
+          match rest with
+          | 91 :: (58 :: _) =>
+            match posixName (List.drop 2 rest) with
+            | none => none
+            | some (_name, rest') =>
+              if acc.isEmpty then
+                bracketItemsFuel fuel negated (BracketItem.invalid :: acc) rest'
+              else
+                bracketItemsFuel fuel negated (BracketItem.single b :: BracketItem.single 45 :: acc) (91 :: rest)
+          | 91 :: (46 :: _) =>
+            match collateChar (List.drop 2 rest) with
+            | none => none
+            | some (_c2, rest') =>
+              if acc.isEmpty then
+                bracketItemsFuel fuel negated (BracketItem.invalid :: acc) rest'
+              else
+                bracketItemsFuel fuel negated (BracketItem.single b :: BracketItem.single 45 :: acc) (91 :: rest)
+          | hi :: rest' =>
+            if hi == 93 && rest'.isEmpty then
+              bracketItemsFuel fuel negated (BracketItem.single b :: BracketItem.single 45 :: acc) bs
+            else bracketItemsFuel fuel negated (BracketItem.range b hi :: acc) rest'
+          | [] => bracketItemsFuel fuel negated (BracketItem.single b :: BracketItem.single 45 :: acc) bs
+        else bracketItemsFuel fuel negated (BracketItem.single b :: acc) bs
+      | [] => none
 
-/-- The tail returned by a successful `bracketBody` is no longer
-than its input. -/
-theorem bracketBody_length_le {negated : Bool} {l : List UInt8}
-    {tok : GlobTok} {rest : List UInt8}
-    (h : bracketBody negated l = some (tok, rest)) : rest.length ≤ l.length := by
-  cases l with
-  | nil => simp [bracketBody] at h
-  | cons b bs =>
-    simp only [bracketBody] at h
-    split at h
-    · simp at h
-    · have := bracketScan_length_le h
-      simp only [List.length_cons]
-      omega
+/-- Parse bracket items until the closing `]`. -/
+def bracketItems (negated : Bool) (acc : List BracketItem) (l : List UInt8) :
+    Option (GlobTok × List UInt8) :=
+  bracketItemsFuel (l.length + 1) negated acc l
 
 /-- Read a `[...]` class from raw bytes. Returns `none` when the class
-is unterminated or empty. -/
+is unterminated or empty. The first member byte is literal even
+when it is `]`; a leading `^` or `!` negates. -/
 def bracketFromBytes : List UInt8 → Option (GlobTok × List UInt8)
   | [] => none
   | b :: bs =>
     if b == 93 then none
-    else if b == 94 || b == 33 then bracketBody true bs
-    else bracketBody false (b :: bs)
+    else if b == 94 || b == 33 then
+      match bs with
+      | [] => none
+      | _ :: _ => bracketItems true [] bs
+    else bracketItems false [] (b :: bs)
 
-/-- The tail returned by a successful `bracketFromBytes` is no longer
-than its input. -/
-theorem bracketFromBytes_length_le {bs : List UInt8} {tok : GlobTok} {rest : List UInt8}
-    (h : bracketFromBytes bs = some (tok, rest)) : rest.length ≤ bs.length := by
-  cases bs with
-  | nil => simp [bracketFromBytes] at h
-  | cons b bs' =>
-    simp only [bracketFromBytes] at h
-    split at h
-    · simp at h
-    · split at h
-      · have := bracketBody_length_le h
-        simp only [List.length_cons]
-        omega
-      · have := bracketBody_length_le h
-        simp only [List.length_cons]
-        omega
+/-- Parse a bracket class from its parts, with negation already
+decided. The parts are flattened to bytes and parsed as a bracket
+body, so `[:name:]` and `[[.c.]]` sequences inside a literal are
+recognized wherever they appear. -/
+def bracketTokFrom (negated : Bool) (parts : List WordPart) : Option GlobTok :=
+  match bracketBytes parts with
+  | none => none
+  | some bytes => match bracketItems negated [] (bytes ++ [93]) with
+    | some (tok, []) => some tok
+    | _ => none
+
+/-- Parse a bracket class from its parts. The parser keeps a
+leading `!`/`^` inside the parts, so it is peeled here. -/
+def bracketTok (parts : List WordPart) : Option GlobTok :=
+  match parts with
+  | .literal first :: ps =>
+    if first.toList.head? == some 94 || first.toList.head? == some 33 then
+      bracketTokFrom true ((if first.toList.length = 1 then [] else
+        [.literal (first.toList.drop 1).toByteArray]) ++ ps)
+    else bracketTokFrom false parts
+  | _ => none
 
 /-- Compile raw expanded pattern bytes as glob syntax, with fuel.
 The bytes come from an unquoted expansion, so `*`, `?` and `[...]`
@@ -590,7 +755,8 @@ theorem patternMatchesHead_nil (value : List UInt8) :
 
 /-- A single literal token matches the head byte. -/
 theorem patternMatchesHead_single {b c : UInt8} {rest : List UInt8} :
-    patternMatchesHead [.lit b] (c :: rest) = (b == c) := rfl
+    patternMatchesHead [.lit b] (c :: rest) = (b == c) := by
+  simp [patternMatchesHead, singleCharMatch, tokMatches]
 
 /-- An absent pattern converts only the first character when `all` is
 false: the head is converted by the one-character map and the rest

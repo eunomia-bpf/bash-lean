@@ -807,7 +807,7 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "l")] == some "heLLo".toUTF8.toList
 #guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "*")] == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^\"$P\"}" [("X", "hello"), ("P", "*")] == some "hello".toUTF8.toList
-#guard patExpand "cmd ${X^^$P}" [("X", "ab"), ("P", "a*")] == none
+#guard patExpand "cmd ${X^^$P}" [("X", "ab"), ("P", "a*")] == some "Ab".toUTF8.toList
 #guard patExpand "cmd ${X^^$UNSET}" == none
 #guard patExpand "cmd ${X^^\"\"}" == none
 #guard patExpand "cmd ${X^^}" [] == some []
@@ -818,9 +818,48 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^}" [("X", "éèê")] == none
 #guard patExpand "cmd ${X~}" [("X", "aé")] == none
 #guard patExpand "cmd ${X^^é}" == none
--- Only a pattern of one part is certain to match, or not match, one character.
-#guard ["ab", "*a", "?h", "**", "+(h)", "@(h|e)", "[[:alpha:]]", "[[.h.]]", "[a\\-l]", "[$P]"].all fun p =>
-  patExpand ("cmd ${X^^" ++ p ++ "}") [("X", "hello"), ("P", "h")] == none
+-- Two or more non-star tokens match nothing; stars around one token still match.
+#guard ["ab", "?h", "+(h)", "@(h|e)", "a??", "h?", "??"].all fun p =>
+  patExpand ("cmd ${X^^" ++ p ++ "}") [("X", "hello"), ("P", "h")] == some "hello".toUTF8.toList
+-- Escaped or dynamic members inside a bracket stay rejected.
+#guard patExpand "cmd ${X^^[a\\-l]}" == none
+#guard patExpand "cmd ${X^^[$P]}" [("X", "hello"), ("P", "h")] == none
+#guard patExpand "cmd ${X^^a*}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^*p}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^a*b}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^**}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^*?}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^?*}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^*h}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X^^h*}" == some "Hello".toUTF8.toList
+-- POSIX classes inside brackets, alone and mixed with members and ranges.
+#guard patExpand "cmd ${X^^[[:alpha:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:digit:]]}" [("X", "h3llo")] == some "h3llo".toUTF8.toList
+#guard patExpand "cmd ${X^^[^[:digit:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[![:digit:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]x]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]-]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]z]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]-a]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]a-]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]z-a]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]0-9]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]-[:digit:]]}" [("X", "h3-")] == some "H3-".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]a-[:digit:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alnum:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:xdigit:]]}" == some "hEllo".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:space:]]}" [("X", "a b")] == some "a b".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:punct:]]}" [("X", "h!llo")] == some "h!llo".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:upper:]]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:lower:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[.h.]]}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:foo:]]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:foo:]a]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[a-[:alpha:]]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[^a-[:alpha:]]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]]x}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]-]z}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]]*p}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^[]a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 #guard patExpand "cmd ${X^^[a-]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 #guard patExpand "cmd ${X^^[-a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
