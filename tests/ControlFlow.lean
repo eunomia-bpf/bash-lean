@@ -235,7 +235,13 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "while false; do false; done" == some 0
 #guard statusOf "until true; do false; done" == some 0
 #guard statusOf "while true; do false; break; done" == none
-#guard runSrc "return 3" == none
+#guard statusOf "return 3" == some 2
+#guard statusOf "return" == some 2
+#guard statusOf "return 1 2" == some 1
+#guard statusOf "return abc" == some 2
+#guard statusOf "return 300" == some 2
+#guard statusOf "false; return 7" == some 2
+#guard statusOf "return 3; true" == some 0
 
 -- `exit` ends the enclosing shell: following commands do not run,
 -- chains and conditions stop, `!` passes it through unnegated, and
@@ -277,6 +283,37 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "echo a || false" == none
 #guard statusOf "X=new echo $X" == none
 #guard unmodelledBuiltins.all fun name => statusOf name == none
+
+-- `let` evaluates its arguments as arithmetic expressions, in order,
+-- threading the environment; an error stops the remaining arguments
+-- and keeps the environment reached at the failure, while a zero
+-- value only sets the status and the next argument still runs.
+-- `return` reports `2` outside a function, for every argument shape.
+#guard statusOf "let" == some 1
+#guard statusOf "let \"\"" == some 1
+#guard statusOf "let \"1\"" == some 0
+#guard statusOf "let \"0\"" == some 1
+#guard statusOf "let \"x=1\" \"\"" == some 1
+#guard statusOf "let \"12\" \"0\"" == some 1
+#guard statusOf "let \"x=1+2\"" == some 0
+#guard statusOf "let \"x=0\"" == some 1
+#guard statusOf "let \"x=1\" \"x=x+1\" \"x\"" == some 0
+#guard statusOf "let \"x=1\" \"x=0\"" == some 1
+#guard statusOf "let \"bad syntax\"" == some 1
+#guard statusOf "let \"1/0\" \"y=9\"" == some 1
+#guard statusOf "let \"x=1\" \"1/0\" \"y=9\"" == some 1
+#guard statusOf "let \"bad\" \"y=9\"" == some 0
+#guard (runSrc "let \"x=1+2\"").map (fun p => Env.lookup p.2.2 "x") == some (some "3")
+#guard (runSrc "let \"x=1\" \"x=x+1\" \"x\"").map (fun p => Env.lookup p.2.2 "x") == some (some "2")
+#guard (runSrc "let \"x=1\" \"1/0\" \"y=9\"").map (fun p => Env.lookup p.2.2 "x") == some (some "1")
+#guard (runSrc "let \"x=1\" \"1/0\" \"y=9\"").map (fun p => Env.lookup p.2.2 "y") == some none
+#guard (runSrc "let \"bad\" \"y=9\"").map (fun p => Env.lookup p.2.2 "y") == some (some "9")
+#guard (runSrc "X=9 let \"X+1\"").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "x=1; x=5 let \"x+1\"").map (fun p => Env.lookup p.2.2 "x") == some (some "1")
+#guard (runSrc "x=1; x=5 let \"x=7\"").map (fun p => Env.lookup p.2.2 "x") == some (some "1")
+#guard statusOf "X=9 let \"X+1\"" == some 0
+#guard statusOf "X=9 return 5" == some 2
+#guard (runSrc "X=9 return 5").map (fun p => Env.lookup p.2.2 "X") == some none
 -- Without a command word, the assignments come before the redirections.
 #guard statusOf "X=2 < nofile" == some 1
 #guard statusOf "X=2 < nofile; [[ $X == 2 ]]" == some 0
