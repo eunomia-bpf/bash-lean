@@ -24,6 +24,56 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "false; exit" == some 1
 #guard statusOf "exit 258" == some 2
 #guard statusOf "exit abc" == some 2
+-- A bad `exit` argument ends the shell with status 2, and extra
+-- arguments end it with 1 when the first argument is valid and
+-- 2 when it is not. Following commands do not run.
+#guard statusOf "exit abc; true" == some 2
+#guard statusOf "exit abc; false" == some 2
+#guard (runSrc "exit abc").map Prod.fst == some (.exit 2)
+#guard (runSrc "exit 1 2").map Prod.fst == some (.exit 1)
+#guard statusOf "exit 1 2; true" == some 1
+#guard statusOf "exit abc 1" == some 2
+#guard statusOf "exit 1 abc" == some 1
+#guard statusOf "exit \"\"; true" == some 2
+#guard statusOf "false; exit abc" == some 2
+#guard statusOf "exit abc && true" == some 2
+#guard statusOf "exit abc || true" == some 2
+#guard statusOf "exit abc && false" == some 2
+#guard statusOf "(exit abc); true" == some 0
+#guard statusOf "exit -1" == some 255
+#guard statusOf "exit -256" == some 0
+#guard statusOf "exit -2" == some 254
+#guard statusOf "exit 257" == some 1
+#guard statusOf "exit 010" == some 10
+#guard statusOf "exit 0x10; true" == some 2
+#guard statusOf "exit +3" == some 3
+#guard statusOf "exit \" 3\"" == some 3
+#guard statusOf "exit \"3 \"" == some 3
+#guard statusOf "exit \"\"" == some 2
+#guard statusOf "exit -; true" == some 2
+#guard statusOf "exit +; true" == some 2
+#guard statusOf "exit --" == some 0
+#guard statusOf "false; exit --" == some 1
+#guard statusOf "exit -- 3" == some 3
+#guard statusOf "exit -- -1" == some 255
+#guard statusOf "exit -- 1 2" == some 1
+#guard statusOf "exit -- abc; true" == some 2
+#guard statusOf "exit -- --; true" == some 2
+#guard statusOf "exit 99999999999999999999" == some 2
+#guard statusOf "exit 18446744073709551616" == some 2
+#guard statusOf "exit 9223372036854775808" == some 2
+#guard statusOf "exit 9223372036854775807" == some 255
+#guard statusOf "exit -9223372036854775808" == some 0
+#guard statusOf "exit -9223372036854775809" == some 2
+#guard statusOf "exit 4294967296" == some 0
+#guard statusOf "X=42; exit $X" == some 42
+#guard statusOf "X=; false; exit $X" == some 1
+#guard statusOf "exit abc; echo MARKER" == some 2
+#guard statusOf "exit 1 2; echo MARKER" == some 1
+#guard statusOf "exit 9223372036854775807; echo MARKER" == some 255
+#guard statusOf "exit 9223372036854775808; echo MARKER" == some 2
+#guard statusOf "exit 3; echo MARKER" == some 3
+#guard statusOf "exit 3; true" == some 3
 #guard statusOf "true && false" == some 1
 #guard statusOf "false && true" == some 1
 #guard statusOf "true || false" == some 0

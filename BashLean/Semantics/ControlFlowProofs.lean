@@ -421,7 +421,7 @@ theorem evalLoopLast_body_prev {fuel : Nat} {state state' bodyState : ShellState
 
 /-- `exit` itself reports the `exit` flow with its status. -/
 theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
-    {st : UInt8} (h : exitStatus prev ["3"] = some st) :
+    {st : UInt8} (h : exitFlow prev ["3"] = some (.exit st)) :
     evalSimple (fuel + 1) state prev
         ⟨.word ⟨⟨0, 0⟩, [.literal "exit".toUTF8]⟩,
           [.word ⟨⟨0, 0⟩, [.literal "3".toUTF8]⟩]⟩ =
