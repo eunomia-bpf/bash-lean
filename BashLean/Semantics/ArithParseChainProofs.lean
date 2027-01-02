@@ -626,7 +626,7 @@ theorem parseComma_hello : parseComma 64 { toks := [Tok.name "hello"], pos := 0 
                                   | some (Tok.name n) => match BashLean.Semantics.peekAt ( { toks := [Tok.name "hello"], pos := 0 } : PState ) 1 with
                                     | some (Tok.op "++") => some (Arith.postInc n, BashLean.Semantics.advance (BashLean.Semantics.advance ( { toks := [Tok.name "hello"], pos := 0 } : PState )))
                                     | some (Tok.op "--") => some (Arith.postDec n, BashLean.Semantics.advance (BashLean.Semantics.advance ( { toks := [Tok.name "hello"], pos := 0 } : PState )))
-                                    | some (Tok.op "[") => none
+                                    | some Tok.openBracket => none
                                     | _ => some (Arith.var n, BashLean.Semantics.advance ( { toks := [Tok.name "hello"], pos := 0 } : PState ))
                                   | _ => none) = some (Arith.var "hello", { toks := [Tok.name "hello"], pos := 1 })
                                 rw [show BashLean.Semantics.peek ( { toks := [Tok.name "hello"], pos := 0 } : PState ) = some (Tok.name "hello") from rfl]

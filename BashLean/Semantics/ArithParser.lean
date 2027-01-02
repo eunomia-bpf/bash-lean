@@ -64,11 +64,17 @@ inductive Arith where
   | comma (l r : Arith)
   deriving Repr, DecidableEq
 
-/-- Lexical tokens of an arithmetic expression. -/
+/-- Lexical tokens of an arithmetic expression. A `[` directly after a
+name opens a subscript; the same character after whitespace (or at the
+start of the expression) is a detached bracket, which Bash rejects
+before evaluating anything that precedes it. The two are distinct
+tokens so the first-error replay can tell them apart. -/
 inductive Tok where
   | num (text : String)
   | name (s : String)
   | op (s : String)
+  | openBracket
+  | detachedBracket
   deriving Repr, DecidableEq
 
 def isDigitC (c : Char) : Bool := '0' ≤ c && c ≤ '9'
@@ -143,17 +149,22 @@ def tokenizeChars : List Char → Option (List Tok)
           (tokenizeChars (d :: e :: rest')).map fun ts => .op (c.toString) :: ts
         else if twoOps.contains (String.ofList [c, d]) then
           (tokenizeChars (e :: rest')).map fun ts => .op (String.ofList [c, d]) :: ts
-        else if oneOps.contains (c.toString) then
-          (tokenizeChars (d :: e :: rest')).map fun ts => .op (c.toString) :: ts
+    else if c == '[' then
+      (tokenizeChars (d :: e :: rest')).map fun ts => .detachedBracket :: ts
+    else if oneOps.contains (c.toString) then
+      (tokenizeChars (d :: e :: rest')).map fun ts => .op (c.toString) :: ts
         else none
       | d :: rest' =>
         if twoOps.contains (String.ofList [c, d]) then
           (tokenizeChars rest').map fun ts => .op (String.ofList [c, d]) :: ts
-        else if oneOps.contains (c.toString) then
-          (tokenizeChars (d :: rest')).map fun ts => .op (c.toString) :: ts
+    else if c == '[' then
+      (tokenizeChars (d :: rest')).map fun ts => .detachedBracket :: ts
+    else if oneOps.contains (c.toString) then
+      (tokenizeChars (d :: rest')).map fun ts => .op (c.toString) :: ts
         else none
       | [] =>
-        if oneOps.contains (c.toString) then some [.op (c.toString)] else none
+        if c == '[' then some [.detachedBracket]
+        else if oneOps.contains (c.toString) then some [.op (c.toString)] else none
 termination_by xs => (xs.length, 0)
 decreasing_by
   all_goals
@@ -269,7 +280,7 @@ def scanName : List Char → List Char → Option (List Tok)
     else if c == '[' && d == ']' then
       (tokenizeChars (e :: f :: tail)).map fun ts => .name (String.ofList acc) :: .op "[]" :: ts
     else if c == '[' then
-      (tokenizeChars (d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: .op "[" :: ts
+      (tokenizeChars (d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: .openBracket :: ts
     else if (c == '+' && d == '+') || (c == '-' && d == '-') then
       -- The first pair is the postfix. A further run of signs is
       -- lexed as single signs when a number follows it
@@ -305,7 +316,7 @@ def scanName : List Char → List Char → Option (List Tok)
     else if c == '[' && d == ']' then
       (tokenizeChars (e :: tail)).map fun ts => .name (String.ofList acc) :: .op "[]" :: ts
     else if c == '[' then
-      (tokenizeChars (d :: e :: tail)).map fun ts => .name (String.ofList acc) :: .op "[" :: ts
+      (tokenizeChars (d :: e :: tail)).map fun ts => .name (String.ofList acc) :: .openBracket :: ts
     else if (c == '+' && d == '+') || (c == '-' && d == '-') then
       (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
     else if ((c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
@@ -319,7 +330,7 @@ def scanName : List Char → List Char → Option (List Tok)
     else if c == '[' && d == ']' then
       (tokenizeChars tail).map fun ts => .name (String.ofList acc) :: .op "[]" :: ts
     else if c == '[' then
-      (tokenizeChars (d :: tail)).map fun ts => .name (String.ofList acc) :: .op "[" :: ts
+      (tokenizeChars (d :: tail)).map fun ts => .name (String.ofList acc) :: .openBracket :: ts
     else if (c == '+' && d == '+') || (c == '-' && d == '-') then
       -- A pair directly before a number splits into two signs:
       -- `x++ ++1` is `x++ + +1`, and so is `x++ ++ 1` (spaces do
@@ -336,7 +347,7 @@ def scanName : List Char → List Char → Option (List Tok)
     else (tokenizeChars (c :: d :: tail)).map fun ts => .name (String.ofList acc) :: ts
   | acc, [c] =>
     if isAlnumC c then some [.name (String.ofList (acc ++ [c]))]
-    else if c == '[' then some [.name (String.ofList acc), .op "["]
+    else if c == '[' then some [.name (String.ofList acc), .openBracket]
     else if c == '+' || c == '-' then
       (tokenizeSigns [c]).map fun ts => .name (String.ofList acc) :: ts
     else (tokenizeChars [c]).map fun ts => .name (String.ofList acc) :: ts

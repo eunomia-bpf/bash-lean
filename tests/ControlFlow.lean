@@ -677,6 +677,11 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "A=5; C=1; X='C=8'; (( ++A X = 2 )); [[ $A == 6 && $C == 8 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = (7) ++A )); [[ $A == 5 && $C == 7 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = ++A ++A )); [[ $A == 6 && $C == 1 ]]" == some 0
+-- A `[` after whitespace is not a subscript: Bash rejects it before reading
+-- the name, while an attached `[B++]` reads the index first.
+#guard statusOf "B=5; X='B++'; (( 1 X [B++] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+-- An error inside the value read from a name keeps the effects before it.
+#guard statusOf "B=5; X='B++, 1 +'; (( 1 X )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
 -- The first branch of a conditional runs before Bash reads the second branch.
 #guard statusOf "B=5; (( 1 ? (B=2) : 2 ** -1 )); [[ $B == 2 ]]" == some 0
 #guard statusOf "B=5; (( 1 ? B=2 : )); [[ $B == 2 ]]" == some 0

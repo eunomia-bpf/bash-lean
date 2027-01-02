@@ -26,7 +26,8 @@ def closeGroups (toks : List Tok) : List Tok :=
 where
   step (stack : List String) : Tok → List String
     | .op "(" => ")" :: stack
-    | .op "[" => "]" :: stack
+    | .openBracket => "]" :: stack
+    | .detachedBracket => stack
     | .op "?" => ":" :: stack
     | .op o => if stack.head? = some o then stack.tail else stack
     | _ => stack
@@ -56,7 +57,8 @@ def isAssignOp : Tok → Bool
 and the rest. `depth` counts the open brackets. A subscript without an end
 gives `none`. -/
 def splitSubscript (depth : Nat) : List Tok → Option (List Tok × List Tok)
-  | .op "[" :: rest => (splitSubscript (depth + 1) rest).map fun r => (.op "[" :: r.1, r.2)
+  | .openBracket :: rest => (splitSubscript (depth + 1) rest).map fun r => (.openBracket :: r.1, r.2)
+  | .detachedBracket :: rest => (splitSubscript depth rest).map fun r => (.detachedBracket :: r.1, r.2)
   | toks@(t :: rest) =>
     if depth = 0 then if t = .op "[]" then some ([t], rest) else some ([], toks)
     else if t = .op "]" && depth = 1 then some ([t], rest)
@@ -74,7 +76,8 @@ def unreadAt (unreadable : Bool) : Nat → List Tok → Bool
     match splitSubscript 0 rest with
     | some (_, rest) => unreadAt unreadable fuel rest
     | none => true
-  | _, .op o :: _ => o = "[" || o = "]" || o = "[]"
+  | _, .op o :: _ => o = "]" || o = "[]"
+  | _, .detachedBracket :: _ => true
   | 0, .name _ :: _ => false
 
 /-- The tokens before the name, with its subscript, at the end of `toks`. -/
@@ -187,7 +190,7 @@ def readableTokens (src : List Char) : List Tok × Bool × List Tok :=
     else (tokenizeChars (src.take k)).map fun toks =>
       (toks, !startsWithStep ((src.drop k).dropWhile Char.isWhitespace),
         (src.drop k).filterMap fun c =>
-          if c = '[' then some (.op "[") else if c = ']' then some (.op "]") else none)
+          if c = '[' then some .openBracket else if c = ']' then some (.op "]") else none)
   split.getD ([], true, [])
 
 /-- Parse and evaluate an arithmetic expansion body in one step. After a

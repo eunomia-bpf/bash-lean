@@ -17,7 +17,7 @@ def parsePrimary : Nat → PState → Option (Arith × PState)
       match peekAt st 1 with
       | some (.op "++") => some (.postInc n, advance (advance st))
       | some (.op "--") => some (.postDec n, advance (advance st))
-      | some (.op "[") =>
+      | some .openBracket =>
         -- A blank subscript (`x[ ]`) is index `0`, as an empty
         -- expansion body is; `x[]` lexes as a single `.op "[]"`
         -- token in `scanName` and never reaches here.
@@ -73,7 +73,7 @@ def parseUnary : Nat → PState → Option (Arith × PState)
       | none => none
     | some (.op "++") =>
       match peekAt st 1, peekAt st 2 with
-      | some (.name n), some (.op "[") =>
+      | some (.name n), some .openBracket =>
         if peekAt st 3 == some (.op "]") then
           some (.preIncSub n (.lit 0), advance (advance (advance (advance st))))
         else
@@ -90,7 +90,7 @@ def parseUnary : Nat → PState → Option (Arith × PState)
         | none => none
     | some (.op "--") =>
       match peekAt st 1, peekAt st 2 with
-      | some (.name n), some (.op "[") =>
+      | some (.name n), some .openBracket =>
         if peekAt st 3 == some (.op "]") then
           some (.preDecSub n (.lit 0), advance (advance (advance (advance st))))
         else
@@ -397,7 +397,7 @@ def parseAssign : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
     match peek st, peekAt st 1 with
-    | some (.name n), some (.op "[") =>
+    | some (.name n), some .openBracket =>
       if peekAt st 2 == some (.op "]") then
         -- Blank subscript: `x[ ] op expr` assigns at index `0`.
         match peek (advance (advance (advance st))) with

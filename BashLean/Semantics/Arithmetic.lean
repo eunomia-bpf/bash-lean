@@ -1,4 +1,5 @@
 import BashLean.Semantics.ArithParse
+import BashLean.Semantics.ArithReplay
 import BashLean.OS.Env
 
 namespace BashLean.Semantics
@@ -501,15 +502,28 @@ def evalArith : Nat → Env → Arith → ArithResult
     | .ok _ env2 => evalArith fuel env2 r
     | .err e2 => .err e2
 /-- Evaluate a variable's text recursively, bounded by fuel. Unset,
-empty and unparseable values evaluate to `0`, as in Bash. Running out
-of fuel rejects with `none`, so a self-referential variable errors
-instead of reading as `0`. -/
+empty values evaluate to `0`, as in Bash. Running out of fuel rejects
+with `none`, so a self-referential variable errors instead of reading
+as `0`. Unparseable text stops at its first syntax error, keeping the
+effects before it (see `stopAt` in `ArithReplay`); a recursive read
+then fails with the environment reached, so the error propagates as
+before, but no completed effect inside the text is lost. -/
 def evalVarText : Nat → Env → String → ArithResult
   | 0, env, _ => .err env
   | fuel + 1, env, text =>
     match parseArith text with
-    | none => .err env
     | some e => evalArith fuel env e
+    | none =>
+      match tokenizeChars text.toList with
+      | some toks =>
+        match stopAt toks false [] with
+        | some e => evalArith fuel env e
+        | none => .err env
+      | none =>
+        let (toks, unreadable, brackets) := readableTokens text.toList
+        match stopAt toks unreadable brackets with
+        | some e => evalArith fuel env e
+        | none => .err env
 
 /-- The current value of a variable, as an integer, by recursive
 evaluation of its text. -/
