@@ -96,3 +96,24 @@ These results use ordinary scalar bindings from `Env`. The static
 expander counts Unicode code points for `${#X}`. For `X=λ中` that gives
 2, as in Bash 5.2.37 with `LC_ALL=C.UTF-8`. With `LC_ALL=C` the same
 Bash counts 5 bytes. The model does not track runtime locale changes.
+
+## 6. Case arm results
+
+`evalCase` expands the subject once. The result starts at zero. When
+`;;&` resumes pattern testing, a miss leaves the last selected arm's
+result and shell state intact. In `case x in x) false ;;& y) true ;; esac`
+the result is therefore 1. The terminator `;&` instead runs the next
+body without consulting its patterns.
+
+A selected empty body yields zero without executing a command. A later
+body still sees the previous command status. For example, in
+`false; case x in x) ;& y) (exit) ;; esac` the subshell exits with 1.
+
+`evalCaseArmsLast_skip` removes any prefix of misses, accounting for
+fuel. `evalCase_no_match` proves the initial zero result, and
+`evalCase_retest_last` carries a selected arm's result and state through
+any remaining misses, including a final arm without a terminator.
+These laws use the existing subject expansion, pattern tests and
+command-list evaluator. Insufficient fuel or an unsupported pattern
+that must be tested still yields `none`. Run
+`lake env lean tests/ControlFlow.lean` for parser-to-evaluator examples.
