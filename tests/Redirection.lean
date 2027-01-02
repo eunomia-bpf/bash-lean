@@ -1,5 +1,6 @@
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.StageWire
+import BashLean.Semantics.PipelineWire
 
 /-! Differential and unit checks for generic word expansion and
 redirection setup. Parsing tests drive `parseScript`; expansion and
@@ -1518,5 +1519,16 @@ def dups (src : String) (expected : Result Unit) : Test := do
   call (.write 0 [90]) (.okNat 1)
   expect (.exitTo 1 0) (.ok ())
   call (.pread 0 1 0) (.okBytes [90])
+
+-- Multi-stage pipeline wiring: one pipe per gap, allocated in order.
+#guard wirePipes 0 {} = (.ok [], {})
+#guard match wirePipes 2 {} with
+  | (.ok [g0, g1], _) => g0.readFd < g0.writeFd && g0.writeFd < g1.readFd && g1.readFd < g1.writeFd
+  | _ => false
+#guard closeEnds [] {} = (.ok (), {})
+#guard PipelineEnds.readFrom [{ readFd := 3, writeFd := 4 }] 0 = none
+#guard PipelineEnds.readFrom [{ readFd := 3, writeFd := 4 }] 1 = some 3
+#guard PipelineEnds.writeTo [{ readFd := 3, writeFd := 4 }] 0 = some 4
+#guard PipelineEnds.writeTo [{ readFd := 3, writeFd := 4 }] 1 = none
 
 end RedirectionTests
