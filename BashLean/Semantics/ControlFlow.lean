@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.Echo
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -47,8 +48,9 @@ What is modelled:
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
+  arguments as arithmetic expressions, `return` reports `2` outside a
+  function (this layer defines no functions), `echo` writes through
+  `World.syscall (.write 1 …)`, and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
@@ -247,13 +249,15 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             let (st, envAfter) := evalLetArgs envRun args
             let envFinal := restorePrefix env envAfter assignments
             some (.normal st, (restoreShellWorld w wSetup, envFinal))
+          | "echo" =>
+            match runEcho wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
           | "return" =>
             -- No function definition is modelled, so there is no
             -- enclosing function to return from. Bash 5.2 still
             -- validates the arguments first: too many arguments
-            -- report `1`, and a single argument that is not a plain
-            -- integer (or no argument) reports `2`; the shell
-            -- continues in every case.
+            -- report `1`, a non-integer reports `2`.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
           | _ =>
