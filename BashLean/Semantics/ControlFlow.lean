@@ -1,4 +1,5 @@
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.Simple
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
@@ -101,84 +102,6 @@ namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
 
-/-- The exit status of a list when nothing in it runs. -/
-def zeroStatus : UInt8 := 0
-
-/-- Is this word a plain variable name, as an assignment target must
-be? Reuses the indirect-expansion name test. -/
-def assignNameOk (n : ByteArray) : Bool :=
-  match String.fromUTF8? n with
-  | some s => isVarName s
-  | none => false
-
-/-- Apply one scalar assignment `name=value` whose value has already
-expanded. An append `name+=value` concatenates onto the current
-value (empty when unset), as in Bash. -/
-def applyAssign (env : Env) (name : String) (op : AssignOp)
-    (value : String) : Env :=
-  match op, Env.lookup env name with
-  | .set, _ => Env.set env name value
-  | .append, some old => Env.set env name (old ++ value)
-  | .append, none => Env.set env name value
-
-/-- Apply one parsed assignment. Subscripted and array values are
-outside this layer (`Env` has no arrays), so they reject. -/
-def applyAssignment (env : Env) (a : Assignment Word) : Option Env :=
-  match a.subscript with
-  | some _ => none
-  | none =>
-    match String.fromUTF8? a.name with
-    | none => none
-    | some name =>
-      if !assignNameOk a.name then none
-      else match a.value with
-        | .scalar w =>
-          match staticString? env w with
-          | some value => some (applyAssign env name a.op value)
-          | none => none
-        | .array _ => none
-
-/-- Is the word exactly one unquoted literal part? Used to recognise
-builtins and the `exit` argument without expanding anything else. -/
-def isLiteralWord (w : Word) (s : String) : Bool :=
-  match w.parts with
-  | [.literal b] => b == s.toUTF8
-  | _ => false
-
-/-- The status `exit` reports: the argument as a decimal integer
-modulo 256 when it is a plain integer, the previous status when no
-argument is given, and `2` when the argument is not an integer, as
-Bash 5.2 does. -/
-def exitStatus (prev : UInt8) (args : List String) : Option UInt8 :=
-  match args with
-  | [] => some prev
-  | [s] =>
-    match digitsValue? s with
-    | some n => some (n % 256).toUInt8
-    | none => some 2
-  | _ :: _ => none
-
-/-- Run an external command through the OS model: PATH lookup, then
-`execve` in the loaded world. A lookup failure reports `127` and a
-load failure reports `126`, with the world unchanged, matching
-Bash 5.2. -/
-def runExternal (w : World) (env : Env) (name : String)
-    (args : List String) : Option (UInt8 × World) :=
-  match w.pathLookup env name with
-  | none => some (127, w)
-  | some (path, _) =>
-    match w.execve path (name :: args) env with
-    | (.ok _, w') => some (0, w')
-    | (.error _, _) => some (126, w)
-    | (.blocked, _) => none
-    | (.unsupported _, _) => none
-
-/-- A selected empty case arm succeeds without executing a command.
-Its result can therefore differ from the status visible to the next
-command after fall-through or retesting. -/
-def caseArmStatus (body : CommandList) (st : UInt8) : UInt8 :=
-  if body.terminated.isEmpty && body.final.isNone then 0 else st
-
 mutual
 
 /-- Expand a simple command's leading assignments and words, then run
@@ -188,7 +111,7 @@ restored to the pre-command world once the command has run, keeping
 the filesystem effects of the opens (an external command keeps the
 world `execve` produced). -/
 def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (parts : OneOrMore (SimplePart)) : Option FlowResult :=
+    (depth : Nat) (parts : OneOrMore (SimplePart)) : Option FlowResult :=
   let ⟨w, env⟩ := state
   match fuel with
   | 0 => none
@@ -226,7 +149,15 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
                 match exitStatus prev argStrings with
                 | some st => some (.exit st, (restoreShellWorld w wSetup, env))
                 | none => none
-              | "return" | "break" | "continue" => none
+              | "return" => none
+              | "break" =>
+                match jumpStatus depth true argStrings with
+                | some flow => some (flow, (restoreShellWorld w wSetup, env))
+                | none => none
+              | "continue" =>
+                match jumpStatus depth false argStrings with
+                | some flow => some (flow, (restoreShellWorld w wSetup, env))
+                | none => none
               | _ =>
                 match runExternal wSetup envRun name argStrings with
                 | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
@@ -269,13 +200,13 @@ def expandArgs (env : Env) : List Word → Option (List String)
 /-- Run one command. `fuel` bounds compound recursion; simple commands
 delegate to `evalSimple`. -/
 def evalCommand (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (cmd : Command) : Option FlowResult :=
+    (depth : Nat) (cmd : Command) : Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
     match cmd with
-    | .simple parts => evalSimple fuel state prev parts
-    | .compound form redirs => evalCompound fuel state prev form redirs
+    | .simple parts => evalSimple fuel state prev depth parts
+    | .compound form redirs => evalCompound fuel state prev depth form redirs
     | .function _ _ _ _ => none
     | .coproc _ _ => none
 
@@ -287,14 +218,14 @@ subshell's environment changes are discarded and its `exit` becomes
 an ordinary status; a subshell's child process is dropped with the
 restored process table, while its filesystem writes survive. -/
 def evalCompound (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (form : Compound) (redirs : List Redirection) : Option FlowResult :=
+    (depth : Nat) (form : Compound) (redirs : List Redirection) : Option FlowResult :=
   let ⟨w, env⟩ := state
   match runRedirs w env redirs with
     | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
     | (.blocked, _) => none
     | (.unsupported _, _) => none
     | (.ok (), wSetup) =>
-    match evalCompoundBody fuel (wSetup, env) prev form with
+    match evalCompoundBody fuel (wSetup, env) prev depth form with
     | none => none
     | some (flow, (wAfter, envAfter)) =>
       match form with
@@ -303,12 +234,12 @@ def evalCompound (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-- Run a compound form in the state its redirections produced. -/
 def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (form : Compound) : Option FlowResult :=
+    (depth : Nat) (form : Compound) : Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
     match form with
-    | .braceGroup body => evalList fuel state prev body
+    | .braceGroup body => evalList fuel state prev depth body
     | .subshell body =>
       -- Fork the child. The child's environment changes and its
       -- process-local view are discarded by the caller, but the
@@ -316,17 +247,17 @@ def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
       -- and the status is the child's last status.
       match state.1.fork with
       | (.ok _, wChild) =>
-        match evalList fuel (wChild, state.2) prev body with
+        match evalList fuel (wChild, state.2) prev 0 body with
         | none => none
         | some (flow, childState) => some (.normal (flowStatus flow), childState)
       | (.error _, _) => some (.normal 1, state)
       | (.blocked, _) => none
       | (.unsupported _, _) => none
-    | .ifThen branches otherwise => evalIf fuel state prev branches otherwise
-    | .loop kind condition body => evalLoop fuel state prev kind condition body
-    | .iterate kind name source body => evalIterate fuel state prev kind name source body
-    | .arithmeticFor init test step body => evalArithFor fuel state prev init test step body
-    | .caseOf subject arms => evalCase fuel state prev subject arms
+    | .ifThen branches otherwise => evalIf fuel state prev depth branches otherwise
+    | .loop kind condition body => evalLoop fuel state prev depth kind condition body
+    | .iterate kind name source body => evalIterate fuel state prev depth kind name source body
+    | .arithmeticFor init test step body => evalArithFor fuel state prev depth init test step body
+    | .caseOf subject arms => evalCase fuel state prev depth subject arms
     | .arithmetic expr => evalArithCommand state prev expr
     | .conditional expr => evalConditional fuel state prev expr
 
@@ -335,62 +266,87 @@ when its condition's status is `0`; a condition that never succeeds
 runs `otherwise`, or returns `0` when there is none, as in Bash.
 The selected body and the next `elif` condition see the status of
 the condition that selected them, as in Bash. -/
-def evalIf (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalIf (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (branches : OneOrMore (BranchF Command))
     (otherwise : Option CommandList) : Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    match evalList fuel state prev branches.first.condition with
+    match evalList fuel state prev depth branches.first.condition with
     | none => none
     | some (flow, state') =>
-      if flowIsExit flow then some (flow, state')
-      else if flowStatus flow == 0 then evalList fuel state' (flowStatus flow) branches.first.body
+      if flowEscapes flow then some (flow, state')
+      else if flowStatus flow == 0 then evalList fuel state' (flowStatus flow) depth branches.first.body
       else
         match branches.rest with
         | [] =>
           match otherwise with
           | none => some (.normal 0, state')
-          | some body => evalList fuel state' (flowStatus flow) body
+          | some body => evalList fuel state' (flowStatus flow) depth body
         | b :: rest =>
-          evalIf fuel state' (flowStatus flow) ⟨b, rest⟩ otherwise
+          evalIf fuel state' (flowStatus flow) depth ⟨b, rest⟩ otherwise
 
 /-- Run a `while` / `until` loop, one condition-and-body round per
 unit of fuel. The status is the body's last status, or `0` when the
 body never runs. -/
-def evalLoop (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalLoop (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (kind : LoopKind) (condition body : CommandList) :
     Option FlowResult :=
-  evalLoopLast fuel state prev kind condition body 0
+  evalLoopLast fuel state prev depth kind condition body 0
 
 /-- One round of a `while` / `until` loop, threading the last body
 status: a loop reports the last body status, or `0` when the body
 never ran, as Bash 5.2 does. -/
-def evalLoopLast (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalLoopLast (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (kind : LoopKind) (condition body : CommandList) (last : UInt8) :
     Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    match evalList fuel state prev condition with
+    -- The condition runs at the loop's own depth, so a `break` or
+    -- `continue` in it targets this loop; a jump it raises is caught
+    -- here exactly as one from the body is.
+    match evalList fuel state prev (depth + 1) condition with
     | none => none
     | some (flow, state') =>
       if flowIsExit flow then some (flow, state')
       else
-        let shouldRun := match kind with
-          | .whileTrue => flowStatus flow == 0
-          | .untilTrue => flowStatus flow != 0
-        if shouldRun then
-          match evalList fuel state' (flowStatus flow) body with
-          | none => none
-          | some (bodyFlow, bodyState) =>
-            if flowIsExit bodyFlow then some (bodyFlow, bodyState)
-            else
-              match evalLoopLast fuel bodyState (flowStatus bodyFlow) kind condition body
-                  (flowStatus bodyFlow) with
-              | none => none
-              | some (loopFlow, finalState) => some (loopFlow, finalState)
-        else some (.normal last, state')
+        match flow with
+        | .breakJump 1 st => some (.normal st, state')
+        | .breakJump (n + 2) st => some (.breakJump (n + 1) st, state')
+        | .continueJump 1 st =>
+            evalLoopLast fuel state' st depth kind condition body last
+        | .continueJump (n + 2) st => some (.continueJump (n + 1) st, state')
+        | .exit _ => some (flow, state')
+        | .breakJump 0 _ => some (flow, state')
+        | .continueJump 0 _ => some (flow, state')
+        | .normal _ =>
+          let shouldRun := match kind with
+            | .whileTrue => flowStatus flow == 0
+            | .untilTrue => flowStatus flow != 0
+          if shouldRun then
+            match evalList fuel state' (flowStatus flow) (depth + 1) body with
+            | none => none
+            | some (bodyFlow, bodyState) =>
+              if flowIsExit bodyFlow then some (bodyFlow, bodyState)
+              else
+                match bodyFlow with
+                | .breakJump 1 st => some (.normal st, bodyState)
+                | .breakJump (n + 2) st =>
+                    some (.breakJump (n + 1) st, bodyState)
+                | .continueJump 1 st =>
+                    evalLoopLast fuel bodyState st depth kind condition body last
+                | .continueJump (n + 2) st =>
+                    some (.continueJump (n + 1) st, bodyState)
+                | .exit _ => some (bodyFlow, bodyState)
+                | .breakJump 0 _ => some (bodyFlow, bodyState)
+                | .continueJump 0 _ => some (bodyFlow, bodyState)
+                | .normal _ =>
+                    match evalLoopLast fuel bodyState (flowStatus bodyFlow) depth kind condition body
+                        (flowStatus bodyFlow) with
+                    | none => none
+                    | some (loopFlow, finalState) => some (loopFlow, finalState)
+          else some (.normal last, state')
 
 /- Run a `for` / `select` loop. The loop variable is set before
 each body run; the status is the body's last status, or `0` when
@@ -400,7 +356,7 @@ the positional parameters, which the environment model does not
 carry, so that source rejects too rather than reporting success
 without running the body; an explicit empty `in` still runs zero
 iterations. -/
-def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (kind : IterationKind) (name : ByteArray)
     (source : IterationSource Word) (body : CommandList) :
     Option FlowResult :=
@@ -417,13 +373,13 @@ def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
         | .explicitWords words =>
           match expandArgs state.2 words with
           | none => none
-          | some values => evalIterateValues fuel state prev varName values body 0
+          | some values => evalIterateValues fuel state prev depth varName values body 0
 
 /-- Iterate over already-expanded values, one body run per unit of
 fuel, threading the environment so assignments inside the body see
 the current loop variable. The status is the last body status, or
 `0` when there is no iteration, as in Bash. -/
-def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (varName : String) (values : List String) (body : CommandList) (last : UInt8) :
     Option FlowResult :=
   match fuel with
@@ -433,15 +389,25 @@ def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
     | [] => some (.normal last, state)
     | v :: rest =>
       let nextState := (state.1, Env.set state.2 varName v)
-      match evalList fuel nextState prev body with
+      match evalList fuel nextState prev (depth + 1) body with
       | none => none
       | some (flow, state') =>
         if flowIsExit flow then some (flow, state')
         else
-          match evalIterateValues fuel state' (flowStatus flow) varName rest body
-              (flowStatus flow) with
-          | none => none
-          | some (restFlow, finalState) => some (restFlow, finalState)
+          match flow with
+          | .breakJump 1 st => some (.normal st, state')
+          | .breakJump (n + 2) st => some (.breakJump (n + 1) st, state')
+          | .continueJump 1 st =>
+              evalIterateValues fuel state' st depth varName rest body last
+          | .continueJump (n + 2) st => some (.continueJump (n + 1) st, state')
+          | .exit _ => some (flow, state')
+          | .breakJump 0 _ => some (flow, state')
+          | .continueJump 0 _ => some (flow, state')
+          | .normal _ =>
+              match evalIterateValues fuel state' (flowStatus flow) depth varName rest body
+                  (flowStatus flow) with
+              | none => none
+              | some (restFlow, finalState) => some (restFlow, finalState)
 
 /-- Evaluate one arithmetic field of a `for (( … ))` header. An
 absent field is a no-op; a present field must expand statically and
@@ -473,7 +439,7 @@ def arithFieldNonzero (env : Env) (field : Option Word) : Option (Bool × Env) :
 /-- Run a `for (( init; test; step )) body` loop. The init runs
 once; each iteration tests, runs the body, then runs the step. The
 status is the body's last status, or `0` when the body never runs. -/
-def evalArithFor (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalArithFor (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (init test step : Option Word) (body : CommandList) :
     Option FlowResult :=
   match fuel with
@@ -482,17 +448,17 @@ def evalArithFor (fuel : Nat) (state : ShellState) (prev : UInt8)
     match evalArithField state.2 init with
     | none => none
     | some envInit =>
-      evalArithForRound fuel (state.1, envInit) prev test step body
+      evalArithForRound fuel (state.1, envInit) prev depth test step body
 
 /-- One round of a `for (( … ))` loop after the init. -/
-def evalArithForRound (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalArithForRound (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (test step : Option Word) (body : CommandList) :
     Option FlowResult :=
-  evalArithForRoundLast fuel state prev test step body 0
+  evalArithForRoundLast fuel state prev depth test step body 0
 
 /-- One round of a `for (( … ))` loop, threading the last body status
 as `evalLoopLast` does for `while` / `until`. -/
-def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (test step : Option Word) (body : CommandList) (last : UInt8) :
     Option FlowResult :=
   match fuel with
@@ -503,18 +469,31 @@ def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
     | some (go, envTest) =>
       if !go then some (.normal last, (state.1, envTest))
       else
-        match evalList fuel (state.1, envTest) prev body with
+        match evalList fuel (state.1, envTest) prev (depth + 1) body with
         | none => none
         | some (flow, bodyState) =>
           if flowIsExit flow then some (flow, bodyState)
           else
-            match evalArithField bodyState.2 step with
-            | none => none
-            | some envStep =>
-              match evalArithForRoundLast fuel (bodyState.1, envStep) (flowStatus flow) test
-                  step body (flowStatus flow) with
-              | none => none
-              | some (restFlow, finalState) => some (restFlow, finalState)
+            match flow with
+            | .breakJump 1 st => some (.normal st, bodyState)
+            | .breakJump (n + 2) st => some (.breakJump (n + 1) st, bodyState)
+            | .continueJump 1 st =>
+                match evalArithField bodyState.2 step with
+                | none => none
+                | some envStep =>
+                    evalArithForRoundLast fuel (bodyState.1, envStep) st depth test step body last
+            | .continueJump (n + 2) st => some (.continueJump (n + 1) st, bodyState)
+            | .exit _ => some (flow, bodyState)
+            | .breakJump 0 _ => some (flow, bodyState)
+            | .continueJump 0 _ => some (flow, bodyState)
+            | .normal _ =>
+                match evalArithField bodyState.2 step with
+                | none => none
+                | some envStep =>
+                  match evalArithForRoundLast fuel (bodyState.1, envStep) (flowStatus flow) depth test
+                      step body (flowStatus flow) with
+                  | none => none
+                  | some (restFlow, finalState) => some (restFlow, finalState)
 
 /-- Whether any pattern of an arm matches the subject. -/
 def caseArmMatches (env : Env) (subject : List UInt8)
@@ -539,24 +518,24 @@ def casePatternsMatches (env : Env) (subject : List UInt8) :
 tested in order until one matches. `;;` ends the statement, `;&`
 falls through to the next arm's body without testing it, and `;;&`
 retests the following arms against the same subject. -/
-def evalCase (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalCase (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (subject : Word) (arms : CaseArmsF Command) : Option FlowResult :=
   match staticString? state.2 subject with
   | none => none
   | some subjectStr =>
-    evalCaseArms fuel state prev subjectStr.toUTF8.toList arms true
+    evalCaseArms fuel state prev depth subjectStr.toUTF8.toList arms true
 
 /-- Before any arm has run, a case with no matches succeeds. -/
-def evalCaseArms (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalCaseArms (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (subject : List UInt8) (arms : CaseArmsF Command) (test : Bool) :
     Option FlowResult :=
-  evalCaseArmsLast fuel state prev subject arms test 0
+  evalCaseArmsLast fuel state prev depth subject arms test 0
 
 /-- Scan the remaining arms. `last` is the result of the most recent
 selected arm, initially zero. `prev` is the previous command status
 passed to the next body. A miss changes neither. After `;&` the next
 arm runs without testing its patterns, even when they cannot compile. -/
-def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (subject : List UInt8) (arms : CaseArmsF Command) (test : Bool) (last : UInt8) :
     Option FlowResult :=
   match fuel with
@@ -571,29 +550,29 @@ def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8)
         | none => none
         | some false => some (.normal last, state)
         | some true =>
-          match evalList fuel state prev arm.body with
+          match evalList fuel state prev depth arm.body with
           | none => none
           | some (flow, next) =>
-            if flowIsExit flow then some (flow, next)
+            if flowEscapes flow then some (flow, next)
             else some (.normal (caseArmStatus arm.body (flowStatus flow)), next)
     | (arm, ce) :: rest =>
       let tail : CaseArmsF Command := ⟨rest, arms.final⟩
       match (if test then caseArmMatches state.2 subject arm.patterns else some true) with
       | none => none
-      | some false => evalCaseArmsLast fuel state prev subject tail true last
+      | some false => evalCaseArmsLast fuel state prev depth subject tail true last
       | some true =>
-        match evalList fuel state prev arm.body with
+        match evalList fuel state prev depth arm.body with
         | none => none
         | some (flow, next) =>
-          if flowIsExit flow then some (flow, next)
+          if flowEscapes flow then some (flow, next)
           else
             let result := caseArmStatus arm.body (flowStatus flow)
             match ce with
             | .stop => some (.normal result, next)
             | .fallThrough =>
-              evalCaseArmsLast fuel next (flowStatus flow) subject tail false result
+              evalCaseArmsLast fuel next (flowStatus flow) depth subject tail false result
             | .retest =>
-              evalCaseArmsLast fuel next (flowStatus flow) subject tail true result
+              evalCaseArmsLast fuel next (flowStatus flow) depth subject tail true result
 
 
 /-- Run `(( expr ))` as a command. The expression expands statically
@@ -675,7 +654,7 @@ pipeline needs the fork/pipe wiring that `planStageWire` plans but
 no layer yet executes, so it rejects. Each `!` prefix negates the
 stage's status, so an odd number inverts it and an even number
 leaves it unchanged; `time` prefixes are transparent. -/
-def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (pipe : Pipeline) : Option FlowResult :=
   match fuel with
   | 0 => none
@@ -689,12 +668,12 @@ def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
     | .commands prefixes first rest =>
       if !rest.isEmpty then none
       else
-        match evalCommand fuel state prev first.value with
+        match evalCommand fuel state prev depth first.value with
         | none => none
         | some (flow, state') =>
-          -- `!` negates a normal status but passes `exit` through
-          -- unnegated, as in Bash.
-          if flowIsExit flow then some (flow, state')
+          -- `!` negates a normal status but passes `exit` and
+          -- uncaught jumps through unnegated, as in Bash.
+          if flowEscapes flow then some (flow, state')
           else some (.normal (if prefixes.countP (· == .negate) % 2 == 1 then
               (if flowStatus flow == 0 then 1 else 0) else flowStatus flow), state')
 
@@ -702,20 +681,20 @@ def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
 status: `&&` runs the next pipeline only when it is `0`, `||` only
 when it is not. The chain's status is the last executed pipeline's.
 Connectors are evaluated left to right. -/
-def evalAndOr (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalAndOr (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (chain : AndOr) : Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    match evalPipeline fuel state prev chain.first with
+    match evalPipeline fuel state prev depth chain.first with
     | none => none
     | some (flow, state') =>
-      if flowIsExit flow then some (flow, state')
-      else evalAndOrRest fuel state' (flowStatus flow) chain.rest
+      if flowEscapes flow then some (flow, state')
+      else evalAndOrRest fuel state' (flowStatus flow) depth chain.rest
 
 /-- Run the remaining connectors of a chain, threading the current
 status and state. -/
-def evalAndOrRest (fuel : Nat) (state : ShellState) (cur : UInt8)
+def evalAndOrRest (fuel : Nat) (state : ShellState) (cur : UInt8) (depth : Nat)
     (rest : List (LogicOp × Pipeline)) : Option FlowResult :=
   match fuel with
   | 0 => none
@@ -726,30 +705,30 @@ def evalAndOrRest (fuel : Nat) (state : ShellState) (cur : UInt8)
       let run := match op with
         | .andThen => cur == 0
         | .orElse => cur != 0
-      if !run then evalAndOrRest fuel state cur more
+      if !run then evalAndOrRest fuel state cur depth more
       else
-        match evalPipeline fuel state cur pipe with
+        match evalPipeline fuel state cur depth pipe with
         | none => none
         | some (flow, state') =>
-          if flowIsExit flow then some (flow, state')
-          else evalAndOrRest fuel state' (flowStatus flow) more
+          if flowEscapes flow then some (flow, state')
+          else evalAndOrRest fuel state' (flowStatus flow) depth more
 
 /-- Run a command list: its terminated chains in order, then the
 final chain if present. A `;` or newline separator sequences the
 chains; a background separator (`&`) rejects the list, since the
 chain would run concurrently in a subshell. The status is the last
 chain's. The empty list preserves the previous status and state. -/
-def evalList (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalList (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (body : CommandList) : Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    evalListChains fuel state prev body.terminated body.final
+    evalListChains fuel state prev depth body.terminated body.final
 
 /-- Run the terminated chains, then the final chain. A background
 separator rejects: the chain runs in a subshell concurrently, so its
 status is `0` and its effects race with the rest of the list. -/
-def evalListChains (fuel : Nat) (state : ShellState) (prev : UInt8)
+def evalListChains (fuel : Nat) (state : ShellState) (prev : UInt8) (depth : Nat)
     (terminated : List (AndOr × Separator)) (final : Option AndOr) :
     Option FlowResult :=
   match fuel with
@@ -759,14 +738,14 @@ def evalListChains (fuel : Nat) (state : ShellState) (prev : UInt8)
     | [] =>
       match final with
       | none => some (.normal prev, state)
-      | some chain => evalAndOr fuel state prev chain
+      | some chain => evalAndOr fuel state prev depth chain
     | (chain, .background) :: _ => none
     | (chain, _) :: rest =>
-      match evalAndOr fuel state prev chain with
+      match evalAndOr fuel state prev depth chain with
       | none => none
       | some (flow, state') =>
-        if flowIsExit flow then some (flow, state')
-        else evalListChains fuel state' (flowStatus flow) rest final
+        if flowEscapes flow then some (flow, state')
+        else evalListChains fuel state' (flowStatus flow) depth rest final
 
 end
 
@@ -774,6 +753,11 @@ end
 is `0`. -/
 def evalScript (fuel : Nat) (state : ShellState) (script : Script) :
     Option FlowResult :=
-  evalList fuel state 0 script.body
+  match evalList fuel state 0 0 script.body with
+  | none => none
+  | some (flow, state') =>
+      match flow with
+      | .breakJump _ _ | .continueJump _ _ => some (.normal 0, state')
+      | _ => some (flow, state')
 
 end BashLean.Semantics

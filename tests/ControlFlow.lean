@@ -220,8 +220,100 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "for (( i = 0; i < 0; i++ )); do false; done" == some 0
 #guard statusOf "while false; do false; done" == some 0
 #guard statusOf "until true; do false; done" == some 0
-#guard statusOf "while true; do false; break; done" == none
 #guard runSrc "return 3" == none
+
+-- `break` and `continue` unwind to the loop they name. A caught
+-- `break` reports `0` whatever the body did before it, and the
+-- loop variable keeps the value of the iteration that jumped.
+#guard statusOf "for x in a b c; do break; done" == some 0
+#guard (runSrc "for x in a b c; do break; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+#guard (runSrc "for x in a b c; do if [[ $x = b ]]; then break; fi; done").map (fun p => Env.lookup p.2.2 "x") == some (some "b")
+#guard statusOf "for x in a b c; do false; break; done" == some 0
+#guard statusOf "for x in a b c; do if [[ $x = b ]]; then break; fi; false; done" == some 0
+#guard statusOf "while true; do false; break; done" == some 0
+#guard statusOf "until true; do false; break; done" == some 0
+#guard statusOf "for (( i = 0; i < 3; i++ )); do false; break; done" == some 0
+#guard (runSrc "for (( i = 0; i < 3; i++ )); do false; break; done").map (fun p => Env.lookup p.2.2 "i") == some (some "0")
+#guard (runSrc "for (( i = 0; i < 3; i++ )); do if [[ $i -eq 2 ]]; then break; fi; done").map (fun p => Env.lookup p.2.2 "i") == some (some "2")
+
+-- `continue` advances: the next `for` word, the next `for (( … ))`
+-- step, or the next `while` / `until` condition test. The loop
+-- still reports the last body status when the jump is not last.
+#guard statusOf "for x in a b c; do continue; done" == some 0
+#guard (runSrc "for x in a b c; do continue; done").map (fun p => Env.lookup p.2.2 "x") == some (some "c")
+#guard (runSrc "for x in a b c; do if [[ $x = b ]]; then continue; fi; X=$x; done").map (fun p => Env.lookup p.2.2 "X") == some (some "c")
+#guard statusOf "X=0; while [[ $X -lt 2 ]]; do X=$((X+1)); if [[ $X -eq 1 ]]; then continue; fi; false; done" == some 1
+#guard (runSrc "X=0; while [[ $X -lt 2 ]]; do X=$((X+1)); if [[ $X -eq 2 ]]; then continue; fi; false; done").map (fun p => Env.lookup p.2.2 "X") == some (some "2")
+#guard statusOf "for (( i = 0; i < 3; i++ )); do continue; done" == some 0
+#guard (runSrc "for (( i = 0; i < 3; i++ )); do continue; done").map (fun p => Env.lookup p.2.2 "i") == some (some "3")
+#guard (runSrc "for (( i = 0; i < 3; i++ )); do if [[ $i -eq 1 ]]; then continue; fi; false; done").map (fun p => Env.lookup p.2.2 "i") == some (some "3")
+
+-- A count above `1` skips that many loops. The outer loop keeps
+-- its own variable, and the inner one is left at its jump value.
+#guard (runSrc "for x in a b; do for y in 1 2; do break; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "y")) == some (some "b", some "1")
+#guard (runSrc "for x in a b; do for y in 1 2; do break 2; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "y")) == some (some "a", some "1")
+#guard (runSrc "for x in a b; do for y in 1 2; do if [[ $y = 2 ]]; then break 2; fi; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "y")) == some (some "a", some "2")
+#guard (runSrc "for x in a b; do for y in 1 2 3; do if [[ $y = 1 ]]; then break 1; fi; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "y")) == some (some "b", some "1")
+#guard statusOf "for x in a b; do for y in 1 2 3; do if [[ $y = 2 ]]; then continue 2; fi; done; done" == some 0
+#guard (runSrc "for x in a b; do for y in 1 2 3; do if [[ $y = 2 ]]; then continue 2; fi; done; done").map (fun p => Env.lookup p.2.2 "x") == some (some "b")
+#guard (runSrc "for x in a b; do for (( j = 0; j < 3; j++ )); do if [[ $j -eq 1 ]]; then continue 2; fi; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "j")) == some (some "b", some "1")
+#guard (runSrc "for x in a b; do for (( j = 0; j < 3; j++ )); do if [[ $j -eq 2 ]]; then break 2; fi; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "j")) == some (some "a", some "2")
+
+-- Jumps unwind through `if`, `case`, groups, `&&` / `||` chains
+-- and `!`, without running what follows them.
+#guard statusOf "for x in a b c; do if true; then break; fi; echo never; done" == some 0
+#guard (runSrc "for x in a b c; do case $x in b) break;; *) X=$x;; esac; done").map (fun p => Env.lookup p.2.2 "x") == some (some "b")
+#guard (runSrc "for x in a b c; do { break; }; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+#guard (runSrc "for x in a b c; do true && break; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+#guard (runSrc "for x in a b c; do ! break; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+#guard statusOf "for x in a b c; do break || true; done" == some 0
+
+-- A jump in a `while` / `until` condition targets that loop: `break`
+-- ends it, `continue` retests the condition.
+#guard statusOf "X=0; while break; do X=1; done" == some 0
+#guard (runSrc "X=0; while break; do X=1; done").map (fun p => Env.lookup p.2.2 "X") == some (some "0")
+#guard statusOf "X=0; while [[ $X -eq 0 ]]; do X=$((X+1)); continue; done" == some 0
+#guard (runSrc "X=0; while [[ $X -eq 0 ]]; do X=$((X+1)); continue; done").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+
+-- Counts accept a leading `+` and leading zeros.
+#guard (runSrc "for x in a b; do for y in 1 2; do break +2; done; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+#guard (runSrc "for x in a b; do for y in 1 2; do break 02; done; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+
+-- A `0` or negative count ends the whole script with status `1`;
+-- at the top level it is a no-op reporting `0`. A count past the
+-- enclosing loops is clamped to the outermost loop instead of
+-- erroring: `break` ends it and `continue` advances it, and at the
+-- top level it is a no-op reporting `0`.
+#guard statusOf "for x in a b c; do break 0; done" == some 1
+#guard statusOf "for (( i = 0; i < 3; i++ )); do break 0; done" == some 1
+#guard (runSrc "for x in a b; do for y in 1 2; do break 0; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "y")) == some (some "a", some "1")
+#guard (runSrc "for x in a b; do for y in 1 2; do break -2; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "y")) == some (some "a", some "1")
+#guard statusOf "for x in a b c; do break -1; done" == some 1
+#guard statusOf "for x in a b c; do break 5; done" == some 0
+#guard (runSrc "for x in a b c; do break 5; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+#guard (runSrc "for x in a b; do for y in 1 2; do break 3; done; done").map (fun p => (Env.lookup p.2.2 "x", Env.lookup p.2.2 "y")) == some (some "a", some "1")
+#guard (runSrc "for x in a b; do for y in 1 2; do continue 3; done; done").map (fun p => Env.lookup p.2.2 "x") == some (some "b")
+#guard statusOf "break 0" == some 0
+#guard statusOf "break 2" == some 0
+#guard statusOf "break" == some 0
+#guard statusOf "continue" == some 0
+
+-- A non-numeric or empty argument ends the script with status `128`,
+-- at any depth. More than one argument ends the script with status
+-- `1` inside a loop and is a no-op reporting `0` at the top level.
+#guard statusOf "break abc" == some 0
+#guard statusOf "for x in a b c; do break abc; done" == some 128
+#guard statusOf "for x in a b c; do continue xyz; done" == some 128
+#guard statusOf "break 1 2" == some 0
+#guard statusOf "for x in a b c; do break 1 2; done" == some 1
+#guard (runSrc "for x in a b c; do break 1 2; done").map (fun p => Env.lookup p.2.2 "x") == some (some "a")
+
+-- A subshell resets the loop depth: `break` inside `( … )` is a
+-- no-op reporting `0`, and the enclosing loop runs to completion.
+#guard statusOf "(break)" == some 0
+#guard (runSrc "for x in a b; do (break); done").map (fun p => Env.lookup p.2.2 "x") == some (some "b")
+#guard (runSrc "for x in a b; do (break 2); done").map (fun p => Env.lookup p.2.2 "x") == some (some "b")
+#guard (runSrc "for x in a b c; do (break); X=$x; done").map (fun p => Env.lookup p.2.2 "X") == some (some "c")
 
 -- `exit` ends the enclosing shell: following commands do not run,
 -- chains and conditions stop, `!` passes it through unnegated, and
