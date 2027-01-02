@@ -649,12 +649,11 @@ theorem expandTransform_unset {env : Env} {n : String} {t : Transform}
     expandTransform env (.variable n.toUTF8 none) t = some [] := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
 
-/-- `@A` is the variable name, an equals sign, and the `@Q` quoting of
-the value's bytes. -/
-theorem expandTransform_assignment {env : Env} {n v : String}
+/-- `@A` reports the export attribute, which `Env` does not record, so a
+set variable rejects rather than claim an unexported declaration. -/
+theorem expandTransform_assignment_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .assignment =
-      some (n.toUTF8.toList ++ [61] ++ quoteBytes v.toUTF8.toList) := by
+    expandTransform env (.variable n.toUTF8 none) .assignment = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
 /-- `@E` decodes ANSI-C escapes in the value's bytes. -/
@@ -664,12 +663,12 @@ theorem expandTransform_escaped {env : Env} {n v : String}
       some (decodeEscapes v.toUTF8.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
-/-- `@a` reports the attribute flags of a plain named variable; a plain
-named variable carries none, so it expands to empty, for a set-but-empty
-value as well as a nonempty ASCII one. -/
-theorem expandTransform_attributes {env : Env} {n v : String}
+/-- `@a` reports the attribute flags, which `Env` does not record, so a
+set variable rejects rather than claim no flags: an environment
+variable would report `x`. -/
+theorem expandTransform_attributes_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .attributes = some [] := by
+    expandTransform env (.variable n.toUTF8 none) .attributes = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
 /-- A non-ASCII value rejects every transform, including `@a`, since
