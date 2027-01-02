@@ -1,6 +1,7 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
+import BashLean.Semantics.LiteralMatch
 import BashLean.Semantics.BracketRun
 import BashLean.Semantics.Substring
 import BashLean.Semantics.TransformQuoting
@@ -112,52 +113,6 @@ end
 def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
     Option (List UInt8) :=
   if quotedPartsOk parts then bytes else none
-
-/-- Match a literal pattern at the head of the value. -/
-def hasPrefix (pat value : List UInt8) : Bool :=
-  match pat, value with
-  | [], _ => true
-  | _ :: _, [] => false
-  | b :: ps, c :: cs => b == c && hasPrefix ps cs
-
-/-- Remove a literal pattern as a prefix of `value`, once. -/
-def removePrefix (pat value : List UInt8) : List UInt8 :=
-  if hasPrefix pat value then value.drop pat.length else value
-
-/-- Remove a literal pattern as a suffix of `value`, once. -/
-def removeSuffix (pat value : List UInt8) : List UInt8 :=
-  if hasPrefix pat.reverse value.reverse then value.take (value.length - pat.length) else value
-
-/-- Replace the first occurrence of a literal pattern in `value`. -/
-def replaceFirst (pat repl : List UInt8) : List UInt8 → List UInt8
-  | [] => []
-  | b :: bs => if hasPrefix pat (b :: bs) then repl ++ bs.drop (pat.length - 1)
-               else b :: replaceFirst pat repl bs
-
-/-- Replace every non-overlapping occurrence of a literal pattern. -/
-def replaceAll : List UInt8 → List UInt8 → List UInt8 → List UInt8
-  | [], _, value => value
-  | _ :: _, _, [] => []
-  | pat@(_ :: _), repl, b :: bs =>
-    if hasPrefix pat (b :: bs) then repl ++ replaceAll pat repl (bs.drop (pat.length - 1))
-    else b :: replaceAll pat repl bs
-termination_by _ _ value => value.length
-decreasing_by
-  · rw [List.length_drop]
-    simp only [List.length_cons]
-    omega
-  · simp only [List.length_cons]
-    omega
-
-/-- Replace a literal pattern according to the mode. -/
-def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → List UInt8
-  | .first, pat, repl, value => replaceFirst pat repl value
-  | .all, pat, repl, value => replaceAll pat repl value
-  | .anchored .start, pat, repl, value =>
-    if hasPrefix pat value then repl ++ value.drop pat.length else value
-  | .anchored .finish, pat, repl, value =>
-    if pat.length ≤ value.length && hasPrefix pat (value.drop (value.length - pat.length))
-    then value.take (value.length - pat.length) ++ repl else value
 
 /-- Is `s` a plain variable name? -/
 def isVarName (s : String) : Bool :=
@@ -455,22 +410,41 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     | none => none
     | some rest => some (.any :: rest)
   | .bracket parts :: .literal b :: .bracket inner :: .literal close :: rest =>
-    if close.toList.getLast? == some 93 then
+    -- The literal between the brackets continues the first class
+    -- only while it is still open and does not close it; a literal
+    -- ending in `]` (`[[:alpha:]][[:digit:]]`, `[a-c][b]`) closes
+    -- the first bracket and the second `.bracket` is separate.
+    if bracketStillOpen parts && b.toList.getLast? != some 93 then
+      if close.toList.getLast? == some 93 then
+        match compilePattern env rest with
+        | none => none
+        | some restToks =>
+          (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
+            ++ bracketTailParts close)).map (· :: restToks)
+      else
+        match compilePattern env (.literal close :: rest) with
+        | none => none
+        | some restToks =>
+          (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
+    else
+      match compilePattern env (.literal b :: .bracket inner :: .literal close :: rest) with
+      | none => none
+      | some restToks => (bracketTok parts).map (· :: restToks)
+  | .bracket parts :: .literal b :: .bracket inner :: rest =>
+    -- A literal between brackets continues the first class only
+    -- while it is still open and the literal does not close it.
+    -- A literal ending in `]` closes the first bracket, so the
+    -- second `.bracket` is a separate class that must match a
+    -- second character.
+    if bracketStillOpen parts && b.toList.getLast? != some 93 then
       match compilePattern env rest with
       | none => none
       | some restToks =>
-        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
-          ++ bracketTailParts close)).map (· :: restToks)
-    else
-      match compilePattern env (.literal close :: rest) with
-      | none => none
-      | some restToks =>
         (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: .literal b :: .bracket inner :: rest =>
-    match compilePattern env rest with
-    | none => none
-    | some restToks =>
-      (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
+    else
+      match compilePattern env (.literal b :: .bracket inner :: rest) with
+      | none => none
+      | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .literal b :: rest =>
     -- An inner literal ending in `[` (`[a[]a]`) opens a nested
     -- bracket that the following literal does not close as Bash
@@ -488,28 +462,54 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
       | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .bracket inner :: .literal close :: rest =>
     -- A class followed directly by another class (`[[:alpha:][:digit:]]`)
-    -- shares the same closing `]`; absorb it into the bracket, as the
-    -- literal-between case above does.
-    if close.toList.getLast? == some 93 then
-      match compilePattern env rest with
-      | none => none
-      | some restToks =>
-        (bracketTok (parts ++ [.bracket inner] ++ bracketTailParts close)).map (· :: restToks)
+    -- shares the same closing `]` when the first is still open;
+    -- absorb it into the bracket, as the literal-between case
+    -- above does. A closed first bracket (`[a][b]`) leaves the
+    -- second class to match a second character.
+    if bracketStillOpen parts then
+      if close.toList.getLast? == some 93 then
+        match compilePattern env rest with
+        | none => none
+        | some restToks =>
+          (bracketTok (parts ++ [.bracket inner] ++ bracketTailParts close)).map (· :: restToks)
+      else
+        match compilePattern env (.literal close :: rest) with
+        | none => none
+        | some restToks =>
+          (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
     else
-      match compilePattern env (.literal close :: rest) with
+      match compilePattern env (.bracket inner :: .literal close :: rest) with
       | none => none
-      | some restToks =>
-        (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
+      | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .bracket inner :: .bracket inner2 :: rest =>
     -- Three or more classes directly inside one bracket
-    -- (`[[:alpha:][:digit:][:upper:]]`): gather the whole run of
-    -- consecutive `.bracket` parts plus a trailing closing `]`
-    -- into one `bracketTok` call, then compile the rest.
-    bracketRunCase env parts inner (.bracket inner2 :: rest)
+    -- (`[[:alpha:][:digit:][:upper:]]`) while the first is still
+    -- open: gather the whole run of consecutive `.bracket` parts
+    -- plus a trailing closing `]` into one `bracketTok` call,
+    -- then compile the rest. A closed first bracket (`[a][b][c]`)
+    -- is separate from the rest.
+    if bracketStillOpen parts then
+      bracketRunCase env parts inner (.bracket inner2 :: rest)
+    else
+      match compilePattern env (.bracket inner :: .bracket inner2 :: rest) with
+      | none => none
+      | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .bracket inner :: rest =>
-    match compilePattern env rest with
-    | none => none
-    | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
+    -- A second `.bracket` continues the first class only when the
+    -- first is still open, i.e. its last literal opens a POSIX
+    -- class or collating element (`[:alpha:` / `[[.c.`). When the
+    -- first bracket is already closed (`[a-c][b]`,
+    -- `[[:alpha:]][[:digit:]]`) the second is a separate class
+    -- that must match a second character, so it compiles on its
+    -- own; merging the two would match one character.
+    if bracketStillOpen parts then
+      match compilePattern env rest with
+      | none => none
+      | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
+    else
+      match compilePattern env (.bracket inner :: rest) with
+      | none => none
+      | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: ps =>
     -- A bracket whose last inner literal opens a nested class
     -- (`[:alpha:` or `[.a.`) is only closed by a following literal

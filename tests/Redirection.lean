@@ -981,6 +981,21 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 -- An unterminated bracket is a literal in Bash and matches nothing.
 #guard patExpand "cmd ${X^^[[:alpha:]}" == none
 #guard patExpand "cmd ${X^^[a[]a]}" == none
+-- Two separately closed brackets need two characters, so a
+-- single-character case-conversion pattern never matches; merging
+-- them into one class would convert. A `]` between the brackets
+-- closes the first even when it ends in a POSIX-class opener.
+#guard patExpand "cmd ${X^^[a-c][[:alpha:]]}" [("X", "abc")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]][[:digit:]]}" [("X", "abc123")] == some "abc123".toUTF8.toList
+#guard patExpand "cmd ${X^^[a-c][b]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[a][b]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[a][*]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[*][a]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[a][?]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[?][a]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X,,[a-c][[:alpha:]]}" [("X", "ABC")] == some "ABC".toUTF8.toList
+#guard patExpand "cmd ${X~~[a-c][[:alpha:]]}" [("X", "abc")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X^[]}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:alpha:]]}" == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:digit:]]}" [("X", "h3llo")] == some "h3llo".toUTF8.toList
 #guard patExpand "cmd ${X^^[^[:digit:]]}" == some "HELLO".toUTF8.toList
