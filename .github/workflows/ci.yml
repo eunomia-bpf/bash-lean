@@ -37,6 +37,8 @@ jobs:
         run: python3 tests/differential/test_control_flow.py
       - name: Arithmetic expansion
         run: lake env lean tests/Arithmetic.lean
+      - name: Substring differential examples
+        run: python3 tests/differential/test_substring.py
       - name: Parser CLI and binary frames
         run: python3 tests/parser/test_cli.py
       - name: Proof escapes check

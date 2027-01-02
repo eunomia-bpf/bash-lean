@@ -76,12 +76,16 @@ def substringChars (start n : Nat) (s : String) : String :=
 
 /-- The substring of `v` for already-parsed bounds, or `none` on Bash's
 error. The start is `off` from the front, or `v.length + off` for a
-negative offset; a negative start is empty before any end check. With
-no length the end is the value length; a negative length ends at
-`v.length + len`; an end before the start is an error. -/
+negative offset; a start before the value, or past its end, is empty
+before any end check. With no length the end is the value length; a
+negative length ends at `v.length + len`; an end before the start is
+an error, but only when the start is inside the value: a start past
+the end short-circuits to empty even for a negative length, as in
+`${X:100:-1}`. -/
 def substringOf (off : Int) (len : Option Int) (v : String) : Option (List UInt8) :=
   let start := if off < 0 then (v.length : Int) + off else off
   if start < 0 then some []
+  else if (v.length : Int) < start then some []
   else match len with
     | none => some (substringChars start.toNat v.length v).toUTF8.toList
     | some l =>
@@ -113,7 +117,8 @@ theorem substringChars_self (s : String) : substringChars 0 s.length s = s := by
 /-- Offset `0` with no length is the whole string. -/
 theorem substringOf_zero_none (s : String) : substringOf 0 none s = some s.toUTF8.toList := by
   have h0 : ¬ ((0 : Int) < 0) := by omega
-  simp only [substringOf, if_neg h0]
+  have hlen : ¬ ((s.length : Int) < 0) := by omega
+  simp only [substringOf, if_neg h0, if_neg hlen]
   have e1 : (Int.toNat (0 : Int)) = 0 := rfl
   rw [e1, substringChars_self]
 
@@ -122,11 +127,23 @@ theorem substringOf_past_end (s : String) {off : Int} (h : (s.length : Int) ≤ 
     substringOf off none s = some [] := by
   have ho : ¬ (off < 0) := by omega
   simp only [substringOf, if_neg ho]
-  have hd : s.toList.drop off.toNat = [] := by
-    have hle : s.toList.length ≤ off.toNat := by
-      rw [String.length_toList]; omega
-    exact drop_nil_of_length_le s.toList hle
-  simp [substringChars, hd]
+  by_cases hlt : (s.length : Int) < off
+  · rw [if_pos hlt]
+  · have hnot : ¬ ((s.length : Int) < off) := hlt
+    rw [if_neg hnot]
+    have hd : s.toList.drop off.toNat = [] := by
+      have hle : s.toList.length ≤ off.toNat := by
+        rw [String.length_toList]; omega
+      exact drop_nil_of_length_le s.toList hle
+    simp [substringChars, hd]
+
+/-- A start past the end is empty even with a negative length: the
+start check precedes the end check, as in `${X:100:-1}`. -/
+theorem substringOf_past_end_neg_length (s : String) {off l : Int}
+    (h : (s.length : Int) < off) (_hl : l < 0) :
+    substringOf off (some l) s = some [] := by
+  have ho : ¬ (off < 0) := by omega
+  simp only [substringOf, if_neg ho, if_pos h]
 
 /-- An empty bound is `0`, matching Bash's blank offset. -/
 theorem intBound?_empty : intBound? [] = some 0 := by
