@@ -7,6 +7,7 @@ import BashLean.Semantics.FileTest
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.Unset
 import BashLean.Parser.Parser
 
 /-! # Generic shell control-flow evaluator
@@ -22,9 +23,9 @@ filesystem state) plus the shell's `Env`. A result is the exit status
 Bash would report, or `none` when the construct needs a feature this
 layer does not model — command substitution, globs, tilde or brace
 expansion, word splitting, arrays, subscripts, function calls and
-definitions, coproc, pipelines of more than one stage, `select`,
-`(( … ))` conditions outside arithmetic evaluation, `case` patterns
-that are not statically determined, and every other dynamic form.
+definitions, coproc, pipelines of more than one stage, `select`, `(( … ))`
+conditions outside arithmetic evaluation, `case` patterns that are not
+statically determined, and every other dynamic form.
 Failing closed is the point: an unmodelled construct is rejected,
 never approximated.
 
@@ -47,18 +48,18 @@ What is modelled:
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
+  arguments as arithmetic expressions, `unset` deletes names from the
+  environment, and `return` reports `2` outside a function (this layer
+  defines no functions); the other builtins (`unmodelledBuiltins`) are
+  rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
   redirections are applied with `runRedirs` before the command runs,
-  and their descriptor changes are restored with
-  `restoreShellWorld` once the command has run, keeping the
-  filesystem effects of the opens: Bash applies redirections to a
-  copy of the descriptor table for a simple command, but a created
-  or truncated file stays created or truncated.
+  and their descriptor changes are restored with `restoreShellWorld`
+  once the command has run, keeping the filesystem effects of the
+  opens: Bash applies redirections to a copy of the descriptor table
+  for a simple command, but a created or truncated file stays.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
   changes do not leak back, while filesystem effects it makes stay
@@ -92,25 +93,21 @@ What is modelled:
 * `(( expr ))` as a command and `for (( … ))` use the same verified
   arithmetic evaluator (`evalArithText`) as `$(( … ))`.
 
-Fuel bounds every recursion that can loop: one unit per list chain,
-one per pipeline stage, one per loop iteration, one per `case` arm.
-Running out of fuel returns `none`, as does any unmodelled form.
-
-The evaluator is deliberately pure in the same shape as `runRedirs`:
-evaluators return `Option (ExitFlow × ShellState)`. `ExitFlow` is
+Fuel bounds every recursion that can loop; running out returns
+`none`, as does any unmodelled form. The evaluator is deliberately
+pure in the same shape as `runRedirs`: evaluators return
+`Option (ExitFlow × ShellState)`. `ExitFlow` is
 `normal` for an ordinary completion and `exit` when `exit` ended the
 enclosing shell; every sequencing form propagates `exit` without
 running further commands, and only a subshell converts it back to
-`normal`. The theorems below pin the sequencing laws that follow from
-that shape: the empty list is the identity, a chain after a skipped
-connector does not run, and the status of a chain is the status of
-its last executed pipeline.
+`normal`. The theorems below pin the sequencing laws that follow
+from that shape: the empty list is the identity, a skipped connector
+stops a chain, and a chain's status is its last executed pipeline's.
 -/
 
 namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
-
 /-- The exit status of a list when nothing in it runs. -/
 def zeroStatus : UInt8 := 0
 
@@ -245,6 +242,13 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- its mutations persist, but the prefix names go back
             -- to their pre-assignment values, as in Bash.
             let (st, envAfter) := evalLetArgs envRun args
+            let envFinal := restorePrefix env envAfter assignments
+            some (.normal st, (restoreShellWorld w wSetup, envFinal))
+          | "unset" =>
+            -- `unset` runs in the prefix-assignment environment and
+            -- its deletions persist, but the prefix names go back
+            -- to their pre-assignment values, as in Bash.
+            let (st, envAfter) := evalUnset envRun args
             let envFinal := restorePrefix env envAfter assignments
             some (.normal st, (restoreShellWorld w wSetup, envFinal))
           | "return" =>

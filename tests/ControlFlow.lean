@@ -250,6 +250,47 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "false; return 7" == some 2
 #guard statusOf "return 3; true" == some 0
 
+-- `unset` deletes variables and reports Bash 5.2's status: a bad
+-- option word is `2` with nothing processed, `-v` and `-f` together
+-- are `1`, `-v` reports `1` for an invalid identifier while the
+-- default mode ignores it, and `-n` suppresses deletion.
+#guard statusOf "unset" == some 0
+#guard statusOf "X=1; unset X" == some 0
+#guard statusOf "X=1; unset -v X" == some 0
+#guard statusOf "X=1; unset -v -v X" == some 0
+#guard statusOf "X=1; unset -vn X" == some 0
+#guard statusOf "X=1; unset -n -v X" == some 0
+#guard statusOf "X=1; unset -z X" == some 2
+#guard statusOf "X=1; unset -v -f X" == some 1
+#guard statusOf "X=1; unset -fv X" == some 1
+#guard statusOf "X=1; unset -v 1bad" == some 1
+#guard statusOf "X=1; unset 1bad" == some 0
+#guard statusOf "X=1; unset -v ''" == some 1
+#guard statusOf "X=1; unset ''" == some 0
+#guard statusOf "X=1; unset -f 1bad" == some 0
+#guard statusOf "X=1; unset -n 1bad" == some 0
+#guard statusOf "X=1; unset -n X" == some 0
+#guard statusOf "X=1; unset -- X" == some 0
+#guard statusOf "X=1; unset -v -- X" == some 0
+#guard statusOf "X=1; unset -v -- -v" == some 1
+#guard statusOf "X=1; unset -- -v" == some 0
+#guard statusOf "X=1; unset X -v" == some 0
+#guard statusOf "X=1; unset -v - X" == some 1
+#guard statusOf "X=1; unset -" == some 0
+#guard (runSrc "X=1; unset X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; unset -v X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; unset -n X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard (runSrc "X=1; Y=2; unset X Y").map (fun p => (Env.lookup p.2.2 "X", Env.lookup p.2.2 "Y")) ==
+  some (none, none)
+#guard (runSrc "X=1; Y=2; unset -v X 1bad Y").map
+    (fun p => (flowStatus p.1, Env.lookup p.2.2 "X", Env.lookup p.2.2 "Y")) == some (1, none, none)
+#guard (runSrc "unset -v X").map (fun p => flowStatus p.1) == some 0
+-- Prefix assignments are restored afterwards, as for `let`.
+#guard (runSrc "X=old; X=new unset -v X").map (fun p => Env.lookup p.2.2 "X") == some (some "old")
+#guard (runSrc "Y=keep; X=new unset -v Y").map (fun p => (Env.lookup p.2.2 "X", Env.lookup p.2.2 "Y")) ==
+  some (none, none)
+#guard statusOf "X=old; X=new unset -v X" == some 0
+
 -- `exit` ends the enclosing shell: following commands do not run,
 -- chains and conditions stop, `!` passes it through unnegated, and
 -- a subshell converts it back to an ordinary status.

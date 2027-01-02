@@ -186,7 +186,7 @@ and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "unset")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
@@ -197,9 +197,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, h5, h6, hm]
+  simp [h1, h2, h3, h4, h5, h6, h7, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -208,17 +208,17 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
   have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return" := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "unset" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
-  simp [h1, h2, h3, h4, h5, h6, hb]
+  simp [h1, h2, h3, h4, h5, h6, h7, hb]
 
 /-! ## `let` and `return` builtins -/
 
@@ -277,14 +277,14 @@ theorem evalSimple_prefix_external
     (hExec : runExternal w envRun name [arg] = some (st, wAfter))
     (hne : name ≠ "" ∧ arg ≠ "")
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "unset")
     (hb : unmodelledBuiltins.contains name = false) :
     evalSimple (fuel + 2) (w, env) prev
         ⟨.assignment a,
           [.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩,
            .word ⟨⟨0, 0⟩, [.literal arg.toUTF8]⟩]⟩ =
       some (.normal st, (restoreShellWorld w wAfter, env)) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     leadingAssignments, List.filterMap, SimplePartF.redirection?,
@@ -293,7 +293,181 @@ theorem evalSimple_prefix_external
     expandPartWords, expandParts, expandPart, expandArgs, ha, hExec, hb,
     fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨hn0, ha0⟩ := hne
-  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, hm, hExec]
+  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, h7, hm, hExec]
+/-! ## `unset` builtin -/
+
+/-- A valid identifier never starts with `-`, so it is never
+mistaken for an option word. -/
+theorem isVarName_head_not_dash {name : String} (h : isVarName name = true) :
+    (name.toList.head? == some '-') = false := by
+  cases hl : name.toList with
+  | nil => simp [isVarName, hl] at h
+  | cons c cs =>
+    have h2 : (c.isAlpha || c == '_') &&
+        cs.all (fun d => d.isAlpha || d.isDigit || d == '_') = true := by
+      have h' := h
+      unfold isVarName at h'
+      rw [hl] at h'
+      exact h'
+    have hc : c ≠ '-' := by
+      intro hd
+      subst hd
+      simp at h2
+    show (((c :: cs).head? == some '-')) = false
+    rw [show ((c :: cs).head? : Option Char) = some c from rfl]
+    simp [hc]
+
+/-- A single valid name is a name, not an option. -/
+theorem unsetOptions_single_of_valid {name : String} (h : isVarName name = true) :
+    unsetOptions [name] = (some (false, false, false), [name]) := by
+  have hn : name ≠ "--" := by
+    intro hn
+    subst hn
+    rw [show isVarName "--" = false from by decide] at h
+    exact absurd h (by decide)
+  rw [unsetOptions.eq_3 name [] hn]
+  have hc : ((name.toList.head? == some '-') && decide (name.length ≥ 2)) = false := by
+    simp [isVarName_head_not_dash h]
+  rw [ite_eq_right (by simp [hc])]
+
+/-- A single name not starting with `-` is a name, not an option. -/
+theorem unsetOptions_single_not_dash {name : String}
+    (hhead : (name.toList.head? == some '-') = false) :
+    unsetOptions [name] = (some (false, false, false), [name]) := by
+  have hn : name ≠ "--" := by
+    intro hn
+    subst hn
+    rw [show (("--" : String).toList.head? == some '-') = true from rfl] at hhead
+    exact absurd hhead (by decide)
+  rw [unsetOptions.eq_3 name [] hn]
+  rw [ite_eq_right (by simp [hhead])]
+
+/-- `unset -v` followed by a valid name parses as the variable
+flag and one name. -/
+theorem unsetOptions_v_single {name : String} (h : isVarName name = true) :
+    unsetOptions ["-v", name] = (some (true, false, false), [name]) := by
+  rw [unsetOptions.eq_3 "-v" [name] (by decide)]
+  rw [show ((("-v" : String).toList.head? == some '-') &&
+      decide (("-v" : String).length ≥ 2)) = true from rfl]
+  rw [show unsetOptFlags "-v" = some (true, false, false) from rfl,
+    unsetOptions_single_of_valid h]
+  rfl
+
+/-- `unset -v` followed by a name not starting with `-` parses as
+the variable flag and one name. -/
+theorem unsetOptions_v_single_not_dash {name : String}
+    (hhead : (name.toList.head? == some '-') = false) :
+    unsetOptions ["-v", name] = (some (true, false, false), [name]) := by
+  rw [unsetOptions.eq_3 "-v" [name] (by decide)]
+  rw [show ((("-v" : String).toList.head? == some '-') &&
+      decide (("-v" : String).length ≥ 2)) = true from rfl]
+  rw [show unsetOptFlags "-v" = some (true, false, false) from rfl,
+    unsetOptions_single_not_dash hhead]
+  rfl
+
+/-- `unset -n` followed by a valid name parses as the no-deletion
+flag and one name. -/
+theorem unsetOptions_n_single {name : String} (h : isVarName name = true) :
+    unsetOptions ["-n", name] = (some (false, false, true), [name]) := by
+  rw [unsetOptions.eq_3 "-n" [name] (by decide)]
+  rw [show ((("-n" : String).toList.head? == some '-') &&
+      decide (("-n" : String).length ≥ 2)) = true from rfl]
+  rw [show unsetOptFlags "-n" = some (false, false, true) from rfl,
+    unsetOptions_single_of_valid h]
+  rfl
+
+/-- `unset` with no arguments reports `0` and keeps the environment. -/
+theorem evalUnset_nil (env : Env) :
+    evalUnset env [] = (0, env) := rfl
+
+/-- A plain `unset X` deletes the binding and reports `0`. -/
+theorem evalUnset_plain_delete (env : Env) (name : String)
+    (h : isVarName name = true) :
+    evalUnset env [name] = (0, Env.delete env name) := by
+  unfold evalUnset
+  rw [unsetOptions_single_of_valid h]
+  simp [h]
+
+/-- A plain `unset` ignores an invalid identifier that is not an
+option word and reports `0`. -/
+theorem evalUnset_plain_invalid (env : Env) (name : String)
+    (h : isVarName name = false)
+    (hhead : (name.toList.head? == some '-') = false) :
+    evalUnset env [name] = (0, env) := by
+  unfold evalUnset
+  rw [unsetOptions_single_not_dash hhead]
+  simp [h]
+
+/-- `unset -v X` deletes the binding and reports `0`. -/
+theorem evalUnset_v_delete (env : Env) (name : String)
+    (h : isVarName name = true) :
+    evalUnset env ["-v", name] = (0, Env.delete env name) := by
+  unfold evalUnset
+  rw [unsetOptions_v_single h]
+  simp [h]
+
+/-- `unset -v X` reports `1` on an invalid identifier that is not
+an option word and keeps the environment. -/
+theorem evalUnset_v_invalid (env : Env) (name : String)
+    (h : isVarName name = false)
+    (hhead : (name.toList.head? == some '-') = false) :
+    evalUnset env ["-v", name] = (1, env) := by
+  unfold evalUnset
+  rw [unsetOptions_v_single_not_dash hhead]
+  simp [h]
+
+/-- A bad option word is a usage error: `2`, no name processed. -/
+theorem evalUnset_bad_option (env : Env) (name : String) :
+    evalUnset env ["-z", name] = (2, env) := by
+  have h1 : unsetOptions ["-z", name] = (none, "-z" :: [name]) := by
+    rw [unsetOptions.eq_3 "-z" [name] (by decide)]
+    rw [show ((("-z" : String).toList.head? == some '-') &&
+        decide (("-z" : String).length ≥ 2)) = true from rfl]
+    rw [show unsetOptFlags "-z" = none from rfl]
+    rw [ite_eq_left rfl]
+  unfold evalUnset
+  rw [h1]
+
+/-- `-v` and `-f` together report `1` and process no name. -/
+theorem evalUnset_vf_conflict (env : Env) (name : String)
+    (h : isVarName name = true) :
+    evalUnset env ["-v", "-f", name] = (1, env) := by
+  have h1 : unsetOptions ["-v", "-f", name] =
+      (some (true, true, false), [name]) := by
+    rw [unsetOptions.eq_3 "-v" ("-f" :: [name]) (by decide)]
+    rw [show ((("-v" : String).toList.head? == some '-') &&
+        decide (("-v" : String).length ≥ 2)) = true from rfl]
+    rw [show unsetOptFlags "-v" = some (true, false, false) from rfl]
+    rw [unsetOptions.eq_3 "-f" [name] (by decide)]
+    rw [show ((("-f" : String).toList.head? == some '-') &&
+        decide (("-f" : String).length ≥ 2)) = true from rfl]
+    rw [show unsetOptFlags "-f" = some (false, true, false) from rfl,
+      unsetOptions_single_of_valid h]
+    rfl
+  unfold evalUnset
+  rw [h1]
+  rfl
+
+/-- `-n` suppresses deletion, so the binding is kept. -/
+theorem evalUnset_n_keeps (env : Env) (name : String)
+    (h : isVarName name = true) :
+    evalUnset env ["-n", name] = (0, env) := by
+  unfold evalUnset
+  rw [unsetOptions_n_single h]
+  simp [h]
+
+/-- A bare `unset` reports `0` and leaves the state unchanged. -/
+theorem evalSimple_unset {fuel : Nat} {w : World} {env : Env} {prev : UInt8} :
+    evalSimple (fuel + 1) (w, env) prev
+        ⟨.word ⟨⟨0, 0⟩, [.literal "unset".toUTF8]⟩, []⟩ =
+      some (.normal 0, (w, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, evalUnset, unsetOptions,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self,
+    restorePrefix]
 /-! ## Case arm selection and status -/
 
 section
