@@ -21,13 +21,16 @@ operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
+slicing), tilde prefixes `~`, `~+` and `~-` resolved from `HOME`,
+`PWD` and `OLDPWD` (see `expandTilde`), and indirect expansions
+`${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
 variables (ASCII values only; see `expandTransform`). Every other
-construct — command or process substitution, arithmetic, globs, tilde,
-brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
+construct — command or process substitution, arithmetic, globs,
+named tilde prefixes `~user` (which need a user database `Env` does
+not model), brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
 `${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
@@ -225,6 +228,23 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
 
+/-- Expand a tilde prefix. An empty stem expands to `HOME`; when
+`HOME` is unset Bash falls back to a user-database lookup `Env` does
+not model, so the word is rejected rather than approximated. `+`
+expands to `PWD` and `-` to `OLDPWD`, falling back to the literal
+`~+` / `~-` when the directory variable is unset, as the here-string
+model does. Any other stem names a user and is rejected. -/
+def expandTilde (env : Env) (stem : ByteArray) : Option (List UInt8) :=
+  if stem.isEmpty then
+    match Env.lookup env "HOME" with
+    | some home => some home.toUTF8.toList
+    | none => none
+  else if stem == "+".toUTF8 then
+    some ((Env.lookup env "PWD").getD "~+").toUTF8.toList
+  else if stem == "-".toUTF8 then
+    some ((Env.lookup env "OLDPWD").getD "~-").toUTF8.toList
+  else none
+
 mutual
 /-- Expand one statically determined word part. Dynamic parts return
 `none`. -/
@@ -239,6 +259,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
     | .error _ => none
   | .doubleQuoted parts => whenQuotedOk parts (expandParts env parts)
   | .localized parts => whenQuotedOk parts (expandParts env parts)
+  | .tilde stem => expandTilde env stem
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | .parameter (.names stem mode) => expandNames env stem mode
