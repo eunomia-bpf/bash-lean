@@ -50,6 +50,13 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "return 3" == some 2
 #guard evalStatus "return 1 2" == some 1
 #guard evalStatus "return abc" == some 2
+#guard evalStatus "unset" == some 0
+#guard evalStatus "X=1; unset X" == some 0
+#guard (runEval "X=1; unset X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard evalStatus "X=1; unset -v 1bad" == some 1
+#guard evalStatus "X=1; unset -x X" == some 2
+#guard evalStatus "X=1; unset -v -f X" == some 1
+#guard evalStatus "X=1; unset -n X" == some 0
 -- `&` and multi-stage pipelines fail closed: parsed, but `none`.
 #guard evalStatus "true &" == none
 #guard evalStatus "true | true" == none

@@ -48,11 +48,14 @@ import BashLean.Semantics.ArithParseProofs
 import BashLean.Semantics.ArithParseChainProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ConditionalProofs
+import BashLean.Semantics.UnsetProofs
 import BashLean.Semantics.BraceLiteralProofs
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
 import BashLean.Semantics.SimpleCommand
+import BashLean.Semantics.Unset
+import BashLean.Semantics.Let
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs
 
