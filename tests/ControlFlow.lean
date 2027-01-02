@@ -282,6 +282,25 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=2 < nofile; [[ $X == 2 ]]" == some 0
 #guard statusOf "X=f; X=g > \"$X\"; : < g" == some 0
 #guard statusOf "X=f; X=g : > \"$X\"; : < f" == some 0
+#guard statusOf "X=f; > \"$X\" X=g; : < g" == some 0
+#guard statusOf "X=old; < nofile X=new; [[ $X == new ]]" == some 0
+#guard statusOf "X=first < nofile X=last; [[ $X == last ]]" == some 0
+#guard statusOf "X=old; X=new < nofile || [[ $X == new ]]" == some 0
+#guard statusOf "X=1 > f < nofile; : < f" == some 0
+-- The expanded fields decide whether there is a command word.
+#guard statusOf "X=old; X=new $UNSET; [[ $X == new ]]" == some 0
+#guard statusOf "X=old; X=new \"$UNSET\"; [[ $X == new ]]" == some 1
+#guard statusOf "X=old; X=new $UNSET < nofile; [[ $X == new ]]" == some 0
+#guard statusOf "\"$UNSET\"" == some 127
+#guard statusOf "false; $UNSET" == some 0
+#guard statusOf "$UNSET false" == some 1
+#guard statusOf "$UNSET exit 3" == some 3
+-- The words expand before the prefix assignments.
+#guard statusOf "X=true; X=false $X" == some 0
+#guard statusOf "X=3; X=4 exit $X" == some 3
+-- A quoted builtin name, and a name from an expansion, reject too.
+#guard statusOf "\"echo\" a" == none
+#guard statusOf "C=echo; $C a" == none
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []

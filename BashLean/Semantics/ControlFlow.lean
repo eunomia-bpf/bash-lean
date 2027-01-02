@@ -1,6 +1,7 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
+import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
@@ -109,40 +110,6 @@ open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
 /-- The exit status of a list when nothing in it runs. -/
 def zeroStatus : UInt8 := 0
 
-/-- Is this word a plain variable name, as an assignment target must
-be? Reuses the indirect-expansion name test. -/
-def assignNameOk (n : ByteArray) : Bool :=
-  match String.fromUTF8? n with
-  | some s => isVarName s
-  | none => false
-
-/-- Apply one scalar assignment `name=value` whose value has already
-expanded. An append `name+=value` concatenates onto the current
-value (empty when unset), as in Bash. -/
-def applyAssign (env : Env) (name : String) (op : AssignOp)
-    (value : String) : Env :=
-  match op, Env.lookup env name with
-  | .set, _ => Env.set env name value
-  | .append, some old => Env.set env name (old ++ value)
-  | .append, none => Env.set env name value
-
-/-- Apply one parsed assignment. Subscripted and array values are
-outside this layer (`Env` has no arrays), so they reject. -/
-def applyAssignment (env : Env) (a : Assignment Word) : Option Env :=
-  match a.subscript with
-  | some _ => none
-  | none =>
-    match String.fromUTF8? a.name with
-    | none => none
-    | some name =>
-      if !assignNameOk a.name then none
-      else match a.value with
-        | .scalar w =>
-          match staticString? env w with
-          | some value => some (applyAssign env name a.op value)
-          | none => none
-        | .array _ => none
-
 /-- Is the word exactly one unquoted literal part? Used to recognise
 builtins and the `exit` argument without expanding anything else. -/
 def isLiteralWord (w : Word) (s : String) : Bool :=
@@ -202,81 +169,38 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
     let redirs := redirections parts.toList
     let words : List Word := parts.toList.filterMap fun p =>
       match p with | .word arg => some arg | _ => none
-    -- Leading assignments only: the first non-assignment part ends
-    -- the assignment prefix, as in Bash.
-    let (pre, _rest) := splitAssignmentPrefix parts.toList
-    match words with
-    | [] =>
-      -- Assignment-only command: the new environment persists, also if
-      -- a redirection fails, and the redirections see it.
-      match expandPrefix fuel env pre with
+    let assignments := leadingAssignments parts.toList
+    match expandArgs env words with
+    | none => none
+    | some [] =>
+      match expandPrefix fuel env assignments with
       | none => none
       | some envRun =>
         match runRedirs w envRun redirs with
         | (.ok (), wSetup) => some (.normal 0, (restoreShellWorld w wSetup, envRun))
         | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, envRun))
         | _ => none
-    | firstWord :: argWords =>
+    | some (name :: args) =>
       match runRedirs w env redirs with
       | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
       | (.blocked, _) => none
       | (.unsupported _, _) => none
       | (.ok (), wSetup) =>
-        match expandPrefix fuel env pre with
+        match expandPrefix fuel env assignments with
         | none => none
         | some envRun =>
-          match staticString? envRun firstWord with
-          | none => none
-          | some name =>
-            match expandArgs envRun argWords with
+          match name with
+          | "true" | ":" => some (.normal 0, (restoreShellWorld w wSetup, env))
+          | "false" => some (.normal 1, (restoreShellWorld w wSetup, env))
+          | "exit" =>
+            match exitStatus prev args with
+            | some st => some (.exit st, (restoreShellWorld w wSetup, env))
             | none => none
-            | some argStrings =>
-              match name with
-              | "true" | ":" => some (.normal 0, (restoreShellWorld w wSetup, env))
-              | "false" => some (.normal 1, (restoreShellWorld w wSetup, env))
-              | "exit" =>
-                match exitStatus prev argStrings with
-                | some st => some (.exit st, (restoreShellWorld w wSetup, env))
-                | none => none
-              | _ =>
-                if unmodelledBuiltins.contains name then none else
-                match runExternal wSetup envRun name argStrings with
-                | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
-                | none => none
-
-/-- Split a simple command's parts into its leading assignment prefix
-and the remainder, in order. -/
-def splitAssignmentPrefix : List SimplePart → List (Located (Assignment Word)) × List SimplePart
-  | [] => ([], [])
-  | (.assignment a) :: rest =>
-    let ⟨pre, tail⟩ := splitAssignmentPrefix rest
-    (a :: pre, tail)
-  | p :: rest => ([], p :: rest)
-
-/-- Expand the assignment prefix in order, threading the environment.
-The first failing assignment rejects the command. -/
-def expandPrefix (fuel : Nat) (env : Env) : List (Located (Assignment Word)) → Option Env
-  | [] => some env
-  | a :: rest =>
-    match fuel with
-    | 0 => none
-    | fuel + 1 =>
-      match applyAssignment env a.value with
-      | none => none
-      | some env' => expandPrefix fuel env' rest
-
-/-- Expand argument words, in order. An unquoted empty expansion yields no field; a quoted word always yields one field, possibly empty. -/
-def expandArgs (env : Env) : List Word → Option (List String)
-  | [] => some []
-  | w :: ws =>
-    match staticString? env w with
-    | none => none
-    | some s =>
-      match expandArgs env ws with
-      | none => none
-      | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then some rest
-          else some (s :: rest)
+          | _ =>
+            if unmodelledBuiltins.contains name then none else
+            match runExternal wSetup envRun name args with
+            | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
 
 /-- Run one command. `fuel` bounds compound recursion; simple commands
 delegate to `evalSimple`. -/

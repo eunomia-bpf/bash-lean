@@ -41,6 +41,8 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "true &" == none
 #guard evalStatus "true | true" == none
 #guard evalStatus "break" == none
+#guard evalStatus "if [ 1 = 1 ]; then true; else false; fi" == none
+#guard evalStatus "echo a || false" == none
 #guard evalStatus "X=1" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
 
