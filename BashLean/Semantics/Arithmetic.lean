@@ -39,11 +39,17 @@ def scalarRead (fuel : Nat) (env : Env) (name : String) (idx : Int) :
 
 /-- Write `v` into the scalar element of `name` at an
 already-evaluated index, in the environment produced by evaluating
-the index and the value. Index `0` updates the scalar variable;
-every other index names a distinct array element that the scalar
-`Env` cannot hold, so the environment is left unchanged. -/
+the index and the value. Index `0` updates the scalar variable.
+Index `-1` also updates it, but only when `name` is already set:
+in Bash 5.2 a negative subscript on a scalar is treated as the
+last element, and the last element of a set scalar is element
+`0`, while an unset name has no element to write. Every other
+index names a distinct array element that the scalar `Env` cannot
+hold, so the environment is left unchanged. -/
 def scalarWrite (env : Env) (name : String) (idx v : Int) : Int × Env :=
-  if idx = 0 then (v, Env.set env name (toString v)) else (v, env)
+  if idx = 0 || (idx = -1 && (Env.lookup env name).isSome) then
+    (v, Env.set env name (toString v))
+  else (v, env)
 /-- Evaluate an arithmetic expression, threading the `Env` so
 assignments persist. A division by zero, a negative exponent, a
 recursive variable failure or fuel exhaustion yields `err` with
@@ -685,14 +691,16 @@ theorem evalArith_assignSub_zero {fuel : Nat} {env env2 env3 : Env} {name : Stri
       .ok (wrap64 v) (Env.set env3 name (toString (wrap64 v))) := by
   simp [evalArith, he, hi, scalarWrite]
 
-/-- A subscripted assignment at any other index yields the value
-but leaves the environment unchanged. -/
+/-- A subscripted assignment at an index other than `0` or `-1`
+yields the value but leaves the environment unchanged. The `-1`
+cases, where a set scalar is written instead, are proved in
+`ArithNegOneProofs`. -/
 theorem evalArith_assignSub_nonzero {fuel : Nat} {env env2 env3 : Env} {name : String}
-    {idx e : Arith} {v i : Int} (hi : i ≠ 0)
+    {idx e : Arith} {v i : Int} (hi0 : i ≠ 0) (hi1 : i ≠ -1)
     (he : evalArith fuel env e = .ok v env2)
     (hidx : evalArith fuel env2 idx = .ok i env3) :
     evalArith (fuel + 1) env (.assignSub name idx e) = .ok (wrap64 v) env3 := by
-  simp [evalArith, he, hidx, scalarWrite, hi]
+  simp [evalArith, he, hidx, scalarWrite, hi0, hi1]
 
 /-- The skipped-branch fold reads every variable as `0`,
 whatever the environment holds. -/

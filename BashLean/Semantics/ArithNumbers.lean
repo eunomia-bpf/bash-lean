@@ -31,9 +31,12 @@ grammar rather than approximating it.
 
 Intentionally unsupported, and reported as `none`: array-valued
 storage. Subscripts `name[index]` are modelled for scalars: index
-`0` reads and writes the scalar variable, any other index reads as
-`0` and writes leave the `Env` unchanged. Associative subscripts
-(`[@]`, `[*]`) and the `let` builtin forms are also unsupported.
+`0` reads and writes the scalar variable, index `-1` reads as `0`
+and writes a set scalar (the last element of a set scalar is
+element `0`; an unset name has no element to write), any other
+index reads as `0` and writes leave the `Env` unchanged.
+Associative subscripts (`[@]`, `[*]`) and the `let` builtin forms
+are also unsupported.
 Everything else in the operator grammar above is covered.
 -/
 
