@@ -560,3 +560,88 @@ class WordExpansionTransforms(unittest.TestCase):
         self.assertEqual(bash_transform("é", "Q", locale="C"),
                          "$'\\303\\251'")
         self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")
+
+
+# (value of V, expression, expected expansion). The Lean side of this
+# table is the `subWord` / `subValue` `#guard` suite in
+# tests/Redirection.lean. A scalar is a one-element array in Bash:
+# index `0` (and `-1` in the value form) selects the value, every other
+# index is unset. The length form rejects negative indices in Bash, so
+# those cases are pinned by their error exit status instead.
+SUBSCRIPT_CASES = [
+    ("hello", "${V[0]}", "hello"),
+    ("hello", "${V[-1]}", "hello"),
+    ("hello", "${V[1]}", ""),
+    ("hello", "${V[-2]}", ""),
+    ("hello", "${V[2]}", ""),
+    ("hello", "${V[0x0]}", "hello"),
+    ("hello", "${V[0x1]}", ""),
+    ("hello", "${V[010]}", ""),
+    ("hello", "${V[+0]}", "hello"),
+    ("hello", "${V[-0]}", "hello"),
+    ("hello", "${V[00]}", "hello"),
+    ("hello", "${V[ 0 ]}", "hello"),
+    ("hello", "${#V[0]}", "5"),
+    ("hello", "${#V[1]}", "0"),
+    ("hello", "${#V[0x0]}", "5"),
+    ("hello", "${V[0]-D}", "hello"),
+    ("hello", "${V[1]-D}", "D"),
+    ("hello", "${V[-1]-D}", "hello"),
+    ("hello", "${V[0]+A}", "A"),
+    ("hello", "${V[1]+A}", ""),
+    ("hello", "${V[0]#h}", "ello"),
+    ("hello", "${V[1]#h}", ""),
+    ("hello", "${V[0]/l/L}", "heLlo"),
+    ("hello", "${V[1]/l/L}", ""),
+    ("hello", "${V[0]:1:2}", "el"),
+    ("hello", "${V[1]:1:2}", ""),
+    ("hello", "${V[0]@U}", "HELLO"),
+    ("hello", "${V[1]@U}", ""),
+    ("hello", "${V[0]@Q}", "'hello'"),
+    ("hello", "${V[1]@Q}", ""),
+    ("hello", "${V[0]@A}", "V='hello'"),
+    ("hello", "${V[1]@A}", ""),
+    ("hello", "${V[0]^}", "Hello"),
+    ("hello", "${V[0]~}", "Hello"),
+    ("hello", "${V[1]^}", ""),
+    (None, "${V[0]}", ""),
+    (None, "${V[-1]}", ""),
+    (None, "${#V[0]}", "0"),
+    ("", "${V[0]}", ""),
+    ("", "${#V[0]}", "0"),
+    ("héllo", "${#V[0]}", "5"),
+]
+
+# Expressions whose length form Bash rejects with a bad array subscript.
+SUBSCRIPT_LENGTH_ERRORS = [
+    ("hello", "${#V[-1]}"),
+    ("hello", "${#V[-2]}"),
+]
+
+
+def bash_subscript(value, expr):
+    prefix = "unset V\n" if value is None else f"V={value!r}\n"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k != "V"})
+    return proc.stdout
+
+
+class WordExpansionSubscripts(unittest.TestCase):
+    def test_subscripts_match_lean_guards(self):
+        for value, expr, expected in SUBSCRIPT_CASES:
+            with self.subTest(value=value, expr=expr):
+                self.assertEqual(bash_subscript(value, expr), expected)
+
+    def test_length_form_rejects_negative_indices(self):
+        for value, expr in SUBSCRIPT_LENGTH_ERRORS:
+            with self.subTest(value=value, expr=expr):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     f"V={value!r}\nprintf '%s' \"{expr}\"\n"],
+                    capture_output=True, text=True,
+                    env={k: v for k, v in os.environ.items() if k != "V"})
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("bad array subscript", proc.stderr)

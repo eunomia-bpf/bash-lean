@@ -2,13 +2,16 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Subscript
 
 /-!
 # Static word expansion
 
 The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
+`${NAME}` / `${#NAME}` lookups, integer-literal subscripts on plain named
+variables (`${NAME[0]}`, `${NAME[-1]}`, …: see `lookupScalarAt`), the
+non-assigning, non-aborting default
 operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
 `${NAME:+word}` with recursively expanded operands, and the literal
 pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
@@ -31,8 +34,9 @@ brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
 `${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
+positional and special parameters, non-literal subscripts, and
+operators applied to a subscripted indirect target — are rejected with
+`none` rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
 when its expansion is statically determined.
 -/
@@ -41,18 +45,10 @@ namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
-/-- The name of a bare variable parameter, if it is a plain name. -/
+/-- The name of a variable parameter, if it is a plain named variable with
+a decodable name, whether or not it carries a subscript. -/
 def varName? : Parameter (List WordPart) → Option String
-  | .variable name none => String.fromUTF8? name
-  | _ => none
-
-/-- Expand a statically determined parameter. Only plain named variables
-occur; anything else is not statically determined. -/
-def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
-  | .variable name none =>
-    match String.fromUTF8? name with
-    | some n => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
-    | none => none
+  | .variable name _ => String.fromUTF8? name
   | _ => none
 
 /-- Look up a plain named variable: `some (Env.lookup env n)` when the
@@ -268,7 +264,7 @@ operators `=` / `:=` mutate the environment and the error operators `?` /
 def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool →
     List WordPart → Option (List UInt8)
   | env, p, op, testNull, operand =>
-    match lookupVar p env with
+    match lookupScalarAt env p true with
     | none => none
     | some val =>
       match op with
@@ -315,7 +311,7 @@ def literalPartsOk : List WordPart → Bool
 def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
     Option (List UInt8)
   | env, p, side, _, pattern =>
-    match lookupVar p env with
+    match lookupScalarAt env p true with
     | none => none
     | some val =>
       match val with
@@ -336,7 +332,7 @@ absent replacement deletes the matched bytes. -/
 def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, mode, pattern, replacement =>
-    match lookupVar p env with
+    match lookupScalarAt env p true with
     | none => none
     | some val =>
       match val with
@@ -441,7 +437,7 @@ termination_by ps => sizeOf ps
 def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
     Option (List WordPart) → Option (List UInt8)
   | env, p, upper, all, pattern =>
-    match lookupVar p env with
+    match lookupScalarAt env p true with
     | none => none
     | some val =>
       match val with
@@ -462,7 +458,7 @@ toggling the case of matching characters. -/
 def expandToggleCase : Env → Parameter (List WordPart) → Bool →
     Option (List WordPart) → Option (List UInt8)
   | env, p, all, pattern =>
-    match lookupVar p env with
+    match lookupScalarAt env p true with
     | none => none
     | some val =>
       match val with
@@ -636,9 +632,10 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
   match varName? p with
   | none => none
   | some n =>
-    match Env.lookup env n with
-    | none => some []
-    | some v =>
+    match lookupScalarAt env p true with
+    | none => none
+    | some none => some []
+    | some (some v) =>
       let bs := v.toUTF8.toList
       if !asciiBytes bs then none
       else match t with
@@ -661,8 +658,8 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, true, p, op => expandIndirect env p op
   | env, false, p, .value => expandParam env p
   | env, false, p, .length =>
-    match varName? p with
-    | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+    match lookupScalarAt env p false with
+    | some val => some ((toString (Option.getD (val.map String.length) 0)).toUTF8.toList)
     | none => none
   | env, false, p, .defaulting op testNull operand => expandDefaulting env p op testNull operand
   | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
@@ -683,11 +680,11 @@ special referrer, or a subscripted target (arrays are not modelled by
 `Env`) all fail closed with `none`, as Bash reports an invalid
 indirect expansion there. -/
 def resolveIndirect : Env → Parameter (List WordPart) → Option (Parameter (List WordPart))
-  | env, .variable name none =>
+  | env, .variable name sub =>
     match String.fromUTF8? name with
     | some n =>
       match Env.lookup env n with
-      | some target => if isVarName target then some (.variable target.toUTF8 none) else none
+      | some target => if isVarName target then some (.variable target.toUTF8 sub) else none
       | none => none
     | none => none
   | _, _ => none
@@ -706,8 +703,8 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
   | env, p, .length =>
     match resolveIndirect env p with
     | some q =>
-      match varName? q with
-      | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+      match lookupScalarAt env q false with
+      | some val => some ((toString (Option.getD (val.map String.length) 0)).toUTF8.toList)
       | none => none
     | none => none
   | env, p, .defaulting op testNull operand =>
@@ -750,7 +747,7 @@ runs to the end. An unset variable expands to empty. -/
 def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, offset, length =>
-    match if boundsOk offset length then lookupVar p env else none with
+    match if boundsOk offset length then lookupScalarAt env p true else none with
     | none => none
     | some val =>
       match val with
