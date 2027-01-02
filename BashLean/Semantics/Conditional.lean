@@ -12,7 +12,7 @@ open BashLean.Syntax BashLean.Parser BashLean.OS
 
 The pattern and numeric comparison layer of `[[ … ]]`, shared by
 the control-flow evaluator: pattern comparisons compile the right
-operand through `compileCondPattern` (quoting and expansions keep
+operand through `compilePatParts` (quoting and expansions keep
 their pattern meaning, unquoted arithmetic expansions are expanded
 first and re-read as glob syntax), and numeric comparisons evaluate
 both operands as arithmetic with `evalArithText` (unset and
@@ -42,124 +42,6 @@ def globMatchFuel : Nat → List GlobTok → List UInt8 → Bool
 string, anchored at both ends. -/
 def casePatternMatches (toks : List GlobTok) (subject : List UInt8) : Bool :=
   globMatchFuel (toks.length + subject.length + 1) toks subject
-
-/-- Compile a `[[ … ]]` right operand as a pattern: `compilePattern`
-plus unquoted arithmetic expansions. Bash expands an arithmetic
-expansion first and re-reads its bytes as glob syntax, exactly as
-for an unquoted parameter, so its bytes go through `compileBytes`.
-Command and process substitutions stay rejected: this layer has no
-executor to produce their bytes. The bracket cases mirror
-`compilePattern`, since a class can span several parts. -/
-def compileCondPattern (env : Env) : List WordPart → Option (List GlobTok)
-  | [] => some []
-  | .literal b :: ps =>
-    match compileCondPattern env ps with
-    | none => none
-    | some rest => some (b.toList.map GlobTok.lit ++ rest)
-  | .escaped b :: ps =>
-    match compileCondPattern env ps with
-    | none => none
-    | some rest => some (.lit b :: rest)
-  | .continuation :: ps => compileCondPattern env ps
-  | .singleQuoted b :: ps =>
-    match compileCondPattern env ps with
-    | none => none
-    | some rest => some (b.toList.map GlobTok.lit ++ rest)
-  | .ansiCQuoted spelling :: ps =>
-    match decodeAnsiC .utf8 spelling with
-    | .error _ => none
-    | .ok b =>
-      match compileCondPattern env ps with
-      | none => none
-      | some rest => some (b.toList.map GlobTok.lit ++ rest)
-  | .doubleQuoted parts :: ps =>
-    match expandParts env parts with
-    | none => none
-    | some bs =>
-      match compileCondPattern env ps with
-      | none => none
-      | some rest => some (bs.map GlobTok.lit ++ rest)
-  | .localized parts :: ps =>
-    match expandParts env parts with
-    | none => none
-    | some bs =>
-      match compileCondPattern env ps with
-      | none => none
-      | some rest => some (bs.map GlobTok.lit ++ rest)
-  | .parameter (.bare p) :: ps =>
-    match expandParam env p with
-    | none => none
-    | some bs =>
-      match compileBytes bs with
-      | none => none
-      | some toks =>
-        match compileCondPattern env ps with
-        | none => none
-        | some rest => some (toks ++ rest)
-  | .parameter (.braced false p op) :: ps =>
-    match expandBraced env false p op with
-    | none => none
-    | some bs =>
-      match compileBytes bs with
-      | none => none
-      | some toks =>
-        match compileCondPattern env ps with
-        | none => none
-        | some rest => some (toks ++ rest)
-  | .arithmetic _ parts :: ps =>
-    match expandArith env parts with
-    | none => none
-    | some bs =>
-      match compileBytes bs with
-      | none => none
-      | some toks =>
-        match compileCondPattern env ps with
-        | none => none
-        | some rest => some (toks ++ rest)
-  | .star :: ps =>
-    match compileCondPattern env ps with
-    | none => none
-    | some rest => some (.all :: rest)
-  | .question :: ps =>
-    match compileCondPattern env ps with
-    | none => none
-    | some rest => some (.any :: rest)
-  | .bracket parts :: .literal b :: .bracket inner :: .literal close :: rest =>
-    if close.toList.getLast? == some 93 then
-      match compileCondPattern env rest with
-      | none => none
-      | some restToks =>
-        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
-          ++ bracketTailParts close)).map (· :: restToks)
-    else
-      match compileCondPattern env (.literal close :: rest) with
-      | none => none
-      | some restToks =>
-        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: .literal b :: .bracket inner :: rest =>
-    match compileCondPattern env rest with
-    | none => none
-    | some restToks =>
-      (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: .literal b :: rest =>
-    if b.toList.getLast? == some 93 then
-      match compileCondPattern env rest with
-      | none => none
-      | some restToks => (bracketTok (parts ++ bracketTailParts b)).map (· :: restToks)
-    else
-      match compileCondPattern env (.literal b :: rest) with
-      | none => none
-      | some restToks => (bracketTok parts).map (· :: restToks)
-  | .bracket parts :: .bracket inner :: rest =>
-    match compileCondPattern env rest with
-    | none => none
-    | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: ps =>
-    match compileCondPattern env ps with
-    | none => none
-    | some rest => (bracketTok parts).map (· :: rest)
-  | _ :: _ => none
-termination_by ps => (sizeOf ps, 0)
 
 /-- A compiled pattern part for matching: a flat sequence of
 single-byte tokens, or an extended pattern. The token list is

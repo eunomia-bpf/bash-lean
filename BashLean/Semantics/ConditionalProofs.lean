@@ -11,10 +11,6 @@ open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
 
 /-! ## Conditional pattern and numeric comparisons -/
 
-/-- An unquoted `*` compiles to a bare `all` token. -/
-theorem compileCondPattern_nil (env : Env) :
-    compileCondPattern env ([] : List WordPart) = some [] := by
-  rw [compileCondPattern]
 theorem toByteArray_toList (l : List UInt8) :
     (List.toByteArray l).toList = l := by
   rw [byteArray_toList_eq_data_toList]
@@ -25,68 +21,262 @@ theorem toByteArray_toList (l : List UInt8) :
     | case2 => simp_all
   rw [hdata]
 
-theorem compileCondPattern_star (env : Env) :
-    compileCondPattern env [.star] = some [.all] := by
-  rw [compileCondPattern, compileCondPattern]
 theorem compilePatParts_star (env : Env) :
     compilePatParts env [.star] = some [.toks [.all]] := by
   show compilePatPartsFuel env true 128 [.star] = _
   rw [compilePatPartsFuel.eq_def]
   simp [compilePatSeg, compilePatSegFuel, compilePatPartsFuel]
 
-/-- A literal prefix followed by `*` compiles to its literal
-tokens then `all`. -/
-theorem compileCondPattern_lit_star (env : Env) (b : ByteArray) :
-    compileCondPattern env [.literal b, .star] =
-      some (b.toList.map GlobTok.lit ++ [.all]) := by
-  rw [compileCondPattern, compileCondPattern_star]
 /-- The inner parts of a POSIX class as the parser emits them,
 built from byte lists directly. -/
 private def posixParts (name : List UInt8) : List WordPart :=
   [.literal (List.toByteArray ([91, 58] ++ name ++ [58]))]
 
-/-- A double-quoted `*` stays a literal byte: quoting disables
-glob meaning. -/
-theorem compileCondPattern_doubleQuoted_star (env : Env) :
-    compileCondPattern env [.doubleQuoted [.literal "*".toUTF8]] =
-      some [.lit 42] := by
-  have h : ("*".toUTF8 : ByteArray).toList = [42] := by
-    rw [show ("*".toUTF8 : ByteArray) = "*".toByteArray from rfl, byteArray_toList_eq_data_toList]
-    decide
-  rw [compileCondPattern]
-  simp only [expandParts, expandPart]
-  rw [h, compileCondPattern_nil]
-  rfl
 /-- The part list of a closed POSIX class plus its closing
 literal, as the parser emits them. -/
 private def posixClassPart (name : List UInt8) : List WordPart :=
   [.bracket (posixParts name), .literal (List.toByteArray [93])]
 
-/-- An unquoted parameter re-reads its bytes as glob syntax, so a
-value of `h*` compiles to a literal `h` then `all`. -/
-theorem compileCondPattern_param_star {env : Env} {n : String}
-    (h : Env.lookup env n = some "h*") :
-    compileCondPattern env [.parameter (.bare (.variable n.toUTF8 none))] =
-      some [.lit 104, .all] := by
-  have h1 : expandParam env (.variable n.toUTF8 none) = some [104, 42] := by
-    have hn : String.fromUTF8? n.toUTF8 = some n := fromUTF8?_toByteArray n
-    have hb : ("h*".toUTF8 : ByteArray).toList = [104, 42] := by
-      rw [show ("h*".toUTF8 : ByteArray) = "h*".toByteArray from rfl, byteArray_toList_eq_data_toList]
-      decide
-    show (match String.fromUTF8? n.toUTF8 with
-      | some n' => some (Option.getD ((Env.lookup env n').map (fun s => s.toUTF8.toList)) [])
-      | none => none) = some [104, 42]
-    rw [hn]
-    show some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) []) = some [104, 42]
-    rw [h]
-    show some ("h*".toUTF8.toList) = some [104, 42]
-    rw [hb]
-  rw [compileCondPattern, h1, compileCondPattern]
-  rfl
+/-- A bracket whose bytes are one POSIX class compiles to a
+single POSIX item. The byte list is the parser's inner literal
+`[`:name`:` closed by the separating `]`. -/
+private theorem bracketTok_alpha : bracketTok
+    [.literal (List.toByteArray [91, 58, 97, 108, 112, 104, 97, 58])] =
+    some (.bracket false [.posix [97, 108, 112, 104, 97, 58]]) := by
+  have htoList : (List.toByteArray [91, 58, 97, 108, 112, 104, 97, 58]).toList =
+      [91, 58, 97, 108, 112, 104, 97, 58] := by
+    rw [byteArray_toList_eq_data_toList]
+    rfl
+  have hname : posixName [97, 108, 112, 104, 97, 58, 93, 93] =
+      some ([97, 108, 112, 104, 97, 58], [93]) := by
+    unfold posixName
+    simp [posixName]
+  have hnil : bracketBytes ([] : List WordPart) = some [] := by
+    rw [bracketBytes.eq_def]
+  have hb : bracketBytes
+      [.literal (List.toByteArray [91, 58, 97, 108, 112, 104, 97, 58])] =
+      some [91, 58, 97, 108, 112, 104, 97, 58, 93] := by
+    rw [bracketBytes.eq_def]
+    dsimp only
+    rw [hnil]
+    simp only [htoList]
+    rfl
+  unfold bracketTok
+  simp only [htoList]
+  unfold bracketTokFrom
+  rw [hb]
+  show (match bracketItems false [] ([91, 58, 97, 108, 112, 104, 97, 58, 93] ++ [93]) with
+    | some (tok, []) => some tok
+    | _ => none) = _
+  unfold bracketItems
+  simp [bracketItemsFuel, hname]
 
-theorem compilePatParts_star (env : Env) :
-    compilePatParts env [.star] = some [.toks [.all]] := by
-  simp [compilePatParts, compilePatPartsFuel, compilePatSeg]
+private theorem bracketTok_digit : bracketTok
+    [.literal (List.toByteArray [91, 58, 100, 105, 103, 105, 116, 58])] =
+    some (.bracket false [.posix [100, 105, 103, 105, 116, 58]]) := by
+  have htoList : (List.toByteArray [91, 58, 100, 105, 103, 105, 116, 58]).toList =
+      [91, 58, 100, 105, 103, 105, 116, 58] := by
+    rw [byteArray_toList_eq_data_toList]
+    rfl
+  have hname : posixName [100, 105, 103, 105, 116, 58, 93, 93] =
+      some ([100, 105, 103, 105, 116, 58], [93]) := by
+    unfold posixName
+    simp [posixName]
+  have hnil : bracketBytes ([] : List WordPart) = some [] := by
+    rw [bracketBytes.eq_def]
+  have hb : bracketBytes
+      [.literal (List.toByteArray [91, 58, 100, 105, 103, 105, 116, 58])] =
+      some [91, 58, 100, 105, 103, 105, 116, 58, 93] := by
+    rw [bracketBytes.eq_def]
+    dsimp only
+    rw [hnil]
+    simp only [htoList]
+    rfl
+  unfold bracketTok
+  simp only [htoList]
+  unfold bracketTokFrom
+  rw [hb]
+  show (match bracketItems false [] ([91, 58, 100, 105, 103, 105, 116, 58, 93] ++ [93]) with
+    | some (tok, []) => some tok
+    | _ => none) = _
+  unfold bracketItems
+  simp [bracketItemsFuel, hname]
+
+/-- A bracket holding two adjacent POSIX classes compiles to
+one bracket token with both items. -/
+private theorem bracketTok_unionAlphaDigit : bracketTok
+    [.literal (List.toByteArray [91, 58, 97, 108, 112, 104, 97, 58]),
+     .bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])]] =
+    some (.bracket false
+      [.posix [97, 108, 112, 104, 97, 58], .posix [100, 105, 103, 105, 116, 58]]) := by
+  have htoList1 : (List.toByteArray [91, 58, 97, 108, 112, 104, 97, 58]).toList =
+      [91, 58, 97, 108, 112, 104, 97, 58] := by
+    rw [byteArray_toList_eq_data_toList]
+    rfl
+  have htoList2 : (List.toByteArray [58, 100, 105, 103, 105, 116, 58]).toList =
+      [58, 100, 105, 103, 105, 116, 58] := by
+    rw [byteArray_toList_eq_data_toList]
+    rfl
+  have hname1 : posixName [97, 108, 112, 104, 97, 58, 93, 91, 58, 100, 105, 103, 105, 116, 58, 93, 93] =
+      some ([97, 108, 112, 104, 97, 58], [91, 58, 100, 105, 103, 105, 116, 58, 93, 93]) := by
+    unfold posixName
+    simp [posixName]
+  have hname2 : posixName [100, 105, 103, 105, 116, 58, 93, 93] =
+      some ([100, 105, 103, 105, 116, 58], [93]) := by
+    unfold posixName
+    simp [posixName]
+  have hnil : bracketBytes ([] : List WordPart) = some [] := by
+    rw [bracketBytes.eq_def]
+  have hinner : bracketBytes [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])] =
+      some [58, 100, 105, 103, 105, 116, 58] := by
+    rw [bracketBytes.eq_def]
+    dsimp only
+    rw [hnil]
+    simp only [htoList2]
+    rfl
+  have hb : bracketBytes
+      [.literal (List.toByteArray [91, 58, 97, 108, 112, 104, 97, 58]),
+       .bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])]] =
+      some [91, 58, 97, 108, 112, 104, 97, 58, 93, 91, 58, 100, 105, 103, 105, 116, 58, 93] := by
+    rw [bracketBytes.eq_def]
+    dsimp only
+    rw [bracketBytes.eq_def]
+    dsimp only
+    rw [hinner, hnil]
+    simp [htoList1]
+  unfold bracketTok
+  simp only [htoList1]
+  unfold bracketTokFrom
+  rw [hb]
+  show (match bracketItems false []
+      ([91, 58, 97, 108, 112, 104, 97, 58, 93, 91, 58, 100, 105, 103, 105, 116, 58, 93] ++ [93]) with
+    | some (tok, []) => some tok
+    | _ => none) = _
+  unfold bracketItems
+  simp [bracketItemsFuel, hname1, hname2]
+
+/-- Two POSIX classes separated by a closing `]` compile to
+two bracket tokens, so the pattern consumes two characters.
+The union `[[:alpha:][:digit:]]` inside one bracket compiles
+to one token and matches one character. -/
+theorem compilePatParts_separatePosix (env : Env) :
+    compilePatParts env
+        (posixClassPart [97, 108, 112, 104, 97] ++
+          posixClassPart [100, 105, 103, 105, 116]) =
+      some [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+        .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] := by
+  show compilePatPartsFuel env true 320
+    [.bracket (posixParts [97, 108, 112, 104, 97]),
+      .literal (List.toByteArray [93]),
+      .bracket (posixParts [100, 105, 103, 105, 116]),
+      .literal (List.toByteArray [93])] = _
+  rw [compilePatPartsFuel.eq_def]
+  show (match compilePatSeg env true
+      [.bracket (posixParts [97, 108, 112, 104, 97]),
+        .literal (List.toByteArray [93]),
+        .bracket (posixParts [100, 105, 103, 105, 116]),
+        .literal (List.toByteArray [93])] with
+    | none => none
+    | some (toks, rest) =>
+      match compilePatPartsFuel env true 319 rest with
+      | none => none
+      | some restParts => some (PatPart.toks toks :: restParts)) = _
+  have hseg : compilePatSeg env true
+      [.bracket (posixParts [97, 108, 112, 104, 97]),
+        .literal (List.toByteArray [93]),
+        .bracket (posixParts [100, 105, 103, 105, 116]),
+        .literal (List.toByteArray [93])] =
+      some ([.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+        .bracket false [.posix [100, 105, 103, 105, 116, 58]]], []) := by
+    have hfirst : compileBracketTok (posixParts [97, 108, 112, 104, 97])
+        [.literal (List.toByteArray [93]),
+          .bracket (posixParts [100, 105, 103, 105, 116]),
+          .literal (List.toByteArray [93])] =
+        some (.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+          [.bracket (posixParts [100, 105, 103, 105, 116]),
+            .literal (List.toByteArray [93])]) := by
+      unfold compileBracketTok
+      dsimp only
+      simp [bracketStillOpen, bracketClosedBy, bracketTok, bracketTokFrom,
+        bracketBytes, bracketItems, bracketItemsFuel, posixName, bracketTailParts,
+        posixParts, toByteArray_toList]
+    have hsecond : compileBracketTok (posixParts [100, 105, 103, 105, 116])
+        [.literal (List.toByteArray [93])] =
+        some (.bracket false [.posix [100, 105, 103, 105, 116, 58]], []) := by
+      unfold compileBracketTok
+      dsimp only
+      simp [bracketStillOpen, bracketClosedBy, bracketTok, bracketTokFrom,
+        bracketBytes, bracketItems, bracketItemsFuel, posixName, bracketTailParts,
+        posixParts, toByteArray_toList]
+    show compilePatSegFuel env true 5
+      [.bracket (posixParts [97, 108, 112, 104, 97]),
+        .literal (List.toByteArray [93]),
+        .bracket (posixParts [100, 105, 103, 105, 116]),
+        .literal (List.toByteArray [93])] = _
+    rw [compilePatSegFuel.eq_def]
+    dsimp only
+    rw [hfirst]
+    dsimp only
+    rw [compilePatSegFuel.eq_def]
+    dsimp only
+    rw [hsecond]
+    dsimp only
+    rw [compilePatSegFuel.eq_def]
+  rw [hseg]
+  dsimp only
+  rw [compilePatPartsFuel.eq_def]
+
+/-- A union of two POSIX classes inside one bracket compiles
+to a single bracket token. -/
+theorem compilePatParts_unionPosix (env : Env) :
+    compilePatParts env
+        ([.bracket (posixParts [97, 108, 112, 104, 97]),
+          .bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])],
+          .literal (List.toByteArray [93])] : List WordPart) =
+      some [.toks [.bracket false
+        [.posix [97, 108, 112, 104, 97, 58], .posix [100, 105, 103, 105, 116, 58]]]] := by
+  have hseg : compilePatSeg env true
+      [.bracket (posixParts [97, 108, 112, 104, 97]),
+        .bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])],
+        .literal (List.toByteArray [93])] =
+      some ([.bracket false
+        [.posix [97, 108, 112, 104, 97, 58], .posix [100, 105, 103, 105, 116, 58]]], []) := by
+    have htok : compileBracketTok (posixParts [97, 108, 112, 104, 97])
+        [.bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])],
+          .literal (List.toByteArray [93])] =
+        some (.bracket false
+          [.posix [97, 108, 112, 104, 97, 58], .posix [100, 105, 103, 105, 116, 58]], []) := by
+      unfold compileBracketTok
+      dsimp only
+      simp [bracketStillOpen, bracketClosedBy, bracketTok, bracketTokFrom,
+        bracketBytes, bracketItems, bracketItemsFuel, posixName, bracketTailParts,
+        posixParts, bracketRun, toByteArray_toList]
+    show compilePatSegFuel env true 4
+      [.bracket (posixParts [97, 108, 112, 104, 97]),
+        .bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])],
+        .literal (List.toByteArray [93])] = _
+    rw [compilePatSegFuel.eq_def]
+    dsimp only
+    rw [htok]
+    dsimp only
+    rw [compilePatSegFuel.eq_def]
+  show compilePatPartsFuel env true 256
+    [.bracket (posixParts [97, 108, 112, 104, 97]),
+      .bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])],
+      .literal (List.toByteArray [93])] = _
+  rw [compilePatPartsFuel.eq_def]
+  show (match compilePatSeg env true
+      [.bracket (posixParts [97, 108, 112, 104, 97]),
+        .bracket [.literal (List.toByteArray [58, 100, 105, 103, 105, 116, 58])],
+        .literal (List.toByteArray [93])] with
+    | none => none
+    | some (toks, rest) =>
+      match compilePatPartsFuel env true 255 rest with
+      | none => none
+      | some restParts => some (PatPart.toks toks :: restParts)) = _
+  rw [hseg]
+  dsimp only
+  rw [compilePatPartsFuel.eq_def]
 
 /-- The two-token separated pattern matches `a7` but not `a`
 or `7`: the first token must consume one character and the
