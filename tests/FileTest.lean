@@ -117,7 +117,13 @@ def fixtureStatus (src : String) : Option UInt8 := (runFixture src).map (fun p =
 #guard fixtureStatus "[[ /f -nt /f ]]" == some 1
 #guard fixtureStatus "[[ /empty -ot /f ]]" == some 0
 #guard fixtureStatus "[[ /f -ot /empty ]]" == some 1
-#guard fixtureStatus "[[ /f -nt /missing ]]" == some 1
+-- A file that exists is newer than one that does not.
+#guard fixtureStatus "[[ /f -nt /missing ]]" == some 0
+#guard fixtureStatus "[[ /missing -ot /f ]]" == some 0
+#guard fixtureStatus "[[ /f -ot /missing ]]" == some 1
+#guard fixtureStatus "[[ /missing -nt /f ]]" == some 1
+#guard fixtureStatus "[[ /missing -nt /missing ]]" == some 1
+#guard fixtureStatus "[[ /missing -ot /missing ]]" == some 1
 
 -- File tests compose with negation, conjunction and expansion.
 #guard fixtureStatus "[[ ! -e /missing ]]" == some 0
