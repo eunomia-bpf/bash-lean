@@ -183,6 +183,13 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "for i in a b; do true; done" == some 0
 #guard statusOf "for i in a b; do false; done" == some 1
 #guard statusOf "for i in; do true; done" == some 0
+-- An omitted `in` iterates over positional parameters, which the
+-- environment does not carry: the loop rejects instead of
+-- reporting success with the body skipped. An explicit empty `in`
+-- still runs zero iterations.
+#guard runSrc "for i; do true; done" == none
+#guard runSrc "for i; do false; done" == none
+#guard runSrc "false; for i; do true; done" == none
 #guard statusOf "for (( i = 0; i < 3; i++ )); do true; done" == some 0
 
 -- `(( ... ))` errors keep the environment reached at the failure
