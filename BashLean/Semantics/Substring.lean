@@ -38,31 +38,40 @@ def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :
     | none => !offset.isEmpty
     | some ps => boundPartsOk ps
 
-/-- Trim spaces from both ends of a string, by character list. -/
-def trimSpaces (s : String) : String :=
-  String.ofList ((s.toList.dropWhile (· == ' ')).reverse.dropWhile (· == ' ') |>.reverse)
+/-- Whitespace Bash accepts inside a statically determined bound:
+space, tab and newline only. A carriage return, vertical tab or form
+feed is not bound whitespace (probed against GNU Bash 5.3:
+`${X:\r1}`, `${X:\v1}` and `${X:\f1}` are arithmetic syntax errors,
+as is whitespace between digits). -/
+def isBoundWs (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\n'
+
+/-- Trim bound whitespace from both ends of a string, by character list. -/
+def trimBoundWs (s : String) : String :=
+  String.ofList ((s.toList.dropWhile isBoundWs).reverse.dropWhile isBoundWs |>.reverse)
 
 /-- Whether a bound's expanded bytes are a statically determined integer
-constant: after trimming surrounding spaces, an optional sign, then
-spaces again, then an integer constant read by `parseNumber` — decimal,
-leading-zero octal, `0x`/`0X` hex, or `base#digits` — and wrapped into
-signed 64 bits, as in arithmetic expansion. Empty or all-space bounds
+constant: after trimming bound whitespace (space, tab, newline), an
+optional sign, then bound whitespace again, then an integer constant
+read by `parseNumber` — decimal, leading-zero octal, `0x`/`0X` hex,
+or `base#digits` — and trailing bound whitespace, wrapped into signed
+64 bits, as in arithmetic expansion. Empty or all-whitespace bounds
 are zero, matching Bash's arithmetic reading of a blank offset. A
 digit too large for its base, a base outside `2..64`, a `base#` with
-no digits, or any other shape (operators, names, quotes, backslashes)
-is dynamic. -/
+no digits, whitespace between digits, or any other shape (operators,
+names, quotes, backslashes) is dynamic. -/
 def intBound? (bs : List UInt8) : Option Int :=
   match String.fromUTF8? bs.toByteArray with
   | none => none
   | some src =>
-    let trimmed := trimSpaces src
+    let trimmed := trimBoundWs src
     if trimmed.isEmpty then some 0
     else
       let (neg, rest) :=
         if trimmed.startsWith "-" then (true, String.ofList (trimmed.toList.drop 1))
         else if trimmed.startsWith "+" then (false, String.ofList (trimmed.toList.drop 1))
         else (false, trimmed)
-      let digits := trimSpaces rest
+      let digits := trimBoundWs rest
       if digits.isEmpty then none
       else (parseNumber digits).map fun v => if neg then wrap64 (-v) else v
 
@@ -149,7 +158,7 @@ theorem substringOf_past_end_neg_length (s : String) {off l : Int}
 theorem intBound?_empty : intBound? [] = some 0 := by
   simp only [intBound?]
   rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
-  simp [trimSpaces]
+  simp [trimBoundWs]
 
 /-- An unsigned bound is the `parseNumber` constant, unwrapped only by
 the grammar itself: `intBound?` delegates to the arithmetic-constant
@@ -157,7 +166,7 @@ reader, so hex, `base#digits`, octal and wrapping all agree with
 `$((...))` literals. -/
 theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
     (hdec : String.fromUTF8? bs.toByteArray = some src)
-    (ht : trimSpaces src = digits) (htrim : trimSpaces digits = digits)
+    (ht : trimBoundWs src = digits) (htrim : trimBoundWs digits = digits)
     (hne : digits ≠ "")
     (hsign : !digits.startsWith "-" && !digits.startsWith "+") :
     intBound? bs = parseNumber digits := by
@@ -172,6 +181,19 @@ theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
     cases hb : digits.startsWith "+" <;> simp_all
   rw [h1, h2]
   simp [htrim, hne]
+
+/-- Bound whitespace is exactly space, tab and newline: `trimBoundWs`
+strips those from both ends and leaves a carriage return, vertical
+tab or form feed in place, so `intBound?` rejects a bound that
+begins or ends with one (and `intBound?_of_trimmed` then applies
+only to the trimmed constant). -/
+theorem trimBoundWs_whitespace :
+    trimBoundWs "\t1" = "1" ∧ trimBoundWs "\n-1" = "-1" ∧
+    trimBoundWs "-1\t" = "-1" ∧ trimBoundWs "\t\n " = "" ∧
+    trimBoundWs "\r1" = "\r1" ∧ trimBoundWs "1\r" = "1\r" ∧
+    trimBoundWs "1" = "1" ∧ trimBoundWs "1" = "1" ∧
+    trimBoundWs "\r" = "\r" ∧ trimBoundWs "1 2" = "1 2" := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rfl
 
 /-- `${X:}` is a bad substitution in Bash, so an empty offset without
 a length is rejected by `boundsOk`. -/

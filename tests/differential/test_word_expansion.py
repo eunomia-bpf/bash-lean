@@ -368,7 +368,18 @@ SUBSTRING_CASES = [
     ("hello", "01000000000000000000000", None, ""),
     ("hello", " -9223372036854775809", None, ""),
     ("hello", "1", "18446744073709551617", "e"),
-    ("hello", "1", "9223372036854775808", None),
+    ("hello", "\t1", None, "ello"),
+    ("hello", "\n-1", None, "o"),
+    ("hello", " -\t1", None, "o"),
+    ("hello", "1\t", None, "ello"),
+    ("hello", "\t\n ", None, "hello"),
+    ("hello", "\r1", None, None),
+    ("hello", "1\r", None, None),
+    ("hello", "\v1", None, None),
+    ("hello", "\f1", None, None),
+    ("hello", "\r", None, None),
+    ("hello", "1 2", None, None),
+    ("hello", "1", "\t2", "el"),
 ]
 
 

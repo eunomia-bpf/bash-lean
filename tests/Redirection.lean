@@ -532,6 +532,27 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
     == some "él".toUTF8.toList
 #guard staticWord? [("X", "héllo")] (substrWord (bound " -2 ") none)
     == some "lo".toUTF8.toList
+-- Bound whitespace is space, tab and newline only, before and after a
+-- sign and after the digits; CR, VT and FF reject, as does whitespace
+-- between digits (probed against GNU Bash).
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\n-1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " -\t1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1\t") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "\t2")))
+    == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t\n ") none)
+    == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\r1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1\r") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "\u000B1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "\u000C1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "\r") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1 2") none) == none
 -- Negative offsets count from the end; a start before the value is empty.
 #guard staticWord? [("X", "hello")] (substrWord (bound " -1 ") (some (bound "1 ")))
     == some "o".toUTF8.toList
