@@ -97,6 +97,15 @@ def bracketWord (parts : List WordPart) : Word := ⟨⟨0, 0⟩, [.arithmetic .b
 #guard staticWord? [] (arithWord [.literal "1/0".toUTF8]) == none
 #guard staticWord? [] (arithWord [.literal "2 ** -1".toUTF8]) == none
 #guard staticWord? [] (arithWord [.literal "08".toUTF8]) == none
+-- Arithmetic whitespace: tab and newline expand like a space;
+-- a carriage return is not whitespace and rejects the word.
+#guard staticWord? [] (arithWord [.literal "1\t+ 2".toUTF8]) == some "3".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "1\n+ 2".toUTF8]) == some "3".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "1\r+ 2".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "1\r++2".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "1++\r2".toUTF8]) == none
+#guard staticWord? [] (bracketWord [.literal "1\r+ 2".toUTF8]) == none
+
 #guard staticWord? [] (arithWord [.literal "1 +".toUTF8]) == none
 -- Subscript reads with a pure index expand; mutating subscript
 -- forms and impure indices reject.

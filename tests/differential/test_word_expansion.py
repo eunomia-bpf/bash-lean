@@ -713,6 +713,23 @@ ARITH_CASES = [
     ([], "2#1010", "10"),
     ([], "010", "8"),
     ([], " ", "0"),
+    # Arithmetic whitespace is space, tab and newline only: a
+    # carriage return, vertical tab or form feed is an invalid
+    # operator, including inside a sign run, so Bash errors.
+    ([], "1 + 2", "3"),
+    ([], "1\t+ 2", "3"),
+    ([], "1\n+ 2", "3"),
+    ([], "1\r+ 2", None),
+    ([], "1\v+ 2", None),
+    ([], "1\f+ 2", None),
+    ([], "1\r++2", None),
+    ([], "\r1", None),
+    ([], "1\r", None),
+    ([], "1++\r2", None),
+    ([], "1++2", "3"),
+    ([], "1++\t2", "3"),
+    ([], "1++\n2", "3"),
+    ([], "1 + + 2", "3"),
     ([], "1 < 2 ? 10 : 20", "10"),
     ([], "0 && (1 / 0)", "0"),
     ([], "1 || (1 / 0)", "1"),

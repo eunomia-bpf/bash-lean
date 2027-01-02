@@ -74,7 +74,11 @@ inductive Tok where
 def isDigitC (c : Char) : Bool := '0' ≤ c && c ≤ '9'
 def isAlphaC (c : Char) : Bool := ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || c == '_'
 def isAlnumC (c : Char) : Bool := isDigitC c || isAlphaC c
-def isSpaceC (c : Char) : Bool := c == ' ' || c == '\t' || c == '\n' || c == '\r'
+/-- Arithmetic whitespace is exactly space, tab and newline. A
+carriage return, vertical tab or form feed is not whitespace in
+Bash arithmetic: it is an invalid operator wherever it appears, so
+the tokenizer rejects it instead of skipping it. -/
+def isSpaceC (c : Char) : Bool := c == ' ' || c == '\t' || c == '\n'
 
 def twoOps : List String :=
   ["**", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",

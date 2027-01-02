@@ -28,9 +28,97 @@ theorem tokenize_hello : tokenizeChars "hello".toList = some [Tok.name "hello"] 
   show tokenizeChars ['h', 'e', 'l', 'l', 'o'] = some [Tok.name "hello"]
   simp [tokenizeChars, isSpaceC, isDigitC, isAlphaC, scanName, isAlnumC]
 
+/-- The arithmetic whitespace matrix: space, tab and newline are
+skipped, so each renders `1 + 2` as the three tokens. A carriage
+return, vertical tab or form feed is not skipped: the tokenizer
+meets a character that starts no operator and rejects the whole
+input. Both facts hold at the tokenizer, which is the only place
+`isSpaceC` is consulted, so every sign-run and postfix caller
+inherits the matrix. -/
+theorem tokenize_space_1_plus_2 :
+    tokenizeChars "1 + 2".toList = some [Tok.num "1", Tok.op "+", Tok.num "2"] := by
+  show tokenizeChars ['1', ' ', '+', ' ', '2'] =
+    some [Tok.num "1", Tok.op "+", Tok.num "2"]
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_tab_1_plus_2 :
+    tokenizeChars "1\t+ 2".toList = some [Tok.num "1", Tok.op "+", Tok.num "2"] := by
+  show tokenizeChars ['1', '\t', '+', ' ', '2'] =
+    some [Tok.num "1", Tok.op "+", Tok.num "2"]
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_newline_1_plus_2 :
+    tokenizeChars "1\n+ 2".toList = some [Tok.num "1", Tok.op "+", Tok.num "2"] := by
+  show tokenizeChars ['1', '\n', '+', ' ', '2'] =
+    some [Tok.num "1", Tok.op "+", Tok.num "2"]
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_cr_1_plus_2 :
+    tokenizeChars "1\r+ 2".toList = none := by
+  show tokenizeChars ['1', '\r', '+', ' ', '2'] = none
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_vt_1_plus_2 :
+    tokenizeChars "1\u000B+ 2".toList = none := by
+  show tokenizeChars ['1', '\u000B', '+', ' ', '2'] = none
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_ff_1_plus_2 :
+    tokenizeChars "1\u000C+ 2".toList = none := by
+  show tokenizeChars ['1', '\u000C', '+', ' ', '2'] = none
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_cr_1_plus_plus_2 :
+    tokenizeChars "1\r++2".toList = none := by
+  show tokenizeChars ['1', '\r', '+', '+', '2'] = none
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_cr_leading :
+    tokenizeChars "\r1".toList = none := by
+  show tokenizeChars ['\r', '1'] = none
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, twoOps, oneOps]
+
+theorem tokenize_cr_trailing :
+    tokenizeChars "1\r".toList = none := by
+  show tokenizeChars ['1', '\r'] = none
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, twoOps, oneOps]
+
+theorem tokenize_cr_between_signs :
+    tokenizeChars "1++\r2".toList = none := by
+  show tokenizeChars ['1', '+', '+', '\r', '2'] = none
+  simp [tokenizeChars, isSpaceC, isDigitC, isAlnumC, isAlphaC, scanNum, tokenizeAfterNumber,
+    nextIsName, twoOps, oneOps]
+
 theorem tokenize_empty : tokenizeChars "".toList = some ([] : List Tok) := by
   show tokenizeChars ([] : List Char) = some ([] : List Tok)
   simp only [tokenizeChars]
+
+/-- The whitespace matrix at the evaluation entry point: space,
+tab and newline between `1` and `+2` all evaluate to `3`, while
+a carriage return makes the whole text unparseable, so the
+expansion is rejected rather than silently yielding `3`. -/
+theorem parseArith_cr_1_plus_2 : parseArith "1\r+ 2" = none := by
+  unfold parseArith
+  rw [tokenize_cr_1_plus_2]
+theorem parseArith_vt_1_plus_2 : parseArith "1\u000B+ 2" = none := by
+  unfold parseArith
+  rw [tokenize_vt_1_plus_2]
+theorem parseArith_ff_1_plus_2 : parseArith "1\u000C+ 2" = none := by
+  unfold parseArith
+  rw [tokenize_ff_1_plus_2]
+theorem parseArith_cr_leading : parseArith "\r1" = none := by
+  unfold parseArith
+  rw [tokenize_cr_leading]
+theorem parseArith_cr_trailing : parseArith "1\r" = none := by
+  unfold parseArith
+  rw [tokenize_cr_trailing]
+theorem parseArith_cr_between_signs : parseArith "1++\r2" = none := by
+  unfold parseArith
+  rw [tokenize_cr_between_signs]
+theorem evalArithText_cr_1_plus_2 :
+    evalArithText [] "1\r+ 2" = none := by
+  unfold evalArithText
+  rw [parseArith_cr_1_plus_2]
 
 theorem parseNumber_five : parseNumber "5" = some 5 := by
   have hsplit : "5".splitOn "#" = ["5"] := by

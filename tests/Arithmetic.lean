@@ -179,6 +179,27 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard value "1 2" = none
 #guard value "1 +" = none
 
+-- Arithmetic whitespace is space, tab and newline only. A
+-- carriage return, vertical tab or form feed is an invalid
+-- operator wherever it appears, so the expansion is rejected;
+-- the sign-run forms show the same matrix after a `++` pair.
+#guard value "1 + 2" = some 3
+#guard value "1\t+ 2" = some 3
+#guard value "1\n+ 2" = some 3
+#guard value "1\r+ 2" = none
+#guard value "1\u000B+ 2" = none
+#guard value "1\u000C+ 2" = none
+#guard value "1\r++2" = none
+#guard value "\r1" = none
+#guard value "1\r" = none
+#guard value "1++\r2" = none
+#guard value "1++2" = some 3
+#guard value "1++\t2" = some 3
+#guard value "1++\n2" = some 3
+#guard value "1 + + 2" = some 3
+#guard evalArithTextString [] "1\t+ 2" = some ("3", [])
+#guard evalArithTextString [] "1\r+ 2" = none
+
 -- String form splices the decimal value.
 #guard evalArithTextString [] "1 + 2" = some ("3", [])
 #guard evalArithTextString [] "x=41+1" = some ("42", [("x", "42")])
