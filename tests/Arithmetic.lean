@@ -307,6 +307,8 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard value "1 ? 255 : 2 ** -1" = none
 #guard value "1 ? 2 ** -1 : 3" = none
 #guard value "0 ? 2 ** -1 : 3" = none
+-- Bash 5.2 fails at the skipped branch, before the assignment. Later versions do not.
+#guard evalArithText [("B", "5")] "0 ? 2 ** -1 : (B = 2)" == .err [("B", "5")]
 #guard value "1 || 2 ** -1" = none
 #guard value "0 && 2 ** - 1" = none
 #guard value "0 && 2 ** -+1" = none

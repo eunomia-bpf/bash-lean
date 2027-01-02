@@ -654,8 +654,24 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; (( B=3 A 08 )); [[ $B == 5 ]]" == some 0
 #guard statusOf "A=5; (( ++A 08 )); [[ $A == 5 ]]" == some 0
 #guard statusOf "A=5; (( ++A * )); [[ $A == 6 ]]" == some 0
+-- Bash reads the value of a name after it reads the next token, before it knows
+-- whether the name is valid there.
+#guard statusOf "B=5; C=1; X='B++'; (( X 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 X )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( X X )) && S=0 || S=1; [[ $S == 1 && $B == 7 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 0 && 1 X )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = 3 X = 2 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 3 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = B X )) && S=0 || S=1; [[ $S == 1 && $B == 6 && $C == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = X Y 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 1 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( X[0] 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 X[B++] )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = 3 [ )) && S=0 || S=1; [[ $S == 1 && $C == 1 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 + X = 2 )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( X[B++ )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "A=5; C=1; X='C=8'; (( ++A X = 2 )); [[ $A == 6 && $C == 8 ]]" == some 0
+#guard statusOf "A=5; C=1; (( C = (7) ++A )); [[ $A == 5 && $C == 7 ]]" == some 0
+#guard statusOf "A=5; C=1; (( C = ++A ++A )); [[ $A == 6 && $C == 1 ]]" == some 0
 -- The first branch of a conditional runs before Bash reads the second branch.
 #guard statusOf "B=5; (( 1 ? (B=2) : 2 ** -1 )); [[ $B == 2 ]]" == some 0
-#guard statusOf "B=5; (( 0 ? 2 ** -1 : (B=2) )); [[ $B == 5 ]]" == some 0
 #guard statusOf "B=5; (( 1 ? B=2 : )); [[ $B == 2 ]]" == some 0
 #guard statusOf "B=5; (( 1 ? B=2 )); [[ $B == 2 ]]" == some 0
