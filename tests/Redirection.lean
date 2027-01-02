@@ -354,7 +354,7 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.changeCase true true (some [.star]))) == some "HELLO".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.changeCase true true (some [.parameter (.bare (.variable "Y".toUTF8 none))])))
-    == none
+    == some "HELLO".toUTF8.toList
 -- Indirect transforms apply the transform to the resolved variable.
 #guard staticWord? [("REF", "X"), ("X", "hello World")]
     (indirectWord (.transform .upper)) == some "HELLO WORLD".toUTF8.toList
@@ -579,22 +579,36 @@ def namesWord (stem : String) (mode : AllElements) : Word :=
 #guard staticWord? [("X", "hello")] (removeWord .start false [.literal "helloo".toUTF8]) == some "hello".toUTF8.toList
 #guard staticWord? [] (removeWord .start false [.literal "h".toUTF8]) == some []
 #guard staticWord? [("X", "")] (removeWord .finish true [.literal "o".toUTF8]) == some []
--- Pattern removal: glob, quoted, escaped and empty patterns stay rejected.
+-- Pattern removal: glob, quoted and escaped patterns stay rejected.
+-- An empty pattern removes nothing; a quoted empty pattern keeps its
+-- quote bytes in Bash and stays rejected.
 #guard staticWord? [("X", "hello")] (removeWord .start false [.star]) == none
 #guard staticWord? [("X", "hello")] (removeWord .start false [.question]) == none
 #guard staticWord? [("X", "hello")] (removeWord .start false [.literal "*".toUTF8]) == none
 #guard staticWord? [("X", "hello")] (removeWord .start false [.doubleQuoted [.literal "h".toUTF8]]) == none
 #guard staticWord? [("X", "hello")] (removeWord .start false [.escaped 104]) == none
-#guard staticWord? [("X", "hello")] (removeWord .start false []) == none
+#guard staticWord? [("X", "hello")] (removeWord .start false []) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (removeWord .start true []) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (removeWord .finish false []) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (removeWord .finish true []) == some "hello".toUTF8.toList
 #guard staticWord? [("X", "hello")] (removeWord .start false [.doubleQuoted []]) == none
+#guard staticWord? [("X", "hello")] (removeWord .start false [.singleQuoted "".toUTF8]) == none
+#guard staticWord? [("X", "hello"), ("Y", "")] (removeWord .start false
+    [.parameter (.bare (.variable "Y".toUTF8 none))]) == some "hello".toUTF8.toList
 #guard staticWord? [("X", "hello")] (removeWord .finish false
-    [.parameter (.bare (.variable "Y".toUTF8 none))]) == none
+    [.parameter (.bare (.variable "Y".toUTF8 none))]) == some "hello".toUTF8.toList
 -- Pattern removal, parsed.
 #guard patExpand "cmd ${X#he}" == some "llo".toUTF8.toList
 #guard patExpand "cmd ${X%lo}" == some "hel".toUTF8.toList
 #guard patExpand "cmd ${X#h}" [("X", "hello")] == some "ello".toUTF8.toList
 #guard patExpand "cmd ${X##h}" == some "ello".toUTF8.toList
 #guard patExpand "cmd ${X%%o}" == some "hell".toUTF8.toList
+#guard patExpand "cmd ${X#}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X##}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X%}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X%%}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X#\"\"}" == none
+#guard patExpand "cmd ${X#''}" == none
 #guard patExpand "cmd ${X#*}" == none
 #guard patExpand "cmd ${X#\"h\"}" == none
 #guard patExpand "cmd ${X#he}" [] == some []
@@ -724,8 +738,19 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
     == some "A]b-c".toUTF8.toList
 #guard staticWord? [("X", "hello")] (caseWord true true (some [.bracket [.literal "^a-c".toUTF8]]))
     == some "HELLO".toUTF8.toList
--- An empty pattern rejects; a dynamic operand rejects.
-#guard staticWord? [("X", "hello")] (caseWord true true (some [])) == none
+-- An empty pattern matches no character, so the value is unchanged;
+-- a dynamic operand rejects.
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.doubleQuoted []])) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.singleQuoted "".toUTF8])) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true true (some [.escaped 104])) == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (caseWord true false (some [])) == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "Hello")] (caseWord false true (some [])) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (toggleWord true (some [.doubleQuoted []])) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (toggleWord false (some [.doubleQuoted []])) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("Y", "")] (toggleWord true (some [.parameter (.bare (.variable "Y".toUTF8 none))])) ==
+  some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("Y", "")] (caseWord true true (some [.parameter (.bare (.variable "Y".toUTF8 none))])) ==
+  some "HELLO".toUTF8.toList
 #guard staticWord? [("X", "hello")] (caseWord true true (some [.star,
     .command .dollarParen { terminated := [], final := none }])) == none
 #guard staticWord? [("X", "hello")] (caseWord true true (some [.star,
@@ -743,6 +768,10 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^?}" == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^[a-z]}" == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^[^a]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^$Y}" [("X", "hello"), ("Y", "")] == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^$Y}" [("X", "hello"), ("Y", "")] == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X~~$Y}" [("X", "hello"), ("Y", "")] == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^\"\"}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^[!a]}" == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^[a-c]}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^[^a-c]}" == some "HELLO".toUTF8.toList
@@ -769,9 +798,10 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "l")] == some "heLLo".toUTF8.toList
 #guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "*")] == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^\"$P\"}" [("X", "hello"), ("P", "*")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^\"\"}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^$P}" [("X", "ab"), ("P", "a*")] == none
-#guard patExpand "cmd ${X^^$UNSET}" == none
-#guard patExpand "cmd ${X^^\"\"}" == none
+#guard patExpand "cmd ${X^^$UNSET}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^\"\"}" == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X^^}" [] == some []
 #guard patExpand "cmd ${X^}" [] == some []
 #guard patExpand "cmd ${X^^}" [("X", "")] == some []
@@ -797,7 +827,21 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
     (some [.literal "L".toUTF8])) == none
 #guard staticWord? [("X", "hello")] (replaceWord .first [.escaped 108]
     (some [.literal "L".toUTF8])) == none
-#guard staticWord? [("X", "hello")] (replaceWord .first [] (some [.literal "L".toUTF8])) == none
+-- An empty pattern matches at the start: unanchored replacement is
+-- the identity, anchored replacement inserts at the start or end.
+#guard staticWord? [("X", "hello")] (replaceWord .first [] (some [.literal "L".toUTF8])) ==
+  some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (replaceWord .all [] (some [.literal "L".toUTF8])) ==
+  some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (replaceWord (.anchored .start) []
+    (some [.literal "L".toUTF8])) == some "Lhello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (replaceWord (.anchored .finish) []
+    (some [.literal "L".toUTF8])) == some "helloL".toUTF8.toList
+#guard staticWord? [("X", "hello")] (replaceWord .first [] none) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (replaceWord (.anchored .start) [] none) ==
+  some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (replaceWord .first [.doubleQuoted []]
+    (some [.literal "L".toUTF8])) == none
 -- An explicitly empty replacement deletes the match, like an absent one.
 #guard staticWord? [("X", "hello")] (replaceWord .first [.literal "l".toUTF8] (some [])) ==
   some "helo".toUTF8.toList
@@ -815,6 +859,14 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X/%o/O}" == some "hellO".toUTF8.toList
 #guard patExpand "cmd ${X/#h}" == some "ello".toUTF8.toList
 #guard patExpand "cmd ${X/%o}" == some "hell".toUTF8.toList
+#guard patExpand "cmd ${X/}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X//}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X/#}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X/%}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X/#\"\"/Z}" == none
+#guard patExpand "cmd ${X/#$Y/Z}" [("X", "hello"), ("Y", "")] == some "Zhello".toUTF8.toList
+#guard patExpand "cmd ${X/%$Y/Z}" [("X", "hello"), ("Y", "")] == some "helloZ".toUTF8.toList
+#guard patExpand "cmd ${X/$Y/Z}" [("X", "hello"), ("Y", "")] == some "hello".toUTF8.toList
 #guard patExpand "cmd ${X//aa/X}" [("X", "aaaa")] == some "XX".toUTF8.toList
 #guard patExpand "cmd ${X//aa/X}" [("X", "aaa")] == some "Xa".toUTF8.toList
 #guard patExpand "cmd ${X//aa/X}" [("X", "aa")] == some "X".toUTF8.toList

@@ -95,6 +95,15 @@ PATTERN_CASES = [
     ("a#a%a", "${X/#a/x}", "x#a%a"),
     ("a#a%a", "${X/%a/x}", "a#a%x"),
     ("a&b", "${X/&/x}", "axb"),
+    ("hello", "${X#}", "hello"),  # empty pattern: the identity
+    ("hello", "${X##}", "hello"),
+    ("hello", "${X%}", "hello"),
+    ("hello", "${X%%}", "hello"),
+    ("hello", "${X/}", "hello"),
+    ("hello", "${X//}", "hello"),
+    ("hello", "${X/#}", "hello"),
+    ("hello", "${X/%}", "hello"),
+    ("hello", "${X^\"\"}", "hello"),  # quoted empty pattern matches the quote bytes
     ("hello", "${X#*}", "hello"),  # glob: not part of the static fragment
 ]
 
@@ -113,6 +122,21 @@ class WordExpansionPatterns(unittest.TestCase):
             with self.subTest(value=value, expr=expr):
                 self.assertEqual(bash_pattern(value, expr), expected)
 
+    def test_empty_pattern_is_the_identity(self):
+        # ``${X^^}`` with no pattern converts every character, and an
+        # unquoted expansion to empty (``${X^^$Y}`` with ``Y`` empty)
+        # is no pattern at all, so both convert everything. Only a
+        # quoted empty pattern matches no character, leaving the value
+        # unchanged. The Lean guards assert the same three results.
+        for expr, expected in (("${X^^}", "HELLO"),
+                               ("${X^^$Y}", "HELLO"),
+                               ('${X^^""}', "hello")):
+            proc = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c",
+                 f"X=hello Y=\nprintf '%s' \"{expr}\"\n"],
+                capture_output=True, text=True, check=True)
+            self.assertEqual(proc.stdout, expected, expr)
+
     def test_glob_pattern_is_not_static(self):
         # ``${X#*}`` matches in Bash but is a glob pattern; the Lean guards
         # assert ``none`` for ``.star`` patterns, which is the fail-closed
@@ -123,12 +147,12 @@ class WordExpansionPatterns(unittest.TestCase):
         # Bash 5.2 replaces an unquoted ``&`` with the matched text.
         self.assertEqual(bash_pattern("hello", "${X/h/&&}"), "hhello")
 
-    def test_quoted_and_empty_patterns_are_not_static(self):
+    def test_quoted_patterns_are_not_static(self):
         # Quoted pattern pieces keep their quotes in Bash and match the
-        # quote bytes, and empty patterns match everywhere; both are
-        # rejected by the Lean fragment rather than approximated.
-        # The backslashes keep the quotes inside the pattern in the
-        # double-quoted printf argument, as in the Lean guards.
+        # quote bytes, so they are rejected by the Lean fragment rather
+        # than approximated. The backslashes keep the quotes inside the
+        # pattern in the double-quoted printf argument, as in the Lean
+        # guards.
         self.assertEqual(bash_pattern("hello", r'${X#\"h\"}'), "hello")
         self.assertEqual(bash_pattern("hello", r'${X#\"\"}'), "hello")
         self.assertEqual(bash_pattern("hello", r'${X/\\l/L}'), "hello")

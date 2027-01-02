@@ -178,10 +178,12 @@ def tokSupported : GlobTok → Bool
 /-- Does the model convert this value with this pattern as Bash does? The value
 must be ASCII. Bash matches the pattern against one whole character, so a
 pattern of several tokens is rejected: most match nothing, but `a*` and
-extended globs such as `+(a)` can match. -/
+extended globs such as `+(a)` can match. An empty pattern matches no
+character, so it leaves the value unchanged. -/
 def caseSupported (pat : Option (List GlobTok)) (v : List UInt8) : Bool :=
   v.all (· < 128) && match pat with
     | none => true
+    | some [] => true
     | some [t] => tokSupported t
     | some _ => false
 
