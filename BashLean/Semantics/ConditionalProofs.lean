@@ -681,4 +681,33 @@ theorem patMatches_exactlyOne_then_all :
     rw [h]
     simp
 
+/-! ## `[[ -v name ]]` and `[[ -o name ]]` -/
+
+/-- A bound plain name is set. -/
+theorem variableSet?_bound {env : Env} {n : String} {v : String}
+    (hn : isVarName n = true) (h : Env.lookup env n = some v) :
+    variableSet? env n = true := by
+  simp [variableSet?, hn, h]
+
+/-- An unbound plain name is not set. -/
+theorem variableSet?_unbound {env : Env} {n : String}
+    (hn : isVarName n = true) (h : Env.lookup env n = none) :
+    variableSet? env n = false := by
+  simp [variableSet?, hn, h]
+
+/-- A name that is not a plain variable name is never set, even
+when a binding of that spelling is present. -/
+theorem variableSet?_badName {env : Env} {n : String}
+    (hn : isVarName n = false) :
+    variableSet? env n = false := by
+  simp [variableSet?, hn]
+
+/-- `braceexpand` is the one tracked option, and it is on. -/
+theorem shellOption?_braceexpand : shellOption? "braceexpand" = true := rfl
+
+/-- Any other option name is off. -/
+theorem shellOption?_other {n : String} (h : n ≠ "braceexpand") :
+    shellOption? n = false := by
+  simp [shellOption?, h]
+
 end BashLean.Semantics

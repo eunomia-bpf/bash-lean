@@ -105,6 +105,31 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "[[ x = x ]]" == some 0
 #guard statusOf "[[ x = y ]]" == some 1
 #guard statusOf "[[ ! -z x ]]" == some 0
+-- `[[ -v name ]]` tests the environment: a bound name is set even
+-- when its value is empty, an unbound name is not, and a name that
+-- is not a plain variable name (empty, containing a space or
+-- starting with a digit) is never set. Subscripted names have no
+-- array model, so they answer false.
+#guard statusOf "x=1; [[ -v x ]]" == some 0
+#guard statusOf "x=; [[ -v x ]]" == some 0
+#guard statusOf "[[ -v x ]]" == some 1
+#guard statusOf "x=1; [[ -v X ]]" == some 1
+#guard statusOf "x=1; [[ -v \"x\" ]]" == some 0
+#guard statusOf "[[ -v \"\" ]]" == some 1
+#guard statusOf "[[ -v \"x y\" ]]" == some 1
+#guard statusOf "[[ -v 1x ]]" == some 1
+#guard statusOf "x=1; [[ -v 'x[0]' ]]" == some 1
+#guard statusOf "x=1; [[ ! -v y ]]" == some 0
+#guard statusOf "x=1; [[ -v x && -v y ]]" == some 1
+#guard statusOf "x=1; [[ -v y || -v x ]]" == some 0
+-- `[[ -o name ]]` answers for the options this evaluator tracks:
+-- `braceexpand` starts on, every other name (off or unknown) is
+-- false instead of rejecting.
+#guard statusOf "[[ -o braceexpand ]]" == some 0
+#guard statusOf "[[ -o emacs ]]" == some 1
+#guard statusOf "[[ -o vi ]]" == some 1
+#guard statusOf "[[ -o nosuchopt ]]" == some 1
+#guard statusOf "[[ -o \"\" ]]" == some 1
 -- A successful search that never selects a body has result zero.
 -- A selected empty action also succeeds, even after a failing command.
 #guard statusOf "false; case x in esac" == some 0
