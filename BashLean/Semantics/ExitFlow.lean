@@ -4,10 +4,12 @@ namespace BashLean.Semantics
 
 open BashLean.OS
 
-/-- The shell state an evaluator step threads: the OS world and the
-environment. Kept as a pair so a subshell can snapshot and restore
-both at once. -/
-abbrev ShellState := World × Env
+/-- The shell state an evaluator step threads: the OS world, the
+environment and the shell's positional parameters. Kept as nested
+pairs so a subshell can snapshot and restore all three at once.
+Positional parameters are shell state, not `environ`: they never
+reach `execve`. -/
+abbrev ShellState := World × Env × List String
 
 /-- Whether an evaluation ended normally or by `exit`. `exit` ends
 the enclosing shell: sequencing forms propagate it without running

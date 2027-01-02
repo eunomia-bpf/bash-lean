@@ -3,6 +3,8 @@ import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.SetShift
+import BashLean.Semantics.Words
 import BashLean.Parser.Parser
 
 /-! # Generic shell control-flow evaluator
@@ -123,7 +125,7 @@ def applyAssign (env : Env) (name : String) (op : AssignOp)
 
 /-- Apply one parsed assignment. Subscripted and array values are
 outside this layer (`Env` has no arrays), so they reject. -/
-def applyAssignment (env : Env) (a : Assignment Word) : Option Env :=
+def applyAssignment (ctx : WEnv) (a : Assignment Word) : Option Env :=
   match a.subscript with
   | some _ => none
   | none =>
@@ -133,8 +135,8 @@ def applyAssignment (env : Env) (a : Assignment Word) : Option Env :=
       if !assignNameOk a.name then none
       else match a.value with
         | .scalar w =>
-          match staticString? env w with
-          | some value => some (applyAssign env name a.op value)
+          match staticString? ctx w with
+          | some value => some (applyAssign ctx.env name a.op value)
           | none => none
         | .array _ => none
 
@@ -189,13 +191,13 @@ the filesystem effects of the opens (an external command keeps the
 world `execve` produced). -/
 def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
     (parts : OneOrMore (SimplePart)) : Option FlowResult :=
-  let ⟨w, env⟩ := state
+  let ⟨w, env, params⟩ := state
   match fuel with
   | 0 => none
   | fuel + 1 =>
     let redirs := redirections parts.toList
-    match runRedirs w env redirs with
-    | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
+    match runRedirs w ⟨env, params⟩ redirs with
+    | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env, params))
     | (.blocked, _) => none
     | (.unsupported _, _) => none
     | (.ok (), wSetup) =>
@@ -204,14 +206,14 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
       -- Leading assignments only: the first non-assignment part ends
       -- the assignment prefix, as in Bash.
       let (pre, _rest) := splitAssignmentPrefix parts.toList
-      match expandPrefix fuel env pre with
+      match expandPrefix fuel ⟨env, params⟩ pre with
       | none => none
       | some envRun =>
         match words with
         | [] =>
           -- Assignment-only command: the new environment persists,
           -- and the opens keep their filesystem effects.
-          some (.normal 0, (restoreShellWorld w wSetup, envRun))
+          some (.normal 0, (restoreShellWorld w wSetup, envRun.env, envRun.params))
         | firstWord :: argWords =>
           match staticString? envRun firstWord with
           | none => none
@@ -220,16 +222,24 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             | none => none
             | some argStrings =>
               match name with
-              | "true" | ":" => some (.normal 0, (restoreShellWorld w wSetup, env))
-              | "false" => some (.normal 1, (restoreShellWorld w wSetup, env))
+              | "true" | ":" => some (.normal 0, (restoreShellWorld w wSetup, env, params))
+              | "false" => some (.normal 1, (restoreShellWorld w wSetup, env, params))
               | "exit" =>
                 match exitStatus prev argStrings with
-                | some st => some (.exit st, (restoreShellWorld w wSetup, env))
+                | some st => some (.exit st, (restoreShellWorld w wSetup, env, params))
                 | none => none
               | "return" | "break" | "continue" => none
+              | "set" =>
+                match evalSetBuiltin params argStrings with
+                | some (st, newParams) => some (.normal st, (restoreShellWorld w wSetup, env, newParams))
+                | none => none
+              | "shift" =>
+                match evalShiftBuiltin params argStrings with
+                | some (st, newParams) => some (.normal st, (restoreShellWorld w wSetup, env, newParams))
+                | none => none
               | _ =>
-                match runExternal wSetup envRun name argStrings with
-                | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+                match runExternal wSetup envRun.env name argStrings with
+                | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env, params))
                 | none => none
 
 /-- Split a simple command's parts into its leading assignment prefix
@@ -243,28 +253,16 @@ def splitAssignmentPrefix : List SimplePart → List (Located (Assignment Word))
 
 /-- Expand the assignment prefix in order, threading the environment.
 The first failing assignment rejects the command. -/
-def expandPrefix (fuel : Nat) (env : Env) : List (Located (Assignment Word)) → Option Env
-  | [] => some env
+def expandPrefix (fuel : Nat) (ctx : WEnv) :
+    List (Located (Assignment Word)) → Option WEnv
+  | [] => some ctx
   | a :: rest =>
     match fuel with
     | 0 => none
     | fuel + 1 =>
-      match applyAssignment env a.value with
+      match applyAssignment ctx a.value with
       | none => none
-      | some env' => expandPrefix fuel env' rest
-
-/-- Expand argument words, in order. An unquoted empty expansion yields no field; a quoted word always yields one field, possibly empty. -/
-def expandArgs (env : Env) : List Word → Option (List String)
-  | [] => some []
-  | w :: ws =>
-    match staticString? env w with
-    | none => none
-    | some s =>
-      match expandArgs env ws with
-      | none => none
-      | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then some rest
-          else some (s :: rest)
+      | some env' => expandPrefix fuel ⟨env', ctx.params⟩ rest
 
 /-- Run one command. `fuel` bounds compound recursion; simple commands
 delegate to `evalSimple`. -/
@@ -288,18 +286,18 @@ an ordinary status; a subshell's child process is dropped with the
 restored process table, while its filesystem writes survive. -/
 def evalCompound (fuel : Nat) (state : ShellState) (prev : UInt8)
     (form : Compound) (redirs : List Redirection) : Option FlowResult :=
-  let ⟨w, env⟩ := state
-  match runRedirs w env redirs with
-    | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
+  let ⟨w, env, params⟩ := state
+  match runRedirs w ⟨env, params⟩ redirs with
+    | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env, params))
     | (.blocked, _) => none
     | (.unsupported _, _) => none
     | (.ok (), wSetup) =>
-    match evalCompoundBody fuel (wSetup, env) prev form with
+    match evalCompoundBody fuel (wSetup, env, params) prev form with
     | none => none
-    | some (flow, (wAfter, envAfter)) =>
+    | some (flow, (wAfter, envAfter, paramsAfter)) =>
       match form with
-      | .subshell _ => some (.normal (flowStatus flow), (restoreShellWorld w wAfter, env))
-      | _ => some (flow, (restoreShellWorld w wAfter, envAfter))
+      | .subshell _ => some (.normal (flowStatus flow), (restoreShellWorld w wAfter, env, params))
+      | _ => some (flow, (restoreShellWorld w wAfter, envAfter, paramsAfter))
 
 /-- Run a compound form in the state its redirections produced. -/
 def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
@@ -413,9 +411,9 @@ def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
       if !assignNameOk name then none
       else
         match source with
-        | .positional => none
+        | .positional => evalIterateValues fuel state prev varName state.2.2 body 0
         | .explicitWords words =>
-          match expandArgs state.2 words with
+          match expandArgs ⟨state.2.1, state.2.2⟩ words with
           | none => none
           | some values => evalIterateValues fuel state prev varName values body 0
 
@@ -432,7 +430,7 @@ def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
     match values with
     | [] => some (.normal last, state)
     | v :: rest =>
-      let nextState := (state.1, Env.set state.2 varName v)
+      let nextState := (state.1, Env.set state.2.1 varName v, state.2.2)
       match evalList fuel nextState prev body with
       | none => none
       | some (flow, state') =>
@@ -479,10 +477,10 @@ def evalArithFor (fuel : Nat) (state : ShellState) (prev : UInt8)
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    match evalArithField state.2 init with
+    match evalArithField state.2.1 init with
     | none => none
     | some envInit =>
-      evalArithForRound fuel (state.1, envInit) prev test step body
+      evalArithForRound fuel (state.1, envInit, state.2.2) prev test step body
 
 /-- One round of a `for (( … ))` loop after the init. -/
 def evalArithForRound (fuel : Nat) (state : ShellState) (prev : UInt8)
@@ -498,42 +496,42 @@ def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    match arithFieldNonzero state.2 test with
+    match arithFieldNonzero state.2.1 test with
     | none => none
     | some (go, envTest) =>
-      if !go then some (.normal last, (state.1, envTest))
+      if !go then some (.normal last, (state.1, envTest, state.2.2))
       else
-        match evalList fuel (state.1, envTest) prev body with
+        match evalList fuel (state.1, envTest, state.2.2) prev body with
         | none => none
         | some (flow, bodyState) =>
           if flowIsExit flow then some (flow, bodyState)
           else
-            match evalArithField bodyState.2 step with
+            match evalArithField bodyState.2.1 step with
             | none => none
             | some envStep =>
-              match evalArithForRoundLast fuel (bodyState.1, envStep) (flowStatus flow) test
+              match evalArithForRoundLast fuel (bodyState.1, envStep, bodyState.2.2) (flowStatus flow) test
                   step body (flowStatus flow) with
               | none => none
               | some (restFlow, finalState) => some (restFlow, finalState)
 
 /-- Whether any pattern of an arm matches the subject. -/
-def caseArmMatches (env : Env) (subject : List UInt8)
+def caseArmMatches (ctx : WEnv) (subject : List UInt8)
     (patterns : OneOrMore Word) : Option Bool :=
-  casePatternsMatches env subject patterns.toList
+  casePatternsMatches ctx subject patterns.toList
 
 /-- Whether any pattern in a list matches, expanding each pattern
 statically first. Patterns are glob words (`*`, `?`, bracket
 classes and extended patterns), not static strings, so they
 compile through `compilePatParts`. A pattern that cannot compile
 rejects the whole arm. -/
-def casePatternsMatches (env : Env) (subject : List UInt8) :
+def casePatternsMatches (ctx : WEnv) (subject : List UInt8) :
     List Word → Option Bool
   | [] => some false
   | w :: ws =>
-      match casePatMatches env subject w with
+      match casePatMatches ctx subject w with
       | none => none
       | some true => some true
-      | some false => casePatternsMatches env subject ws
+      | some false => casePatternsMatches ctx subject ws
 
 /-- Run a `case` statement. The subject expands statically; arms are
 tested in order until one matches. `;;` ends the statement, `;&`
@@ -541,7 +539,7 @@ falls through to the next arm's body without testing it, and `;;&`
 retests the following arms against the same subject. -/
 def evalCase (fuel : Nat) (state : ShellState) (prev : UInt8)
     (subject : Word) (arms : CaseArmsF Command) : Option FlowResult :=
-  match staticString? state.2 subject with
+  match staticString? ⟨state.2.1, state.2.2⟩ subject with
   | none => none
   | some subjectStr =>
     evalCaseArms fuel state prev subjectStr.toUTF8.toList arms true
@@ -567,7 +565,7 @@ def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8)
       match arms.final with
       | none => some (.normal last, state)
       | some arm =>
-        match (if test then caseArmMatches state.2 subject arm.patterns else some true) with
+        match (if test then caseArmMatches ⟨state.2.1, state.2.2⟩ subject arm.patterns else some true) with
         | none => none
         | some false => some (.normal last, state)
         | some true =>
@@ -578,7 +576,7 @@ def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8)
             else some (.normal (caseArmStatus arm.body (flowStatus flow)), next)
     | (arm, ce) :: rest =>
       let tail : CaseArmsF Command := ⟨rest, arms.final⟩
-      match (if test then caseArmMatches state.2 subject arm.patterns else some true) with
+      match (if test then caseArmMatches ⟨state.2.1, state.2.2⟩ subject arm.patterns else some true) with
       | none => none
       | some false => evalCaseArmsLast fuel state prev subject tail true last
       | some true =>
@@ -601,71 +599,71 @@ and evaluates; the status is `0` for a nonzero value and `1` for
 zero, and an arithmetic error reports `1`, as in Bash. -/
 def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     Option FlowResult :=
-  let ⟨w, env⟩ := state
-  match staticString? env expr with
+  let ⟨w, env, params⟩ := state
+  match staticString? ⟨env, params⟩ expr with
   | none => none
   | some src =>
     match evalArithText env src with
-    | .err env' => some (.normal 1, (w, env'))
-    | .ok v env' => some (.normal (if v == 0 then 1 else 0), (w, env'))
+    | .err env' => some (.normal 1, (w, env', params))
+    | .ok v env' => some (.normal (if v == 0 then 1 else 0), (w, env', params))
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
 is expanded; file tests, regexes and `-R` / `-o` options reject. -/
 def evalConditional (fuel : Nat) (state : ShellState) (prev : UInt8)
     (expr : Conditional Word) : Option FlowResult :=
-  match evalConditionalBool fuel state.2 expr with
+  match evalConditionalBool fuel ⟨state.2.1, state.2.2⟩ expr with
   | none => none
   | some b => some (.normal (if b then 0 else 1), state)
 
 /-- The boolean value of a conditional expression, or `none` when a
 sub-form is outside the static fragment. -/
-def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
+def evalConditionalBool (fuel : Nat) (ctx : WEnv) (expr : Conditional Word) :
     Option Bool :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
     match expr with
     | .word w =>
-      match staticString? env w with
+      match staticString? ctx w with
       | none => none
       | some s => some (s != "")
     | .negate arg =>
-      match evalConditionalBool fuel env arg with
+      match evalConditionalBool fuel ctx arg with
       | none => none
       | some b => some (!b)
-    | .group arg => evalConditionalBool fuel env arg
+    | .group arg => evalConditionalBool fuel ctx arg
     | .connect .andThen lhs rhs =>
-      match evalConditionalBool fuel env lhs with
+      match evalConditionalBool fuel ctx lhs with
       | none => none
       | some false => some false
-      | some true => evalConditionalBool fuel env rhs
+      | some true => evalConditionalBool fuel ctx rhs
     | .connect .orElse lhs rhs =>
-      match evalConditionalBool fuel env lhs with
+      match evalConditionalBool fuel ctx lhs with
       | none => none
       | some true => some true
-      | some false => evalConditionalBool fuel env rhs
+      | some false => evalConditionalBool fuel ctx rhs
     | .unary op w =>
-      match op, staticString? env w with
+      match op, staticString? ctx w with
       | .emptyString, some s => some (s == "")
       | .nonemptyString, some s => some (s != "")
-      | .variableSet, some n => some ((Env.lookup env n).isSome)
+      | .variableSet, some n => some ((Env.lookup ctx.env n).isSome)
       | _, _ => none
-    | .binary .matchSingle lhs rhs => matchPattern env lhs rhs
-    | .binary .matchDouble lhs rhs => matchPattern env lhs rhs
+    | .binary .matchSingle lhs rhs => matchPattern ctx lhs rhs
+    | .binary .matchDouble lhs rhs => matchPattern ctx lhs rhs
     | .binary .noMatch lhs rhs =>
-      match matchPattern env lhs rhs with
+      match matchPattern ctx lhs rhs with
       | none => none
       | some b => some (!b)
     | .binary op lhs rhs =>
       match op with
-      | .eq => matchArith env .eq lhs rhs
-      | .ne => matchArith env .ne lhs rhs
-      | .lt => matchArith env .lt lhs rhs
-      | .le => matchArith env .le lhs rhs
-      | .gt => matchArith env .gt lhs rhs
-      | .ge => matchArith env .ge lhs rhs
+      | .eq => matchArith ctx .eq lhs rhs
+      | .ne => matchArith ctx .ne lhs rhs
+      | .lt => matchArith ctx .lt lhs rhs
+      | .le => matchArith ctx .le lhs rhs
+      | .gt => matchArith ctx .gt lhs rhs
+      | .ge => matchArith ctx .ge lhs rhs
       | _ =>
-        match op, staticString? env lhs, staticString? env rhs with
+        match op, staticString? ctx lhs, staticString? ctx rhs with
         | .before, some a, some b => some (a < b)
         | .after, some a, some b => some (a > b)
         | _, _, _ => none

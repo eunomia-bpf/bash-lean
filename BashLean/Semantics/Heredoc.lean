@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.WEnv
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.StaticWordTildeProofs
 
@@ -25,10 +26,10 @@ namespace BashLean.Semantics
 open BashLean.Syntax BashLean.OS
 
 /-- The bytes a heredoc body delivers to its input descriptor. -/
-def hereBodyBytes (env : Env) (doc : HereDoc) : Option (List UInt8) :=
+def hereBodyBytes (ctx : WEnv) (doc : HereDoc) : Option (List UInt8) :=
   match doc.body with
   | .literal b => some b.toList
-  | .expandable parts => whenQuotedOk parts (expandParts env parts)
+  | .expandable parts => whenQuotedOk parts (expandParts ctx parts)
 
 /-- A top-level parameter node. Here-strings do not need this check. -/
 def unquotedParamPart : WordPart → Bool
@@ -42,52 +43,52 @@ private def globMark : GlobOp → String
   | .exactlyOne => "@"
   | .except => "!"
 
-private def tildeValue (env : Env) (stem : ByteArray) : WordPart :=
+private def tildeValue (ctx : WEnv) (stem : ByteArray) : WordPart :=
   if stem.isEmpty then
-    match Env.lookup env "HOME" with
+    match Env.lookup ctx.env "HOME" with
     | some home => .literal home.toUTF8
     | none => .tilde stem
-  else if stem == "+".toUTF8 then .literal ((Env.lookup env "PWD").getD "~+").toUTF8
-  else if stem == "-".toUTF8 then .literal ((Env.lookup env "OLDPWD").getD "~-").toUTF8
+  else if stem == "+".toUTF8 then .literal ((Env.lookup ctx.env "PWD").getD "~+").toUTF8
+  else if stem == "-".toUTF8 then .literal ((Env.lookup ctx.env "OLDPWD").getD "~-").toUTF8
   else .tilde stem
 
 /-- Resolve marked prefixes inside default operands. Leave selection of
 the operand and all dynamic failures to the ordinary parameter expander. -/
-private def resolveTildes (env : Env) : WordPart → WordPart
-  | .tilde stem => tildeValue env stem
+private def resolveTildes (ctx : WEnv) : WordPart → WordPart
+  | .tilde stem => tildeValue ctx stem
   | .parameter (.braced i p (.defaulting op colon ps)) =>
-    .parameter (.braced i p (.defaulting op colon (ps.map (resolveTildes env))))
-  | .doubleQuoted ps => .doubleQuoted (ps.map (resolveTildes env))
-  | .localized ps => .localized (ps.map (resolveTildes env))
+    .parameter (.braced i p (.defaulting op colon (ps.map (resolveTildes ctx))))
+  | .doubleQuoted ps => .doubleQuoted (ps.map (resolveTildes ctx))
+  | .localized ps => .localized (ps.map (resolveTildes ctx))
   | p => p
 termination_by p => sizeOf p
 decreasing_by all_goals decreasing_tactic
 
 /-- A skipped default may itself contain a dynamic operand. Keep that
 successful expansion intact without inspecting its operand. -/
-private def prepareHerePart (env : Env) (p : WordPart) : WordPart :=
-  if (expandPart env p).isSome then p else resolveTildes env p
+private def prepareHerePart (ctx : WEnv) (p : WordPart) : WordPart :=
+  if (expandPart ctx p).isSome then p else resolveTildes ctx p
 
 /-- In a here-string the pattern and brace punctuation is data. Retain
 the enclosed word parts for parameter expansion and quote removal. -/
-def hereStringPart (env : Env) : WordPart → List WordPart
+def hereStringPart (ctx : WEnv) : WordPart → List WordPart
   | .star => [.literal "*".toUTF8]
   | .question => [.literal "?".toUTF8]
-  | .bracket ps => .literal "[".toUTF8 :: ps.flatMap (hereStringPart env) ++ [.literal "]".toUTF8]
+  | .bracket ps => .literal "[".toUTF8 :: ps.flatMap (hereStringPart ctx) ++ [.literal "]".toUTF8]
   | .alternatives a b rest =>
-    .literal "{".toUTF8 :: a.flatMap (hereStringPart env) ++
-      [.literal ",".toUTF8] ++ b.flatMap (hereStringPart env) ++
-      rest.flatMap (fun ps => .literal ",".toUTF8 :: ps.flatMap (hereStringPart env)) ++
+    .literal "{".toUTF8 :: a.flatMap (hereStringPart ctx) ++
+      [.literal ",".toUTF8] ++ b.flatMap (hereStringPart ctx) ++
+      rest.flatMap (fun ps => .literal ",".toUTF8 :: ps.flatMap (hereStringPart ctx)) ++
       [.literal "}".toUTF8]
   | .sequence a b step =>
     [.literal "{".toUTF8, .literal a, .literal "..".toUTF8, .literal b] ++
       (match step with | some c => [.literal "..".toUTF8, .literal c] | none => []) ++
       [.literal "}".toUTF8]
   | .extglob op ⟨first, rest⟩ =>
-    .literal ((globMark op ++ "(").toUTF8) :: first.flatMap (hereStringPart env) ++
-      rest.flatMap (fun ps => .literal "|".toUTF8 :: ps.flatMap (hereStringPart env)) ++
+    .literal ((globMark op ++ "(").toUTF8) :: first.flatMap (hereStringPart ctx) ++
+      rest.flatMap (fun ps => .literal "|".toUTF8 :: ps.flatMap (hereStringPart ctx)) ++
       [.literal ")".toUTF8]
-  | p => [prepareHerePart env p]
+  | p => [prepareHerePart ctx p]
 termination_by p => sizeOf p
 decreasing_by
   all_goals decreasing_tactic
@@ -97,8 +98,8 @@ decreasing_by
 
 /-- Here-strings undergo neither word splitting nor filename expansion.
 Append one newline even if the result is empty or already ends in one. -/
-def hereStringBytes (env : Env) (w : Word) : Option (List UInt8) :=
-  (expandParts env (w.parts.flatMap (hereStringPart env))).map (· ++ [10])
+def hereStringBytes (ctx : WEnv) (w : Word) : Option (List UInt8) :=
+  (expandParts ctx (w.parts.flatMap (hereStringPart ctx))).map (· ++ [10])
 
 theorem hereBodyBytes_literal (env : Env) (b : ByteArray) :
     hereBodyBytes env

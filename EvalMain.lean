@@ -4,7 +4,7 @@ import BashLean.Parser.Parser
 /-! # `bashlean-eval` entry point
 
 Runs a parsed script through `BashLean.Semantics.evalScript` from
-the default shell state (`({}, [])`, the same initial state the
+the default shell state (`({}, [], [])`, the same initial state the
 evaluator tests use) and reports the outcome on stdout:
 
 * `status\t<N>` — the exit status Bash 5.2 would report;
@@ -35,7 +35,7 @@ def report (ctx : ParseCtx) (fuel : Nat) (bytes : ByteArray) : IO UInt32 := do
     IO.println s!"error\t{d.offset}\t{d.message}"
     return if d.kind == .unsupported then 3 else 2
   | .parsed script _ =>
-    match evalScript fuel ({}, []) script with
+    match evalScript fuel ({}, [], []) script with
     | some (flow, _) =>
       IO.println s!"status\t{flowStatus flow}"
       return (flowStatus flow).toNat.toUInt32

@@ -58,16 +58,19 @@ theorem evalAndOrRest_take_orElse {fuel : Nat} {state : ShellState}
 
 /-- The empty list keeps the world and the environment exactly, and
 only reports the initial status. -/
-theorem evalList_nil_world (fuel : Nat) (w : World) (env : Env) (prev : UInt8) :
-    evalList (fuel + 2) (w, env) prev ⟨[], none⟩ = some (.normal prev, (w, env)) :=
-  evalList_nil fuel (w, env) prev
+theorem evalList_nil_world (fuel : Nat) (w : World) (env : Env) (params : List String)
+    (prev : UInt8) :
+    evalList (fuel + 2) (w, env, params) prev ⟨[], none⟩ =
+      some (.normal prev, (w, env, params)) :=
+  evalList_nil fuel (w, env, params) prev
 
 /-- An assignment-only simple command reports `0` and leaves the
 world unchanged, applying only its assignments. -/
-theorem evalSimple_assign_only {fuel : Nat} {w : World} {env : Env}
+theorem evalSimple_assign_only {fuel : Nat} {w : World} {env : Env} {params : List String}
     {a : Located (Assignment Word)} {env' : Env}
-    (h : applyAssignment env a.value = some env') :
-    evalSimple (fuel + 2) (w, env) 0 ⟨.assignment a, []⟩ = some (.normal 0, (w, env')) := by
+    (h : applyAssignment ⟨env, params⟩ a.value = some env') :
+    evalSimple (fuel + 2) (w, env, params) 0 ⟨.assignment a, []⟩ =
+      some (.normal 0, (w, env', params)) := by
   simp only [evalSimple, OneOrMore.toList, redirections, splitAssignmentPrefix,
     runRedirs, List.filterMap, SimplePartF.redirection?, List.foldl_nil,
     expandPrefix, h, restoreShellWorld_self]
@@ -159,21 +162,22 @@ theorem casePatternMatches_lits (bs : List UInt8) :
 
 /-- The status of an unknown command with no PATH entry is `127`
 and the world is unchanged. -/
-theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
+theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env} {params : List String}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "return" ∧ name ≠ "break" ∧ name ≠ "continue") :
-    evalSimple (fuel + 1) (w, env) 0
+      name ≠ "return" ∧ name ≠ "break" ∧ name ≠ "continue" ∧ name ≠ "set" ∧
+      name ≠ "shift") :
+    evalSimple (fuel + 1) (w, env, params) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
-      some (.normal 127, (w, env)) := by
+      some (.normal 127, (w, env, params)) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
-  simp [h1, h2, h3, h4, h5, h6, h7]
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hn
+  simp [h1, h2, h3, h4, h5, h6, h7, h8, h9]
 
 /-! ## Case arm selection and status -/
 
@@ -187,7 +191,7 @@ variable {fuel : Nat} {state next : ShellState} {prev last st : UInt8}
 bodies nor its terminators affect the remainder. This also holds
 when fuel runs out in the prefix. -/
 theorem evalCaseArmsLast_skip (prefixArms : List (CaseArmF Command × CaseEnd))
-    (miss : ∀ a ∈ prefixArms, caseArmMatches state.2 subject a.1.patterns = some false) :
+    (miss : ∀ a ∈ prefixArms, caseArmMatches ⟨state.2.1, state.2.2⟩ subject a.1.patterns = some false) :
     evalCaseArmsLast fuel state prev subject ⟨prefixArms ++ rest, final⟩ true last =
       evalCaseArmsLast (fuel - prefixArms.length) state prev subject ⟨rest, final⟩ true last := by
   induction prefixArms generalizing fuel with
@@ -205,8 +209,8 @@ theorem evalCaseArmsLast_skip (prefixArms : List (CaseArmF Command × CaseEnd))
 /-- An unsuccessful search preserves the incoming case result, even
 when the final arm omits its terminator. The bound is exact. -/
 theorem evalCaseArmsLast_misses
-    (miss : ∀ a ∈ rest, caseArmMatches state.2 subject a.1.patterns = some false)
-    (missFinal : ∀ a ∈ final, caseArmMatches state.2 subject a.patterns = some false) :
+    (miss : ∀ a ∈ rest, caseArmMatches ⟨state.2.1, state.2.2⟩ subject a.1.patterns = some false)
+    (missFinal : ∀ a ∈ final, caseArmMatches ⟨state.2.1, state.2.2⟩ subject a.patterns = some false) :
     evalCaseArmsLast fuel state prev subject ⟨rest, final⟩ true last =
       if rest.length < fuel then some (.normal last, state) else none := by
   have skip := evalCaseArmsLast_skip (rest := []) (final := final) (last := last)
@@ -224,7 +228,7 @@ theorem evalCaseArmsLast_misses
 /-- A selected arm passes its command status and state to the next
 body. Only `;&` suppresses the next pattern test. -/
 theorem evalCaseArmsLast_selected
-    (hit : test = false ∨ caseArmMatches state.2 subject arm.patterns = some true)
+    (hit : test = false ∨ caseArmMatches ⟨state.2.1, state.2.2⟩ subject arm.patterns = some true)
     (run : evalList fuel state prev arm.body = some (.normal st, next)) :
     evalCaseArmsLast (fuel + 1) state prev subject ⟨(arm, ce) :: rest, final⟩ test last =
       match ce with
@@ -233,7 +237,7 @@ theorem evalCaseArmsLast_selected
         evalCaseArmsLast fuel next st subject ⟨rest, final⟩ false (caseArmStatus arm.body st)
       | .retest =>
         evalCaseArmsLast fuel next st subject ⟨rest, final⟩ true (caseArmStatus arm.body st) := by
-  have sel : (if test then caseArmMatches state.2 subject arm.patterns else some true) =
+  have sel : (if test then caseArmMatches ⟨state.2.1, state.2.2⟩ subject arm.patterns else some true) =
       some true := by rcases hit with h | h <;> simp [h]
   rw [evalCaseArmsLast]
   cases ce <;> simp [sel, run, flowIsExit, flowStatus]
@@ -241,7 +245,7 @@ theorem evalCaseArmsLast_selected
 /-- An empty selected body contributes zero to the case result while
 the next body still sees the actual previous command status. -/
 theorem evalCaseArmsLast_empty_continue
-    (hit : test = false ∨ caseArmMatches state.2 subject arm.patterns = some true)
+    (hit : test = false ∨ caseArmMatches ⟨state.2.1, state.2.2⟩ subject arm.patterns = some true)
     (empty : arm.body = ⟨[], none⟩) (cont : ce ≠ .stop) :
     evalCaseArmsLast (fuel + 3) state prev subject ⟨(arm, ce) :: rest, final⟩ test last =
       evalCaseArmsLast (fuel + 2) state prev subject ⟨rest, final⟩ (ce == .retest) 0 := by
@@ -255,8 +259,8 @@ theorem evalCaseArmsLast_empty_continue
 /-- Reaching an unsupported test after any number of misses still
 rejects the case. An earlier successful arm cannot mask this failure. -/
 theorem evalCaseArmsLast_unsupported (prefixArms : List (CaseArmF Command × CaseEnd))
-    (miss : ∀ a ∈ prefixArms, caseArmMatches state.2 subject a.1.patterns = some false)
-    (unknown : caseArmMatches state.2 subject arm.patterns = none) :
+    (miss : ∀ a ∈ prefixArms, caseArmMatches ⟨state.2.1, state.2.2⟩ subject a.1.patterns = some false)
+    (unknown : caseArmMatches ⟨state.2.1, state.2.2⟩ subject arm.patterns = none) :
     evalCaseArmsLast fuel state prev subject
       ⟨prefixArms ++ (arm, ce) :: rest, final⟩ true last = none := by
   rw [evalCaseArmsLast_skip prefixArms miss]
@@ -265,7 +269,7 @@ theorem evalCaseArmsLast_unsupported (prefixArms : List (CaseArmF Command × Cas
 /-- Falling through into a final arm runs its body regardless of the
 patterns. This includes patterns the evaluator cannot compile. -/
 theorem evalCaseArmsLast_fallThrough_final {tail : CaseArmF Command}
-    (hit : test = false ∨ caseArmMatches state.2 subject arm.patterns = some true)
+    (hit : test = false ∨ caseArmMatches ⟨state.2.1, state.2.2⟩ subject arm.patterns = some true)
     (run : evalList (fuel + 1) state prev arm.body = some (.normal st, next)) :
     evalCaseArmsLast (fuel + 2) state prev subject
       ⟨[(arm, .fallThrough)], some tail⟩ test last =
@@ -282,9 +286,9 @@ theorem evalCaseArmsLast_fallThrough_final {tail : CaseArmF Command}
 /-- If no arm matches, the case succeeds regardless of the previous
 command status. -/
 theorem evalCase_no_match {word : Word} {s : String}
-    (expand : staticString? state.2 word = some s)
-    (miss : ∀ a ∈ rest, caseArmMatches state.2 s.toUTF8.toList a.1.patterns = some false)
-    (missFinal : ∀ a ∈ final, caseArmMatches state.2 s.toUTF8.toList a.patterns = some false)
+    (expand : staticString? ⟨state.2.1, state.2.2⟩ word = some s)
+    (miss : ∀ a ∈ rest, caseArmMatches ⟨state.2.1, state.2.2⟩ s.toUTF8.toList a.1.patterns = some false)
+    (missFinal : ∀ a ∈ final, caseArmMatches ⟨state.2.1, state.2.2⟩ s.toUTF8.toList a.patterns = some false)
     (enough : rest.length < fuel) :
     evalCase fuel state prev word ⟨rest, final⟩ = some (.normal 0, state) := by
   simp only [evalCase, expand, evalCaseArms, evalCaseArmsLast_misses miss missFinal,
@@ -295,13 +299,13 @@ misses. Test the suffix on the original subject with the updated
 environment. The prefix and suffix can have arbitrary terminators. -/
 theorem evalCase_retest_last {word : Word} {s : String}
     (prefixArms : List (CaseArmF Command × CaseEnd))
-    (expand : staticString? state.2 word = some s)
+    (expand : staticString? ⟨state.2.1, state.2.2⟩ word = some s)
     (before : ∀ a ∈ prefixArms,
-      caseArmMatches state.2 s.toUTF8.toList a.1.patterns = some false)
-    (hit : caseArmMatches state.2 s.toUTF8.toList arm.patterns = some true)
+      caseArmMatches ⟨state.2.1, state.2.2⟩ s.toUTF8.toList a.1.patterns = some false)
+    (hit : caseArmMatches ⟨state.2.1, state.2.2⟩ s.toUTF8.toList arm.patterns = some true)
     (run : evalList fuel state prev arm.body = some (.normal st, next))
-    (after : ∀ a ∈ rest, caseArmMatches next.2 s.toUTF8.toList a.1.patterns = some false)
-    (missFinal : ∀ a ∈ final, caseArmMatches next.2 s.toUTF8.toList a.patterns = some false)
+    (after : ∀ a ∈ rest, caseArmMatches ⟨next.2.1, next.2.2⟩ s.toUTF8.toList a.1.patterns = some false)
+    (missFinal : ∀ a ∈ final, caseArmMatches ⟨next.2.1, next.2.2⟩ s.toUTF8.toList a.patterns = some false)
     (enough : rest.length < fuel) :
     evalCase (fuel + 1 + prefixArms.length) state prev word
       ⟨prefixArms ++ (arm, .retest) :: rest, final⟩ =
@@ -315,13 +319,15 @@ end
 
 /-! ## Status threading laws -/
 
-/-- An omitted `in` iterates over the positional parameters, which
-the environment model does not carry, so the loop rejects instead
-of reporting success with the body unrun. -/
-theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (name : ByteArray) (body : CommandList) :
-    evalIterate fuel state prev .forEach name .positional body = none := by
-  cases hname : String.fromUTF8? name <;> simp [evalIterate, hname]
+/-- An omitted `in` iterates over the positional parameters. With
+none set, the loop reports `0` without running the body. -/
+theorem evalIterate_positional_empty (fuel : Nat) (state : ShellState) (prev : UInt8)
+    (name : ByteArray) (body : CommandList) (hname : String.fromUTF8? name = some "i")
+    (hparams : state.2.2 = []) :
+    evalIterate (fuel + 1) state prev .forEach name .positional body =
+      some (.normal 0, state) := by
+  have hi : isVarName "i" = true := rfl
+  simp [evalIterate, hname, hparams, assignNameOk, evalIterateValues, hi]
 
 /-- An empty `for` list succeeds without running the body, whatever
 the incoming status is. -/
@@ -334,7 +340,7 @@ theorem evalIterateValues_nil (fuel : Nat) (state : ShellState) (prev : UInt8)
 body status, not the incoming one. -/
 theorem evalIterateValues_last {fuel : Nat} {state state' : ShellState} {prev : UInt8}
     {varName : String} {body : CommandList} {v : String} {flow : ExitFlow}
-    (h : evalList (fuel + 1) (state.1, Env.set state.2 varName v) prev body = some (flow, state')) :
+    (h : evalList (fuel + 1) (state.1, Env.set state.2.1 varName v, state.2.2) prev body = some (flow, state')) :
     evalIterateValues (fuel + 2) state prev varName [v] body 0 =
       some (flow, state') := by
   cases flow with
@@ -436,7 +442,7 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
       some (.exit st, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     splitAssignmentPrefix, expandPrefix, staticString?, staticWord?, staticWords?,
-    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, h,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, isAtStarWord, isQuotedAtStarWord, h,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap, restoreShellWorld_self]
 
@@ -459,22 +465,26 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
 /-- An unquoted word whose expansion is empty yields no field. -/
 theorem expandArgs_unquoted_empty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
+    (hq2 : isQuotedAtStarWord w = none) (hq3 : isAtStarWord w = none)
     (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, h, hq, hq2, hq3, hrest]
 
 /-- A quoted word whose expansion is empty yields one empty field. -/
 theorem expandArgs_quoted_empty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = true)
+    (hq2 : isQuotedAtStarWord w = none) (hq3 : isAtStarWord w = none)
     (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [""] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, h, hq, hq2, hq3, hrest]
 
 /-- A nonempty word yields one field with its expansion. -/
 theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
-    (h : staticString? env w = some "a") (hrest : expandArgs env ws = some []) :
+    (h : staticString? env w = some "a")
+    (hq2 : isQuotedAtStarWord w = none) (hq3 : isAtStarWord w = none)
+    (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some ["a"] := by
-  simp [expandArgs, h, hrest]
+  simp [expandArgs, h, hq2, hq3, hrest]
 
 /-! ## Arithmetic commands and the reached environment -/
 
@@ -482,10 +492,11 @@ theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
 reached at the failure, and leaves the OS world unchanged: the
 `(( ... ))` command performs no syscall, so only the assignment
 effects completed before the error survive. -/
-theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : String}
-    (hs : staticString? env word = some src)
+theorem evalArithCommand_err {w : World} {env env' : Env} {params : List String}
+    {word : Word} {src : String}
+    (hs : staticString? ⟨env, params⟩ word = some src)
     (he : evalArithText env src = .err env') :
-    evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
+    evalArithCommand (w, env, params) 0 word = some (.normal 1, (w, env', params)) := by
   simp only [evalArithCommand, hs, he]
 
 end BashLean.Semantics

@@ -1,4 +1,4 @@
-import BashLean.OS.Env
+import BashLean.Semantics.WEnv
 
 /-!
 # Tilde prefixes
@@ -15,7 +15,7 @@ parts here.
 
 namespace BashLean.Semantics
 
-open BashLean.OS
+open BashLean.OS BashLean.Semantics
 
 /-- Expand a tilde prefix `~stem`. The empty stem is the home
 directory: `HOME` when set, and `none` when unset, rather than a
@@ -28,13 +28,13 @@ when the directory variable is unset, Bash leaves the literal
 the following `/...` as a separate literal part, and a `~` produced
 by a parameter value or quote is never a `.tilde` part, so it is
 never expanded. -/
-def expandTilde (env : Env) (stem : ByteArray) : Option (List UInt8) :=
+def expandTilde (ctx : WEnv) (stem : ByteArray) : Option (List UInt8) :=
   if stem.isEmpty then
-    match Env.lookup env "HOME" with
+    match Env.lookup ctx.env "HOME" with
     | some home => some home.toUTF8.toList
     | none => none
-  else if stem == "+".toUTF8 then some ((Env.lookup env "PWD").getD "~+").toUTF8.toList
-  else if stem == "-".toUTF8 then some ((Env.lookup env "OLDPWD").getD "~-").toUTF8.toList
+  else if stem == "+".toUTF8 then some ((Env.lookup ctx.env "PWD").getD "~+").toUTF8.toList
+  else if stem == "-".toUTF8 then some ((Env.lookup ctx.env "OLDPWD").getD "~-").toUTF8.toList
   else none
 
 end BashLean.Semantics

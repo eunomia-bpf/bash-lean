@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.WEnv
 import BashLean.Semantics.Arithmetic
 import BashLean.OS.Env
 import BashLean.Syntax.Ast
@@ -147,101 +148,101 @@ arms: quoted parts stay literal, unquoted parameters and
 arithmetic expansions are expanded first and re-read as glob
 syntax. A bracket compiles through `compileBracketTok`, so
 consecutive classes stay separate tokens. -/
-def compilePatSegFuel (env : Env) (expand : Bool) : Nat → List WordPart →
+def compilePatSegFuel (ctx : WEnv) (expand : Bool) : Nat → List WordPart →
     Option (List GlobTok × List WordPart)
   | 0, _ => none
   | fuel + 1, [] => some ([], [])
   | fuel + 1, .extglob op arms :: rest => some ([], .extglob op arms :: rest)
   | fuel + 1, .unclosedExtglob op arms :: rest => some ([], .unclosedExtglob op arms :: rest)
   | fuel + 1, .literal b :: ps =>
-    match compilePatSegFuel env expand fuel ps with
+    match compilePatSegFuel ctx expand fuel ps with
     | none => none
     | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
   | fuel + 1, .escaped b :: ps =>
-    match compilePatSegFuel env expand fuel ps with
+    match compilePatSegFuel ctx expand fuel ps with
     | none => none
     | some (toks, rest) => some (.lit b :: toks, rest)
-  | fuel + 1, .continuation :: ps => compilePatSegFuel env expand fuel ps
+  | fuel + 1, .continuation :: ps => compilePatSegFuel ctx expand fuel ps
   | fuel + 1, .singleQuoted b :: ps =>
-    match compilePatSegFuel env expand fuel ps with
+    match compilePatSegFuel ctx expand fuel ps with
     | none => none
     | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
   | fuel + 1, .ansiCQuoted spelling :: ps =>
     match decodeAnsiC .utf8 spelling with
     | .error _ => none
     | .ok b =>
-      match compilePatSegFuel env expand fuel ps with
+      match compilePatSegFuel ctx expand fuel ps with
       | none => none
       | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
   | fuel + 1, .doubleQuoted parts :: ps =>
-    match expandParts env parts with
+    match expandParts ctx parts with
     | none => none
     | some bs =>
-      match compilePatSegFuel env expand fuel ps with
+      match compilePatSegFuel ctx expand fuel ps with
       | none => none
       | some (toks, rest) => some (bs.map GlobTok.lit ++ toks, rest)
   | fuel + 1, .localized parts :: ps =>
-    match expandParts env parts with
+    match expandParts ctx parts with
     | none => none
     | some bs =>
-      match compilePatSegFuel env expand fuel ps with
+      match compilePatSegFuel ctx expand fuel ps with
       | none => none
       | some (toks, rest) => some (bs.map GlobTok.lit ++ toks, rest)
   | fuel + 1, .parameter (.bare p) :: ps =>
     if !expand then none else
-    match expandParam env p with
+    match expandParam ctx p with
     | none => none
     | some bs =>
       match compileBytes bs with
       | none => none
       | some toks' =>
-        match compilePatSegFuel env expand fuel ps with
+        match compilePatSegFuel ctx expand fuel ps with
         | none => none
         | some (toks, rest) => some (toks' ++ toks, rest)
   | fuel + 1, .parameter (.braced false p op) :: ps =>
     if !expand then none else
-    match expandBraced env false p op with
+    match expandBraced ctx false p op with
     | none => none
     | some bs =>
       match compileBytes bs with
       | none => none
       | some toks' =>
-        match compilePatSegFuel env expand fuel ps with
+        match compilePatSegFuel ctx expand fuel ps with
         | none => none
         | some (toks, rest) => some (toks' ++ toks, rest)
   | fuel + 1, .arithmetic _ parts :: ps =>
     if !expand then none else
-    match expandArith env parts with
+    match expandArith ctx parts with
     | none => none
     | some bs =>
       match compileBytes bs with
       | none => none
       | some toks' =>
-        match compilePatSegFuel env expand fuel ps with
+        match compilePatSegFuel ctx expand fuel ps with
         | none => none
         | some (toks, rest) => some (toks' ++ toks, rest)
   | fuel + 1, .star :: ps =>
-    match compilePatSegFuel env expand fuel ps with
+    match compilePatSegFuel ctx expand fuel ps with
     | none => none
     | some (toks, rest) => some (.all :: toks, rest)
   | fuel + 1, .question :: ps =>
-    match compilePatSegFuel env expand fuel ps with
+    match compilePatSegFuel ctx expand fuel ps with
     | none => none
     | some (toks, rest) => some (.any :: toks, rest)
   | fuel + 1, .bracket parts :: ps =>
     match compileBracketTok parts ps with
     | none => none
     | some (tok, rest) =>
-      match compilePatSegFuel env expand fuel rest with
+      match compilePatSegFuel ctx expand fuel rest with
       | none => none
       | some (toks, tail) => some (tok :: toks, tail)
   | fuel + 1, _ :: _ => none
 
 /-- Compile one `*`/`?`/bracket segment into glob tokens,
 stopping before the first extglob or unclosed-extglob part. -/
-def compilePatSeg (env : Env) (expand : Bool) (ps : List WordPart) :
+def compilePatSeg (ctx : WEnv) (expand : Bool) (ps : List WordPart) :
     Option (List GlobTok × List WordPart) :=
-  compilePatSegFuel env expand (ps.length + 1) ps
+  compilePatSegFuel ctx expand (ps.length + 1) ps
 
 
 mutual
@@ -249,35 +250,35 @@ mutual
 A bare segment becomes `.toks`; an extglob becomes `.ext` with
 each alternative compiled recursively. An unclosed extglob, or
 any part outside the pattern fragment, rejects with `none`. -/
-def compilePatPartsFuel (env : Env) (expand : Bool) : Nat → List WordPart → Option (List PatPart)
+def compilePatPartsFuel (ctx : WEnv) (expand : Bool) : Nat → List WordPart → Option (List PatPart)
   | 0, _ => none
   | fuel + 1, [] => some []
   | fuel + 1, .extglob op arms :: rest =>
-    match compilePatPartsFuel env expand fuel rest with
+    match compilePatPartsFuel ctx expand fuel rest with
     | none => none
     | some restParts =>
-      match compilePatArmsFuel env expand fuel arms with
+      match compilePatArmsFuel ctx expand fuel arms with
       | none => none
       | some arms' => some (.ext op arms' :: restParts)
   | fuel + 1, .unclosedExtglob _ _ :: _ => none
   | fuel + 1, p :: ps =>
-    match compilePatSeg env expand (p :: ps) with
+    match compilePatSeg ctx expand (p :: ps) with
     | none => none
     | some (toks, rest) =>
-      match compilePatPartsFuel env expand fuel rest with
+      match compilePatPartsFuel ctx expand fuel rest with
       | none => none
       | some restParts => some (.toks toks :: restParts)
 termination_by fuel => fuel
 
 /-- Compile the alternatives of one extglob, with fuel. -/
-def compilePatArmsFuel (env : Env) (expand : Bool) : Nat → OneOrMore (List WordPart) →
+def compilePatArmsFuel (ctx : WEnv) (expand : Bool) : Nat → OneOrMore (List WordPart) →
     Option (OneOrMore (List PatPart))
   | 0, _ => none
   | fuel + 1, arms =>
-    match compilePatPartsFuel env expand fuel arms.first with
+    match compilePatPartsFuel ctx expand fuel arms.first with
     | none => none
     | some first =>
-      match arms.rest.mapM (compilePatPartsFuel env expand fuel) with
+      match arms.rest.mapM (compilePatPartsFuel ctx expand fuel) with
       | none => none
       | some rest => some ⟨first, rest⟩
 termination_by fuel => fuel
@@ -285,14 +286,14 @@ termination_by fuel => fuel
 end
 
 /-- Compile a pattern word's parts into `PatPart`s. -/
-def compilePatParts (env : Env) (ps : List WordPart) : Option (List PatPart) :=
-  compilePatPartsFuel env true (64 + 64 * ps.length) ps
+def compilePatParts (ctx : WEnv) (ps : List WordPart) : Option (List PatPart) :=
+  compilePatPartsFuel ctx true (64 + 64 * ps.length) ps
 
 /-- Compile a `case` pattern: extglobs and glob tokens, but no
 parameter, arithmetic or other expansions (matching the previous
 `compileCasePattern` boundary). -/
-def compileCasePatParts (env : Env) (ps : List WordPart) : Option (List PatPart) :=
-  compilePatPartsFuel env false (64 + 64 * ps.length) ps
+def compileCasePatParts (ctx : WEnv) (ps : List WordPart) : Option (List PatPart) :=
+  compilePatPartsFuel ctx false (64 + 64 * ps.length) ps
 
 /-- Match a token list against a prefix of the subject, returning
 every possible remaining suffix. -/
@@ -382,8 +383,8 @@ def patMatches (parts : List PatPart) (subject : List UInt8) : Bool :=
   matchPartsFuel (subject.length + patPartsSize parts + 1) parts subject
 
 /-- Whether a `case` pattern word matches the subject. -/
-def casePatMatches (env : Env) (subject : List UInt8) (w : Word) : Option Bool :=
-  match compileCasePatParts env w.parts with
+def casePatMatches (ctx : WEnv) (subject : List UInt8) (w : Word) : Option Bool :=
+  match compileCasePatParts ctx w.parts with
   | none => none
   | some parts => some (patMatches parts subject)
 
@@ -391,22 +392,22 @@ def casePatMatches (env : Env) (subject : List UInt8) (w : Word) : Option Bool :
 a pattern. The left operand expands as a plain static word; the
 right operand compiles through `compilePatParts`, so quoting and
 expansions keep their pattern meaning. -/
-def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
-  match staticString? env lhs with
+def matchPattern (ctx : WEnv) (lhs rhs : Word) : Option Bool :=
+  match staticString? ctx lhs with
   | none => none
   | some subject =>
-    match compilePatParts env rhs.parts with
+    match compilePatParts ctx rhs.parts with
     | none => none
     | some parts => some (patMatches parts subject.toUTF8.toList)
 
 /-- The arithmetic value of one `[[ … ]]` numeric-comparison operand:
 the expanded text evaluates with `evalArithText`, and an unparseable
 or erroneous operand reads as `0`, as in Bash. -/
-def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
-  match staticString? env w with
+def arithOperand (ctx : WEnv) (w : Word) : Option (Int × Env) :=
+  match staticString? ctx w with
   | none => none
   | some src =>
-    match evalArithText env src with
+    match evalArithText ctx.env src with
     | .err env2 => some (0, env2)
     | .ok v env2 => some (v, env2)
 
@@ -414,11 +415,11 @@ def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
 arithmetic. Operand evaluation threads its environment into the
 right-hand operand, but only the Boolean result is returned, so a
 `[[ … ]]` test never changes the environment. -/
-def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) : Option Bool :=
-  match arithOperand env lhs with
+def matchArith (ctx : WEnv) (op : BinaryTest) (lhs rhs : Word) : Option Bool :=
+  match arithOperand ctx lhs with
   | none => none
   | some (a, env') =>
-    match arithOperand env' rhs with
+    match arithOperand ⟨env', ctx.params⟩ rhs with
     | none => none
     | some (b, _) =>
       some (match op with

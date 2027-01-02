@@ -13,6 +13,8 @@ import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.TransformQuoting
+import BashLean.Semantics.WEnv
+import BashLean.Semantics.Names
 import BashLean.Semantics.Tilde
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.SubstringProofs
@@ -45,6 +47,8 @@ import BashLean.Semantics.ArithParseChainProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ConditionalProofs
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.SetShift
+import BashLean.Semantics.Words
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs
 

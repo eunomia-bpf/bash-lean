@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.WEnv
 import BashLean.Semantics.Heredoc
 import BashLean.OS.Refinement
 
@@ -76,14 +77,14 @@ def unquotedParam : WordPart → Bool
   | _ => false
 
 /-- The path named by a statically determined redirect operand. -/
-def operandPath? (env : Env) (w : Word) : Option String :=
-  if w.parts.any unquotedParam then none else staticString? env w
+def operandPath? (ctx : WEnv) (w : Word) : Option String :=
+  if w.parts.any unquotedParam then none else staticString? ctx w
 
 /-- Plan a file redirection onto its target descriptor. -/
-def planFile (env : Env) (dir : Direction) (source : FdSource)
+def planFile (ctx : WEnv) (dir : Direction) (source : FdSource)
     (op : FileOp) (w : Word) : Option (List RedirStep) := do
   let dst ← targetFd? dir source
-  let path ← operandPath? env w
+  let path ← operandPath? ctx w
   pure [.open path (fileFlags op) [dst]]
 
 /-- The value of a nonempty decimal string, or `none` when it is empty or
@@ -114,12 +115,12 @@ closes the target, and a number followed by a bare `-` is moved onto it.
 Otherwise a number is duplicated, and any other string names a file, which
 is allowed only for output to `1` and is installed on both `1` and `2`.
 Unquoted parameters stay rejected: their expansion may split or vanish. -/
-def dupWord? (env : Env) (dir : Direction) (source : FdSource)
+def dupWord? (ctx : WEnv) (dir : Direction) (source : FdSource)
     (w : Word) : Option (List RedirStep) := do
   if w.parts.any unquotedParam then none
   else
     let dst ← targetFd? dir source
-    let s ← staticString? env w
+    let s ← staticString? ctx w
     if s = "-" then pure [.close dst]
     else match finalDash w with
       | .escaped => none
@@ -136,14 +137,14 @@ def dupWord? (env : Env) (dir : Direction) (source : FdSource)
 /-- Plan a descriptor duplication. Copying or moving a descriptor onto
 itself does nothing, even when it is closed. A word target is planned by
 `dupWord?`. -/
-def planDup (env : Env) (dir : Direction) (source : FdSource)
+def planDup (ctx : WEnv) (dir : Direction) (source : FdSource)
     (target : DupTarget Word) : Option (List RedirStep) := do
   let dst ← targetFd? dir source
   match target with
   | .copy src => pure (if src = dst then [] else [.dup2 src dst])
   | .move src => pure (if src = dst then [] else [.dup2 src dst, .close src])
   | .close => pure [.close dst]
-  | .word w => dupWord? env dir source w
+  | .word w => dupWord? ctx dir source w
 
 theorem dupWord?_close {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {dst : Fd}
@@ -186,9 +187,9 @@ theorem dupWord?_file {env : Env} {dir : Direction} {source : FdSource}
 
 /-- Plan a `&>` / `&>>` redirection: install the file on both `1` and `2`,
 so the two descriptors share one open file description and one offset. -/
-def planBoth (env : Env) (append : Bool) (w : Word) :
+def planBoth (ctx : WEnv) (append : Bool) (w : Word) :
     Option (List RedirStep) := do
-  let path ← operandPath? env w
+  let path ← operandPath? ctx w
   pure [.open path (if append then fileFlags .append else fileFlags .write) [1, 2]]
 
 /-- Plan one parsed redirection. Heredocs and here-strings are rejected
@@ -196,20 +197,20 @@ here: their bodies are read by the parser and bound in source order
 (see `BashLean.Parser.enqueueHereDocs_collect`), and feeding a body
 into a descriptor needs a fresh pipe, so it is a runtime step
 (`deliverBody`), not a pure plan. -/
-def planRedir (env : Env) (r : Redirection) : Option (List RedirStep) :=
+def planRedir (ctx : WEnv) (r : Redirection) : Option (List RedirStep) :=
   match r.op with
   | .file op w =>
-    planFile env (match op with | .read | .readWrite => .input | _ => .output) r.source op w
-  | .dup dir target => planDup env dir r.source target
-  | .both append w => planBoth env append w
+    planFile ctx (match op with | .read | .readWrite => .input | _ => .output) r.source op w
+  | .dup dir target => planDup ctx dir r.source target
+  | .both append w => planBoth ctx append w
   | .hereDoc _ => none
   | .hereString _ => none
 
 /-- Plan a list of redirections in source order. -/
-def planRedirs (env : Env) : List Redirection → Option (List RedirStep)
+def planRedirs (ctx : WEnv) : List Redirection → Option (List RedirStep)
   | [] => some []
-  | r :: rs => (planRedir env r).bind fun steps =>
-      (planRedirs env rs).map (steps ++ ·)
+  | r :: rs => (planRedir ctx r).bind fun steps =>
+      (planRedirs ctx rs).map (steps ++ ·)
 
 theorem planRedirs_nil (env : Env) : planRedirs env [] = some [] := rfl
 
@@ -353,24 +354,24 @@ theorem deliverBody_pipe_fail {w w' : World} {bytes : List UInt8} {dst : Fd}
 bytes and deliver them on the input descriptor; every other form runs
 its pure plan. A dynamic operand fails before any step of that
 redirection runs. -/
-def runRedir (w : World) (env : Env) (r : Redirection) : Result Unit × World :=
+def runRedir (w : World) (ctx : WEnv) (r : Redirection) : Result Unit × World :=
   match r.op with
   | .hereDoc doc =>
-    match hereBodyBytes env doc with
+    match hereBodyBytes ctx doc with
     | none => (.unsupported "dynamic heredoc body", w)
     | some bytes =>
       match targetFd? .input r.source with
       | none => (.unsupported "dynamic descriptor", w)
       | some dst => deliverBody w bytes dst
   | .hereString w' =>
-    match hereStringBytes env w' with
+    match hereStringBytes ctx w' with
     | none => (.unsupported "dynamic here-string operand", w)
     | some bytes =>
       match targetFd? .input r.source with
       | none => (.unsupported "dynamic descriptor", w)
       | some dst => deliverBody w bytes dst
   | _ =>
-    match planRedir env r with
+    match planRedir ctx r with
     | none => (.unsupported "dynamic redirection operand", w)
     | some steps => runSteps w steps
 
@@ -404,9 +405,9 @@ theorem runRedir_hereString_quote_bare (w : World) (env : Env) (source : FdSourc
 
 /-- Plan and run the redirections of one command, in source order,
 stopping at the first failing redirection. -/
-def runRedirs (w : World) (env : Env) (rs : List Redirection) :
+def runRedirs (w : World) (ctx : WEnv) (rs : List Redirection) :
     Result Unit × World :=
-  rs.foldl (fun acc r => andThen acc (runRedir · env r)) (.ok (), w)
+  rs.foldl (fun acc r => andThen acc (runRedir · ctx r)) (.ok (), w)
 
 /-- Restore the shell's process-local view of `after` onto the
 pre-command world `before`, keeping every shared filesystem effect.
