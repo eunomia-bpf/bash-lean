@@ -150,6 +150,16 @@ def tokenizeChars : List Char → Option (List Tok)
         else none
       | [] =>
         if oneOps.contains (c.toString) then some [.op (c.toString)] else none
+termination_by xs => (xs.length, 0)
+decreasing_by
+  all_goals
+    first
+      | decreasing_tactic
+      | apply Prod.Lex.left
+        simp only [List.length_cons]
+        omega
+      | apply Prod.Lex.right
+        decide
 
 /-- Accumulate a number token, then continue lexing. A `++`/`--`
 pair directly after a number is never a postfix: Bash looks at the
@@ -165,6 +175,16 @@ def scanNum : List Char → List Char → Option (List Tok)
     else if c == '+' || c == '-' then
       (tokenizeAfterNumber (c :: rest)).map fun ts => .num (String.ofList acc) :: ts
     else (tokenizeChars (c :: rest)).map fun ts => .num (String.ofList acc) :: ts
+termination_by _acc xs => (xs.length, 2)
+decreasing_by
+  all_goals
+    first
+      | decreasing_tactic
+      | apply Prod.Lex.left
+        simp only [List.length_cons]
+        omega
+      | apply Prod.Lex.right
+        decide
 
 /-- Lex a sign run directly after a number. The first sign is
 always an operator; a `++`/`--` pair followed by a name start is
@@ -181,20 +201,56 @@ def tokenizeAfterNumber : List Char → Option (List Tok)
         else (tokenizeChars (d :: rest')).map fun ts => .op (c.toString) :: ts
       | [] => some [.op (c.toString)]
     else tokenizeChars (c :: rest)
+termination_by xs => (xs.length, 1)
+decreasing_by
+  all_goals
+    first
+      | decreasing_tactic
+      | apply Prod.Lex.left
+        simp only [List.length_cons]
+        omega
+      | apply Prod.Lex.right
+        decide
+
+/-- Skip spaces; `true` when the first non-space character is a name
+start. A `++`/`--` pair in a sign run binds as a prefix increment
+only when a name follows it (`N+ ++N` is `N + ++N`, `N+ ++ N` too),
+as Bash lexes the pair once a unary operator can follow. -/
+def pairThenName : List Char → Bool
+  | [] => false
+  | c :: rest => if isSpaceC c then pairThenName rest else isAlphaC c
 
 /-- Lex a run of `+`/`-` characters (and the space between them) as
-single-sign tokens, then hand the rest to `tokenizeChars`. Bash splits
-the run greedily into binary and unary signs; a `++`/`--` token is
-never produced here, so a following name is not incremented. -/
+single-sign tokens, then hand the rest to `tokenizeChars`. A `++`/`--`
+pair followed (after spaces) by a name stays one token, so it binds
+as a prefix increment (`N+ ++N`, `N+ + ++N`); any other pair splits
+into single signs (`N+ ++1` is `N + +1`, `N+ ++` is an error). -/
 def tokenizeSigns : List Char → Option (List Tok)
   | [] => some []
   | c :: rest =>
     if isSpaceC c then
       tokenizeSigns rest
     else if c == '+' || c == '-' then
-      (tokenizeSigns rest).map fun ts => .op (c.toString) :: ts
+      match rest with
+      | d :: rest' =>
+        if d == c && pairThenName rest' then
+          (tokenizeChars rest').map fun ts => .op (String.ofList [c, d]) :: ts
+        else
+          (tokenizeSigns (d :: rest')).map fun ts => .op (c.toString) :: ts
+      | [] =>
+        some [.op (c.toString)]
     else
       tokenizeChars (c :: rest)
+termination_by xs => (xs.length, 1)
+decreasing_by
+  all_goals
+    first
+      | decreasing_tactic
+      | apply Prod.Lex.left
+        simp only [List.length_cons]
+        omega
+      | apply Prod.Lex.right
+        decide
 
 /-- Accumulate a name token, then continue lexing. A following `++`
 or `--` stays a single operator token for the postfix forms, and a
@@ -280,6 +336,15 @@ def scanName : List Char → List Char → Option (List Tok)
     else if c == '+' || c == '-' then
       (tokenizeSigns [c]).map fun ts => .name (String.ofList acc) :: ts
     else (tokenizeChars [c]).map fun ts => .name (String.ofList acc) :: ts
+termination_by _acc xs => (xs.length, 2)
+decreasing_by
+  all_goals
+    first
+      | apply Prod.Lex.left
+        simp only [List.length_cons]
+        omega
+      | apply Prod.Lex.right
+        omega
 
 
 end
