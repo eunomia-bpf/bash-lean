@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.CwdBuiltins
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -45,7 +46,9 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, `let` evaluates its
+  `false`, `:` and `exit` are modelled directly, `cd` changes the
+  process cwd through the OS `chdir` syscall and `pwd` writes the
+  current working directory to descriptor `1`, `let` evaluates its
   arguments as arithmetic expressions and `return` reports `2` outside a
   function (this layer defines no functions), and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
@@ -245,6 +248,14 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             let (st, envAfter) := evalLetArgs envRun args
             let envFinal := restorePrefix env envAfter assignments
             some (.normal st, (restoreShellWorld w wSetup, envFinal))
+          | "cd" =>
+            match runCd wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreCwdWorld w wAfter, env))
+            | none => none
+          | "pwd" =>
+            match runPwd wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
           | "return" =>
             -- No function definition is modelled, so there is no
             -- enclosing function to return from. Bash 5.2 still
