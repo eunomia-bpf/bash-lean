@@ -13,6 +13,7 @@ import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.TransformQuoting
+import BashLean.Semantics.TransformQuotingProofs
 import BashLean.Semantics.Tilde
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.SubstringProofs
