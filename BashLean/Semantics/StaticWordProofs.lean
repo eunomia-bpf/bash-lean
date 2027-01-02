@@ -1,5 +1,4 @@
 import BashLean.Semantics.StaticWord
-
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
 /-!
@@ -474,11 +473,13 @@ theorem dedupNames_nodup (l : List String) : (dedupNames l).Nodup := by
 prefix, and every such name is returned. -/
 theorem matchingNames_mem {env : Env} {stem n : String} :
     n ∈ matchingNames env stem ↔ n ∈ env.map Prod.fst ∧ hasNamePrefix stem n = true := by
-  simp only [matchingNames, dedupNames_mem, List.mem_filter]
+  simp only [matchingNames, dedupNames_mem, List.mem_filter,
+    List.mem_mergeSort]
 
 theorem matchingNames_nodup (env : Env) (stem : String) :
-    (matchingNames env stem).Nodup :=
-  dedupNames_nodup _
+    (matchingNames env stem).Nodup := by
+  unfold matchingNames
+  exact (List.mergeSort_perm _ _).nodup_iff.mpr (dedupNames_nodup _)
 
 /-- An unset `IFS` joins `${!prefix*}` with a space. -/
 theorem starSeparator_unset (env : Env) (h : Env.lookup env "IFS" = none) :
@@ -490,11 +491,14 @@ theorem starSeparator_empty (env : Env) (h : Env.lookup env "IFS" = some "") :
     starSeparator env = [] := by
   simp [starSeparator, h]
 
-/-- A nonempty `IFS` joins `${!prefix*}` with its first character. -/
+/-- A nonempty `IFS` joins `${!prefix*}` with the first character of `IFS`,
+as its whole UTF-8 byte string, so a multibyte head keeps every byte. -/
 theorem starSeparator_first (env : Env) (v : String) (c : Char) (cs : List Char)
-    (h : Env.lookup env "IFS" = some v) (hv : v.toList = c :: cs) (hne : v ≠ "") :
-    starSeparator env = [c.toNat.toUInt8] := by
-  simp [starSeparator, h, hv, hne]
+    (h : Env.lookup env "IFS" = some v) (hv : v.toList = c :: cs) :
+    starSeparator env = (String.ofList [c]).toUTF8.toList := by
+  have hvne : v ≠ "" := by
+    intro hv0; rw [hv0] at hv; simp at hv
+  simp [starSeparator, h, hv, hvne]
 
 /-- A valid nonempty stem expands `@` as the space-joined prefix list. -/
 theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
@@ -634,21 +638,19 @@ theorem expandIndirect_transform_delegates {env : Env} {n target : String}
       expandTransform env (.variable target.toUTF8 none) t := by
   simp [expandIndirect, resolveIndirect, h, hname, fromUTF8?_toByteArray]
 
-/-- An unset referrer rejects an indirect transform. -/
+/-- Unset referrer rejects an indirect transform. -/
 theorem expandIndirect_transform_unset_referrer {env : Env} {n : String}
     {t : Transform} (h : Env.lookup env n = none) :
     expandIndirect env (.variable n.toUTF8 none) (.transform t) = none := by
   simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h]
 
-/-- An unset variable expands to empty under `@E` and `@A`, as under
-every other transform. -/
+/-- Unset variable expands to empty under every transform. -/
 theorem expandTransform_unset {env : Env} {n : String} {t : Transform}
     (h : Env.lookup env n = none) :
     expandTransform env (.variable n.toUTF8 none) t = some [] := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
 
-/-- `@A` reports the export attribute, which `Env` does not record, so a
-set variable rejects rather than claim an unexported declaration. -/
+/-- `@A` reports an export attribute `Env` does not record, so rejects. -/
 theorem expandTransform_assignment_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
     expandTransform env (.variable n.toUTF8 none) .assignment = none := by
@@ -661,9 +663,7 @@ theorem expandTransform_escaped {env : Env} {n v : String}
       some (decodeEscapes v.toUTF8.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
-/-- `@a` reports the attribute flags, which `Env` does not record, so a
-set variable rejects rather than claim no flags: an environment
-variable would report `x`. -/
+/-- `@a` reports attribute flags `Env` does not record, so rejects. -/
 theorem expandTransform_attributes_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
     expandTransform env (.variable n.toUTF8 none) .attributes = none := by
@@ -701,7 +701,7 @@ theorem decodeEscapes_named :
       [97, 9, 98, 10, 99, 27, 11, 12, 13, 7, 8, 92] := by
   simp [decodeEscapes, escapeByteE]
 
-/-- Hexadecimal and octal escapes decode to their bytes, most
+/-- Hex/octal escapes decode to their bytes, most
 significant digit first, capped at two and three digits. -/
 theorem decodeEscapes_numeric :
     decodeEscapes [92, 120, 52, 49, 92, 120, 52, 92, 49, 48, 49, 92, 49, 48, 49, 49] =
@@ -775,19 +775,19 @@ theorem expandArith_none_of_expandParts_none {env : Env} {parts : List WordPart}
     (h : expandParts env parts = none) : expandArith env parts = none := by
   simp [expandArith, whenQuotedOk, h]
 
-/-- A body with a quote that Bash keeps in the source rejects. -/
+/-- Kept quote in body rejects. -/
 theorem expandArith_none_of_kept_quote {env : Env} {parts : List WordPart}
     (h : quotedPartsOk parts = false) : expandArith env parts = none := by
   simp [expandArith, whenQuotedOk, h]
 
-/-- A body whose expansion is not valid UTF-8 rejects. -/
+/-- Non-UTF-8 body rejects. -/
 theorem expandArith_none_of_not_utf8 {env : Env} {parts : List WordPart}
     {bs : List UInt8} (h : expandParts env parts = some bs)
     (hdec : String.fromUTF8? bs.toByteArray = none) :
     expandArith env parts = none := by
   by_cases hq : quotedPartsOk parts <;> simp [expandArith, whenQuotedOk, hq, h, hdec]
 
-/-- A mutating body rejects, even when its value would be determined. -/
+/-- Mutating body rejects. -/
 theorem expandArith_none_of_impure {env : Env} {parts : List WordPart}
     {bs : List UInt8} {src : String} {e : Arith}
     (h : expandParts env parts = some bs)

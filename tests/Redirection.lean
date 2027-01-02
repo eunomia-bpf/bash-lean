@@ -685,7 +685,19 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 def namesWord (stem : String) (mode : AllElements) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.names stem.toUTF8 mode)]⟩
 
--- Prefix name lists: environment order, each name once, `@` space-joined.
+-- Prefix name lists: bytewise name order, each name once, `@` space-joined.
+#guard staticWord? [("F_b", "1"), ("F_a", "2")] (namesWord "F" .star)
+    == some "F_a F_b".toUTF8.toList
+#guard staticWord? [("F_b", "1"), ("F_a", "2")] (namesWord "F" .at)
+    == some "F_a F_b".toUTF8.toList
+#guard staticWord? [("F_10", "1"), ("F_2", "2"), ("F_1", "3"), ("F_", "4")] (namesWord "F" .at)
+    == some "F_ F_1 F_10 F_2".toUTF8.toList
+#guard staticWord? [("F_b", "1"), ("F_A", "2"), ("F_a", "3"), ("F_1", "4"), ("F_", "5"), ("F_Z", "6")]
+    (namesWord "F" .at) == some "F_ F_1 F_A F_Z F_a F_b".toUTF8.toList
+#guard staticWord? [("F_b", "1"), ("F_a", "2"), ("IFS", "é")] (namesWord "F" .star)
+    == some "F_aéF_b".toUTF8.toList
+#guard staticWord? [("F_b", "1"), ("F_a", "2"), ("IFS", "é:")] (namesWord "F" .star)
+    == some "F_aéF_b".toUTF8.toList
 #guard staticWord? [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")]
     (namesWord "F" .at) == some "FOO FOO_BAR".toUTF8.toList
 #guard staticWord? [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")]
@@ -738,6 +750,10 @@ def indicesWord (name : String) (mode : AllElements) : Word :=
     some "FOO:FOO_BAR".toUTF8.toList
 #guard patExpand "cmd ${!F*}" [("FOO", "1"), ("FOO_BAR", "2")] ==
     some "FOO FOO_BAR".toUTF8.toList
+#guard patExpand "cmd ${!F*}" [("F_b", "1"), ("F_a", "2")] ==
+    some "F_a F_b".toUTF8.toList
+#guard patExpand "cmd ${!F*}" [("F_b", "1"), ("F_a", "2"), ("IFS", "é")] ==
+    some "F_aéF_b".toUTF8.toList
 #guard patExpand "cmd ${!ZZZ@}" [("FOO", "1")] == some []
 #guard patExpand "cmd ${!@}" [("FOO", "1")] == none
 #guard patExpand "cmd ${!*}" [("FOO", "1")] == none
