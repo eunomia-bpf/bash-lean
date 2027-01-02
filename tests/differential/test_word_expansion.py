@@ -762,10 +762,10 @@ ARITH_CASES = [
     ([("x", "y"), ("y", "z=1")], "x", None),
     ([("x", "1/0")], "x", None),
     ([("x", "5")], "x[0]", "5"),
-    ([("x", "5")], "x[1]", "0"),
-    ([("x", "5")], "x[1+1]", "0"),
+    # Nonzero subscripts print `0` in Bash but name array elements
+    # the scalar `Env` cannot hold, so the Lean side fails closed;
+    # see UNSUPPORTED_ARITH_CASES.
     ([("x", "5"), ("i", "0")], "x[i]", "5"),
-    ([], "unset[3]", "0"),
     ([("x", "5")], "x[0]+1", "6"),
     ([], "x[0]", "0"),
     ([("x", "5")], "x[i++]", None),
@@ -806,6 +806,19 @@ def _mutates(env, src):
         run(prefix + "$(( " + src + " )) 2>/dev/null; " + dump + "\n")
 
 
+# (env assignments, arithmetic source, Bash expansion)
+# Nonzero subscripts: Bash reads or writes an array element, which
+# the scalar `Env` cannot hold, so the Lean side rejects with
+# `none` while Bash still prints `0` (reads) or stores the element.
+# Kept separate so the gate does not mistake a Bash-successful
+# unsupported form for an error or a mutation.
+UNSUPPORTED_ARITH_CASES = [
+    ([("x", "5")], "x[1]", "0"),
+    ([("x", "5")], "x[1+1]", "0"),
+    ([], "unset[3]", "0"),
+]
+
+
 class WordExpansionArith(unittest.TestCase):
     def test_arith_matches_lean_guards(self):
         for env, src, expected in ARITH_CASES:
@@ -820,6 +833,14 @@ class WordExpansionArith(unittest.TestCase):
                     self.assertTrue(rc != 0 or _mutates(env, src), (out, rc))
                 else:
                     self.assertEqual((out, rc), (expected, 0))
+
+    def test_unsupported_subscripts_fail_closed(self):
+        # Bash succeeds on these, so the Lean `none` expectations in
+        # tests/Arithmetic.lean are a deliberate unsupported result,
+        # not a Bash error or a mutation.
+        for env, src, expected in UNSUPPORTED_ARITH_CASES:
+            with self.subTest(env=env, src=src):
+                self.assertEqual(bash_arith(env, src), (expected, 0))
 
     def test_mutating_forms_change_the_environment(self):
         for src in ("x=3", "x+=1", "x++", "++x", "x--"):

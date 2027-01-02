@@ -592,9 +592,10 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
   match staticString? env expr with
   | none => none
   | some src =>
-    match evalArithText env src with
-    | none => some (.normal 1, state)
-    | some (v, env') => some (.normal (if v == 0 then 1 else 0), (w, env'))
+    match evalArithCommandText env src with
+    | none => none
+    | some none => some (.normal 1, state)
+    | some (some (v, env')) => some (.normal (if v == 0 then 1 else 0), (w, env'))
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
 is expanded; file tests, regexes and `-R` / `-o` options reject. -/
