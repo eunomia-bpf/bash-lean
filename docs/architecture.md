@@ -17,9 +17,11 @@ the Linux OS/`libc` execution environment.
    words, command lists, redirections and compound commands with byte spans.
 4. **Parser (`BashLean/Parser/`)** — incremental command parsing, word modes,
    alias context, deferred heredocs and [syntax coverage](parser.md).
-5. **Semantics (`BashLean/Expand/`, `BashLean/Eval/`, planned)** — executable expansion,
-   redirections, builtins, control flow, and external-command interface,
-   exposed via `bashlean-eval`.
+5. **Semantics (`BashLean/Semantics/`)** — executable expansion fragments,
+   redirections, builtins, control flow, and the external-command interface
+   over `BashLean/OS`, exposed via `bashlean-eval` (`EvalMain.lean`, running
+   `parseScript` + `evalScript` from the default shell state; unmodelled
+   constructs fail closed as `unsupported`).
 6. **Proofs (`BashLean/Proofs/`, planned)** — effect soundness, precondition
    soundness, and downstream proof interface for
    [`proofbox`](https://github.com/eunomia-bpf/proofbox).
@@ -36,6 +38,7 @@ audit.
 | `BashLean` | Root import surface and compile-time meta-audit |
 | `BashLean.Audit.AxiomGate` | `bashlean-axioms` executable |
 | `BashLean.Audit.AxiomSelftest` | negative selftest executable |
+| `EvalMain` | `bashlean-eval` executable: parse and evaluate a script over `BashLean/OS`, reporting the exit status |
 | `BashLean.OS.Path` | POSIX path normalization, symlinks, mounts |
 | `BashLean.PosixFS` | Filesystem operations, lock and crash semantics, invariant and refinement proofs |
 | `BashLean.OS.Vfs` | Process world, permissions, executable identity and typed requests |
