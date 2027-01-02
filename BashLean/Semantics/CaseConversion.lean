@@ -215,13 +215,23 @@ def bracketBytes : List WordPart → Option (List UInt8)
   | [] => some []
   | .literal b :: ps =>
     (bracketBytes ps).map fun rest =>
-      if b.toList.head? == some 91 && b.toList.getLast? == some 58 then
+      -- A literal starting with `[` is the content of a nested
+      -- bracket: a POSIX class (`[:alpha:`) ends in `:` and a
+      -- collating element (`[.a.`) ends in `.`; both are closed
+      -- with `]` here, unless the literal already ends with one.
+      if b.toList.head? == some 91 && (b.toList.getLast? == some 58 || b.toList.getLast? == some 46) &&
+          b.toList.getLast? != some 93 then
         b.toList ++ [93] ++ rest
       else b.toList ++ rest
   | .continuation :: ps => bracketBytes ps
   | .bracket inner :: ps =>
     (bracketBytes inner).bind fun innerBytes =>
-      (bracketBytes ps).map ((if innerBytes.head? == some 91 then innerBytes else [91] ++ innerBytes) ++ [93] ++ ·)
+      (bracketBytes ps).map fun rest =>
+        let wrapped := if innerBytes.head? == some 91 then innerBytes else [91] ++ innerBytes
+        -- A nested bracket whose own bytes already end with `]`
+        -- (e.g. `[:alpha:]` flattened from a `.bracket` part) is
+        -- closed; do not append a second `]` before the next part.
+        if wrapped.getLast? == some 93 then wrapped ++ rest else wrapped ++ [93] ++ rest
   | _ :: _ => none
 
 /-- Read a nested `.bracket` part as a POSIX class or collating
@@ -419,7 +429,10 @@ def bracketTokFrom (negated : Bool) (parts : List WordPart) : Option GlobTok :=
     | _ => none
 
 /-- Parse a bracket class from its parts. The parser keeps a
-leading `!`/`^` inside the parts, so it is peeled here. -/
+leading `!`/`^` inside the parts, so it is peeled here. A class
+whose first member is itself a nested `.bracket` part
+(`[[:alpha:][:digit:]]`, `[[.a.][:digit:]]`) has no leading
+literal to peel, so it is read as an unnegated class. -/
 def bracketTok (parts : List WordPart) : Option GlobTok :=
   match parts with
   | .literal first :: ps =>
@@ -427,6 +440,7 @@ def bracketTok (parts : List WordPart) : Option GlobTok :=
       bracketTokFrom true ((if first.toList.length = 1 then [] else
         [.literal (first.toList.drop 1).toByteArray]) ++ ps)
     else bracketTokFrom false parts
+  | .bracket _ :: _ => bracketTokFrom false parts
   | _ => none
 
 /-- Compile raw expanded pattern bytes as glob syntax, with fuel.

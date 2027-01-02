@@ -207,6 +207,49 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
 
+/-- Gather a run of consecutive `.bracket` parts, stopping at the
+first non-`.bracket` part, returning the run and the remaining
+parts. -/
+def bracketRun : List WordPart → List WordPart × List WordPart
+  | .bracket inner :: rest =>
+    let (run, tail) := bracketRun rest
+    (.bracket inner :: run, tail)
+  | ps => ([], ps)
+
+/-- The tail returned by `bracketRun` is no larger than the input. -/
+theorem bracketRun_sizeOf_le (ps : List WordPart) :
+    sizeOf (bracketRun ps).2 ≤ sizeOf ps := by
+  induction ps with
+  | nil => simp [bracketRun]
+  | cons p ps ih =>
+    cases p with
+    | bracket inner =>
+      simp only [bracketRun]
+      have h2 := ih
+      simp at h2 ⊢
+      omega
+    | _ => simp [bracketRun]
+
+
+/-- The tail returned by `bracketRun` is strictly smaller than the
+input when the input starts with a `.bracket` part. -/
+theorem bracketRun_sizeOf_lt {inner tail : List WordPart} :
+    sizeOf (bracketRun (.bracket inner :: tail)).2 < sizeOf (.bracket inner :: tail) := by
+  simp only [bracketRun]
+  have h2 := bracketRun_sizeOf_le tail
+  simp at h2 ⊢
+  omega
+
+/-- When the tail of a bracket run is a `.literal close :: rest'`,
+`rest'` is strictly smaller than the run's input. -/
+theorem bracketRun_rest'_lt {inner rest : List WordPart} {close : ByteArray} {rest' : List WordPart}
+    (h : (bracketRun (.bracket inner :: rest)).2 = .literal close :: rest') :
+    sizeOf rest' < sizeOf (.bracket inner :: rest) := by
+  have hlt := bracketRun_sizeOf_lt (inner := inner) (tail := rest)
+  rw [h] at hlt
+  simp at hlt ⊢
+  omega
+
 mutual
 /-- Expand `${!name[@]}` and `${!name[*]}`: the indices of a variable.
 Under the scalar reading of `Env` a set variable has the single index
@@ -469,7 +512,13 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     | some restToks =>
       (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
   | .bracket parts :: .literal b :: rest =>
-    if b.toList.getLast? == some 93 then
+    -- An inner literal ending in `[` (`[a[]a]`) opens a nested
+    -- bracket that the following literal does not close as Bash
+    -- reads it; the whole bracket is a literal there, so reject.
+    if parts.any (fun p => match p with
+        | .literal c => c.toList.getLast? == some 91 | _ => false) then
+      none
+    else if b.toList.getLast? == some 93 then
       match compilePattern env rest with
       | none => none
       | some restToks => (bracketTok (parts ++ bracketTailParts b)).map (· :: restToks)
@@ -477,16 +526,75 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
       match compilePattern env (.literal b :: rest) with
       | none => none
       | some restToks => (bracketTok parts).map (· :: restToks)
+  | .bracket parts :: .bracket inner :: .literal close :: rest =>
+    -- A class followed directly by another class (`[[:alpha:][:digit:]]`)
+    -- shares the same closing `]`; absorb it into the bracket, as the
+    -- literal-between case above does.
+    if close.toList.getLast? == some 93 then
+      match compilePattern env rest with
+      | none => none
+      | some restToks =>
+        (bracketTok (parts ++ [.bracket inner] ++ bracketTailParts close)).map (· :: restToks)
+    else
+      match compilePattern env (.literal close :: rest) with
+      | none => none
+      | some restToks =>
+        (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
+  | .bracket parts :: .bracket inner :: .bracket inner2 :: rest =>
+    -- Three or more classes directly inside one bracket
+    -- (`[[:alpha:][:digit:][:upper:]]`): gather the whole run of
+    -- consecutive `.bracket` parts plus a trailing closing `]`
+    -- into one `bracketTok` call, then compile the rest.
+    bracketRunCase env parts inner (.bracket inner2 :: rest)
   | .bracket parts :: .bracket inner :: rest =>
     match compilePattern env rest with
     | none => none
     | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
   | .bracket parts :: ps =>
-    match compilePattern env ps with
-    | none => none
-    | some rest => (bracketTok parts).map (· :: rest)
+    -- A bracket whose last inner literal opens a nested class
+    -- (`[:alpha:` or `[.a.`) is only closed by a following literal
+    -- ending in `]`; without one it is unterminated (`[[:alpha:]`,
+    -- `[a[]a]`), and Bash treats it as a literal, so reject.
+    if parts.any (fun p => match p with
+        | .literal b => b.toList.head? == some 91 &&
+            (b.toList.getLast? == some 58 || b.toList.getLast? == some 46)
+        | _ => false) && !ps.any (fun p => match p with
+            | .literal b => b.toList.getLast? == some 93 | _ => false) then
+      none
+    else
+      match compilePattern env ps with
+      | none => none
+      | some rest => (bracketTok parts).map (· :: rest)
   | _ :: _ => none
 termination_by ps  => (sizeOf ps, 0)
+
+/-- Compile a bracket run gathered by `bracketRun`: the run plus a
+trailing literal ending in `]` (the shared closing bracket) form
+one bracket token; the parts after it compile recursively. The
+recursive call is on a strict suffix of the input, since the run
+consumes at least two `.bracket` parts. -/
+def bracketRunCase (env : Env) (parts : List WordPart) (inner : List WordPart) :
+    List WordPart → Option (List GlobTok)
+  | rest =>
+    match hrun : bracketRun (.bracket inner :: rest) with
+    | (run, .literal close :: rest') =>
+      if close.toList.getLast? == some 93 then
+        match compilePattern env rest' with
+        | none => none
+        | some restToks =>
+          (bracketTok (parts ++ run ++ bracketTailParts close)).map (· :: restToks)
+      else none
+    | _ => none
+termination_by rest => (sizeOf (.bracket inner :: rest), 0)
+decreasing_by
+  -- `hrun` gives the tail shape, so `bracketRun_rest'_lt` bounds
+  -- `rest'` below the input.
+  have hlt : sizeOf rest' < sizeOf (.bracket inner :: rest) := by
+    have h := bracketRun_rest'_lt (inner := inner) (rest := rest) (close := close) (rest' := rest')
+      (by rw [hrun])
+    exact h
+  exact Prod.Lex.left (b₁ := 0) (b₂ := 0) hlt
+
 
 /-- Expand `${NAME^pat}` etc. for a named variable. Values and patterns
 outside `caseSupported` reject the word. -/
