@@ -328,6 +328,54 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=9 let \"X+1\"").map (fun p => Env.lookup p.2.2 "X") == some none
 #guard (runSrc "x=1; x=5 let \"x+1\"").map (fun p => Env.lookup p.2.2 "x") == some (some "1")
 #guard (runSrc "x=1; x=5 let \"x=7\"").map (fun p => Env.lookup p.2.2 "x") == some (some "1")
+
+-- `unset` removes names from the environment; options are scanned
+-- only before the first name, `-v` reports invalid names and still
+-- processes the rest, `-n` suppresses deletion, `-f` leaves
+-- variables alone, and `-v` with `-f` or a bad cluster errors.
+#guard statusOf "unset" == some 0
+#guard statusOf "unset X" == some 0
+#guard statusOf "X=1; unset X" == some 0
+#guard (runSrc "X=1; unset X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; Y=2; unset X").map (fun p => Env.lookup p.2.2 "Y") == some (some "2")
+#guard statusOf "X=1; unset 1bad" == some 0
+#guard statusOf "X=1; unset 1bad X" == some 0
+#guard (runSrc "X=1; unset 1bad X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "X=1; unset -v 1bad" == some 1
+#guard (runSrc "X=1; unset -v 1bad X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "X=1; unset -v 1bad X" == some 1
+#guard statusOf "X=1; unset -v X 1bad Y" == some 1
+#guard (runSrc "X=1; Y=2; unset -v X 1bad Y").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; Y=2; unset -v X 1bad Y").map (fun p => Env.lookup p.2.2 "Y") == some none
+#guard statusOf "X=1; unset -n X" == some 0
+#guard (runSrc "X=1; unset -n X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -vn X" == some 0
+#guard (runSrc "X=1; unset -vn X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -vn 1bad" == some 1
+#guard statusOf "X=1; unset -f X" == some 0
+#guard (runSrc "X=1; unset -f X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -v -f X" == some 1
+#guard (runSrc "X=1; unset -v -f X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -x X" == some 2
+#guard (runSrc "X=1; unset -x X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -v -x X" == some 2
+#guard (runSrc "X=1; unset -v -x X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -- X" == some 0
+#guard (runSrc "X=1; unset -- X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "X=1; unset -- -v" == some 0
+#guard (runSrc "X=1; unset -- -v").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -" == some 0
+#guard (runSrc "X=1; unset -").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; unset -v -" == some 1
+#guard statusOf "X=1; unset -v X -v" == some 1
+#guard (runSrc "X=1; unset -v X -v").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "X=1; unset \"\"" == some 0
+#guard statusOf "X=1; unset -v \"\"" == some 1
+#guard statusOf "X=1; X=9 unset X" == some 0
+#guard (runSrc "X=1; X=9 unset X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=1; Y=9 unset X" == some 0
+#guard (runSrc "X=1; Y=9 unset X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; Y=9 unset X").map (fun p => Env.lookup p.2.2 "Y") == some none
 #guard statusOf "X=9 let \"X+1\"" == some 0
 #guard statusOf "X=9 return 5" == some 2
 #guard (runSrc "X=9 return 5").map (fun p => Env.lookup p.2.2 "X") == some none

@@ -28,6 +28,36 @@ def Env.delete : Env → String → Env
   | [], _ => []
   | (k, v) :: rest, n => if k = n then Env.delete rest n else (k, v) :: Env.delete rest n
 
+theorem Env.lookup_delete_self (env : Env) (name : String) :
+    Env.lookup (Env.delete env name) name = none := by
+  induction env with
+  | nil => rfl
+  | cons kv rest ih =>
+    rcases kv with ⟨k, v'⟩
+    by_cases h : k = name
+    · simp [Env.delete, Env.lookup, h, ih]
+    · simp only [Env.delete, Env.lookup, h, ↓reduceIte]
+      exact ih
+
+theorem Env.lookup_delete_other {env : Env} {name other : String}
+    (h : name ≠ other) :
+    Env.lookup (Env.delete env other) name = Env.lookup env name := by
+  induction env with
+  | nil => rfl
+  | cons kv rest ih =>
+    rcases kv with ⟨k, v'⟩
+    by_cases hk : k = other
+    · simp only [Env.delete, Env.lookup, hk, ↓reduceIte]
+      by_cases hn : k = name
+      · rw [hn] at hk; exact absurd hk h
+      · have hkname : other ≠ name := by
+          rintro rfl; exact hn hk
+        simp only [hkname, ↓reduceIte]; exact ih
+    · simp only [Env.delete, Env.lookup, hk, ↓reduceIte]
+      by_cases hn : k = name
+      · simp only [hn, ↓reduceIte]
+      · simp only [Env.lookup, hn, ↓reduceIte]; exact ih
+
 theorem Env.lookup_set_same (env : Env) (name val : String) :
     Env.lookup (Env.set env name val) name = some val := by
   induction env with
