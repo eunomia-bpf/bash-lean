@@ -1,4 +1,5 @@
 import BashLean.Semantics.Redirection
+import BashLean.Semantics.StaticWordLength
 import BashLean.Semantics.StageWire
 import BashLean.Semantics.PipelineWire
 import BashLean.Semantics.ForkStage
