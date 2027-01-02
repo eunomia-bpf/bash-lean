@@ -154,6 +154,41 @@ CASE_CONVERSION_CASES = [
     ({"X": "hello"}, "${X^^[^a]}", "HELLO"),
     ({"X": "hello"}, "${X^^[!a]}", "HELLO"),
     ({"X": "hello"}, "${X^^[a-c]}", "hello"),
+    ({"X": "hello"}, "${X^^a*}", "hello"),
+    ({"X": "hello"}, "${X^^*p}", "hello"),
+    ({"X": "hello"}, "${X^^a*b}", "hello"),
+    ({"X": "hello"}, "${X^^a??}", "hello"),
+    ({"X": "hello"}, "${X^^**}", "HELLO"),
+    ({"X": "hello"}, "${X^^*?}", "HELLO"),
+    ({"X": "hello"}, "${X^^?*}", "HELLO"),
+    ({"X": "hello"}, "${X^^*h}", "Hello"),
+    ({"X": "hello"}, "${X^^h*}", "Hello"),
+    ({"X": "hello"}, "${X^^[[:alpha:]]}", "HELLO"),
+    ({"X": "h3llo"}, "${X^^[[:digit:]]}", "h3llo"),
+    ({"X": "hello"}, "${X^^[^[:digit:]]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alpha:]x]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alpha:]-]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alpha:]z]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alpha:]-a]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alpha:]a-]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alpha:]z-a]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alpha:]0-9]}", "HELLO"),
+    ({"X": "h3-"}, "${X^^[[:alpha:]-[:digit:]]}", "H3-"),
+    ({"X": "hello"}, "${X^^[[:alpha:]a-[:digit:]]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:alnum:]]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[:xdigit:]]}", "hEllo"),
+    ({"X": "a b"}, "${X^^[[:space:]]}", "a b"),
+    ({"X": "h!llo"}, "${X^^[[:punct:]]}", "h!llo"),
+    ({"X": "hello"}, "${X^^[[:upper:]]}", "hello"),
+    ({"X": "hello"}, "${X^^[[:lower:]]}", "HELLO"),
+    ({"X": "hello"}, "${X^^[[.h.]]}", "Hello"),
+    ({"X": "hello"}, "${X^^[[:foo:]]}", "hello"),
+    ({"X": "hello"}, "${X^^[[:foo:]a]}", "hello"),
+    ({"X": "hello"}, "${X^^[a-[:alpha:]]}", "hello"),
+    ({"X": "hello"}, "${X^^[^a-[:alpha:]]}", "hello"),
+    ({"X": "hello"}, "${X^^[[:alpha:]]x}", "hello"),
+    ({"X": "hello"}, "${X^^[[:alpha:]-]z}", "hello"),
+    ({"X": "hello"}, "${X^^[[:alpha:]]*p}", "hello"),
     ({"X": "hello"}, "${X^^[^a-c]}", "HELLO"),
     ({"X": "hello"}, "${X^^[l]}", "heLLo"),
     ({"X": "hello"}, "${X^^[^l]}", "HEllO"),
@@ -208,8 +243,8 @@ class WordExpansionCaseConversion(unittest.TestCase):
         # Each converts a letter here, or reads a quoted member literally.
         # The Lean guards assert ``none``.
         for pattern, expected in [
-                ("a*", "Ab]"), ("+(a)", "Ab]"), ("@(a|b)", "AB]"), ("[[:alpha:]]", "AB]"),
-                ("[[.a.]]", "Ab]"), (r"[a\-c]", "Ab]"), ("ab", "ab]")]:
+                ("+(a)", "Ab]"), ("@(a|b)", "AB]"),
+                (r"[a\-c]", "Ab]"), ("ab", "ab]")]:
             with self.subTest(pattern=pattern):
                 self.assertEqual(bash_case({"X": "ab]"}, "${X^^" + pattern + "}"), expected)
 
