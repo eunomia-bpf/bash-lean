@@ -41,13 +41,12 @@ namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
-/-- The name of a bare variable parameter, if it is a plain name. -/
+/-- The name of a bare variable parameter, if plain. -/
 def varName? : Parameter (List WordPart) → Option String
   | .variable name none => String.fromUTF8? name
   | _ => none
 
-/-- Expand a statically determined parameter. Only plain named variables
-occur; anything else is not statically determined. -/
+/-- Expand a statically determined parameter: plain named variables only. -/
 def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
   | .variable name none =>
     match String.fromUTF8? name with
@@ -55,9 +54,7 @@ def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
     | none => none
   | _ => none
 
-/-- Look up a plain named variable: `some (Env.lookup env n)` when the
-parameter is a named variable with a decodable name, `none` for every
-other parameter shape. -/
+/-- Look up a plain named variable, or `none` for other shapes. -/
 def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option String) :=
   match varName? p with
   | some n => some (Env.lookup env n)
@@ -76,8 +73,7 @@ def unquotedPiecesList : List WordPart → List WordPart
   | p :: ps => unquotedPieces p ++ unquotedPiecesList ps
 end
 
-/-- Does removing double quotes join a `$` or a variable name with the text
-after it? In `"${NAME-"$X"b}"`, Bash expands `$Xb`. -/
+/-- Does removing double quotes join a `$` or name with following text? -/
 def joinsExpansion : List WordPart → Bool
   | .parameter (.bare (.variable name index)) :: .literal b :: ps =>
     b.toList.head?.any (fun c => c == 95 || (48 ≤ c && c ≤ 57) || (65 ≤ c && c ≤ 90) ||
@@ -110,33 +106,28 @@ def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
     Option (List UInt8) :=
   if quotedPartsOk parts then bytes else none
 
-/-- A literal pattern's match at the head of the value. -/
+/-- Match a literal pattern at the head of the value. -/
 def hasPrefix (pat value : List UInt8) : Bool :=
   match pat, value with
   | [], _ => true
   | _ :: _, [] => false
   | b :: ps, c :: cs => b == c && hasPrefix ps cs
 
-/-- Remove a literal pattern as a prefix of `value`. A literal pattern matches
-only itself, so `${NAME#pat}` and `${NAME##pat}` both remove it once. -/
+/-- Remove a literal pattern as a prefix of `value`, once. -/
 def removePrefix (pat value : List UInt8) : List UInt8 :=
   if hasPrefix pat value then value.drop pat.length else value
 
-/-- Remove a literal pattern as a suffix of `value`, once, for both
-`${NAME%pat}` and `${NAME%%pat}`. -/
+/-- Remove a literal pattern as a suffix of `value`, once. -/
 def removeSuffix (pat value : List UInt8) : List UInt8 :=
   if hasPrefix pat.reverse value.reverse then value.take (value.length - pat.length) else value
 
-/-- Replace the first occurrence of a literal pattern in `value` with
-`repl`; the value is unchanged when the pattern does not occur. -/
+/-- Replace the first occurrence of a literal pattern in `value`. -/
 def replaceFirst (pat repl : List UInt8) : List UInt8 → List UInt8
   | [] => []
   | b :: bs => if hasPrefix pat (b :: bs) then repl ++ bs.drop (pat.length - 1)
                else b :: replaceFirst pat repl bs
 
-/-- Replace every non-overlapping occurrence of a literal pattern in
-`value` with `repl`, scanning left to right. An empty pattern leaves the
-value unchanged. -/
+/-- Replace every non-overlapping occurrence of a literal pattern. -/
 def replaceAll : List UInt8 → List UInt8 → List UInt8 → List UInt8
   | [], _, value => value
   | _ :: _, _, [] => []
@@ -151,8 +142,7 @@ decreasing_by
   · simp only [List.length_cons]
     omega
 
-/-- Replace a literal pattern according to the mode: the first occurrence,
-every occurrence, or the occurrence anchored at the start or end. -/
+/-- Replace a literal pattern according to the mode. -/
 def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → List UInt8
   | .first, pat, repl, value => replaceFirst pat repl value
   | .all, pat, repl, value => replaceAll pat repl value
@@ -162,28 +152,23 @@ def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → L
     if pat.length ≤ value.length && hasPrefix pat (value.drop (value.length - pat.length))
     then value.take (value.length - pat.length) ++ repl else value
 
-/-- Is `s` a plain variable name: a letter or `_` followed by letters,
-digits or `_`? Bash rejects an indirect expansion whose referrer value
-is not a valid name (`: invalid variable name`). -/
+/-- Is `s` a plain variable name? -/
 def isVarName (s : String) : Bool :=
   match s.toList with
   | [] => false
   | c :: cs => (c.isAlpha || c == '_') && cs.all (fun d => d.isAlpha || d.isDigit || d == '_')
 
-/-- Character-list form of `hasNamePrefix`, structural on the prefix. -/
+/-- Character-list form of `hasNamePrefix`. -/
 def hasNamePrefixList : List Char → List Char → Bool
   | [], _ => true
   | _, [] => false
   | p :: ps, c :: cs => (p == c) && hasNamePrefixList ps cs
 
-/-- Does `name` begin with `prefix`? Compared on character lists, so the
-empty prefix matches every name and a prefix longer than the name
-matches none. -/
+/-- Does `name` begin with `prefix`, on character lists? -/
 def hasNamePrefix (stem name : String) : Bool :=
   hasNamePrefixList stem.toList name.toList
 
-/-- Deduplicate a name list, keeping the first occurrence of each name.
-`seen` accumulates the names already emitted, in reverse order. -/
+/-- Deduplicate a name list, keeping the first occurrence. -/
 def dedupNamesAux : List String → List String → List String
   | [], seen => seen
   | n :: ns, seen =>
@@ -192,15 +177,11 @@ def dedupNamesAux : List String → List String → List String
 
 def dedupNames (l : List String) : List String := (dedupNamesAux l []).reverse
 
-/-- The names of the variables in `env` whose names begin with `prefix`,
-in environment order, each name once. Duplicates in the ordered
-`environ` list collapse to their first occurrence. -/
+/-- The names in `env` beginning with `prefix`, once each, in order. -/
 def matchingNames (env : Env) (stem : String) : List String :=
   dedupNames ((env.map Prod.fst).filter (hasNamePrefix stem))
 
-/-- The separator joining a `${!prefix*}` result: the first character of
-`IFS` when `IFS` is set and nonempty, a space when `IFS` is unset, and
-no separator when `IFS` is empty. -/
+/-- The separator joining a `${!prefix*}` result. -/
 def starSeparator (env : Env) : List UInt8 :=
   match Env.lookup env "IFS" with
   | none => [32]
@@ -209,12 +190,8 @@ def starSeparator (env : Env) : List UInt8 :=
     | [] => []
     | c :: _ => c.toNat.toUInt8 :: []
 
-/-- Expand `${!prefix*}` and `${!prefix@}`: the names of the set
-variables whose names begin with `prefix`. The `@` form always joins
-with a space; the `*` form joins with `starSeparator`. An empty prefix
-matches nothing and a prefix that does not start with a letter or `_`
-is a bad substitution, so both reject with `none`, as does a prefix
-that is not valid UTF-8. An empty match is empty, never `none`. -/
+/-- Expand `${!prefix*}` and `${!prefix@}`. Empty or invalid prefixes
+reject; an empty match is empty. -/
 def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
     Option (List UInt8) :=
   match String.fromUTF8? stem with
@@ -226,8 +203,7 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
   | none => none
 
 mutual
-/-- Expand one statically determined word part. Dynamic parts return
-`none`. -/
+/-- Expand one statically determined word part. -/
 def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .literal b => some b.toList
   | .escaped b => some [b]
@@ -245,7 +221,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | _ => none
 termination_by p => sizeOf p
 
-/-- Expand a sequence of statically determined word parts, in order. -/
+/-- Expand a sequence of statically determined word parts. -/
 def expandParts (env : Env) : List WordPart → Option (List UInt8)
   | [] => some []
   | p :: ps =>
@@ -356,14 +332,19 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
         | none => none
 termination_by _ _ _ pattern replacement => sizeOf pattern + sizeOf replacement + 1
 
+/-- Parts for `bracketTok` from a literal trailing or between `.bracket`
+parts, with a trailing `]` (a class's close) dropped. -/
+def bracketTailParts (b : ByteArray) : List WordPart :=
+  match b.toList.reverse with
+  | _ :: restRev => if restRev.isEmpty then [] else [.literal restRev.reverse.toByteArray]
+  | [] => []
+def bracketMidParts (b : ByteArray) : List WordPart :=
+  if b.toList.getLast? == some 93 then bracketTailParts b else [.literal b]
+
 /-- Compile a case-conversion pattern operand into glob tokens.
-Literals, continuations, escapes and quoted pieces are literal bytes;
-`star`, `question` and `bracket` parts are glob operators. An
-unquoted expansion expands first and its bytes are then read as glob
-syntax again, as Bash re-parses the expanded pattern; a quoted
-expansion expands first and is literal bytes. Any other part — a
-command substitution, arithmetic, tilde, brace or extglob — is
-dynamic and rejects the pattern. -/
+Literals, escapes and quoted pieces are literal bytes; `star`,
+`question` and `bracket` parts are glob operators. Unquoted
+expansions are re-read as glob syntax; quoted ones are literal. -/
 def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
   | [] => some []
   | .literal b :: ps =>
@@ -428,6 +409,36 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     match compilePattern env ps with
     | none => none
     | some rest => some (.any :: rest)
+  | .bracket parts :: .literal b :: .bracket inner :: .literal close :: rest =>
+    if close.toList.getLast? == some 93 then
+      match compilePattern env rest with
+      | none => none
+      | some restToks =>
+        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
+          ++ bracketTailParts close)).map (· :: restToks)
+    else
+      match compilePattern env (.literal close :: rest) with
+      | none => none
+      | some restToks =>
+        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
+  | .bracket parts :: .literal b :: .bracket inner :: rest =>
+    match compilePattern env rest with
+    | none => none
+    | some restToks =>
+      (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
+  | .bracket parts :: .literal b :: rest =>
+    if b.toList.getLast? == some 93 then
+      match compilePattern env rest with
+      | none => none
+      | some restToks => (bracketTok (parts ++ bracketTailParts b)).map (· :: restToks)
+    else
+      match compilePattern env (.literal b :: rest) with
+      | none => none
+      | some restToks => (bracketTok parts).map (· :: restToks)
+  | .bracket parts :: .bracket inner :: rest =>
+    match compilePattern env rest with
+    | none => none
+    | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
   | .bracket parts :: ps =>
     match compilePattern env ps with
     | none => none
@@ -435,9 +446,8 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
   | _ :: _ => none
 termination_by ps => sizeOf ps
 
-/-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
-`${NAME,,pat}` for a named variable. Values and patterns outside
-`caseSupported`, including an empty pattern, reject the word. -/
+/-- Expand `${NAME^pat}` etc. for a named variable. Values and patterns
+outside `caseSupported` reject the word. -/
 def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
     Option (List WordPart) → Option (List UInt8)
   | env, p, upper, all, pattern =>
@@ -457,8 +467,7 @@ def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
           | none => none
 termination_by _ _ _ _ pattern => sizeOf pattern + 1
 
-/-- Expand `${NAME~pat}` / `${NAME~~pat}` for a named variable,
-toggling the case of matching characters. -/
+/-- Expand `${NAME~pat}` / `${NAME~~pat}` for a named variable. -/
 def expandToggleCase : Env → Parameter (List WordPart) → Bool →
     Option (List WordPart) → Option (List UInt8)
   | env, p, all, pattern =>
@@ -478,10 +487,7 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
           | none => none
 termination_by _ _ _ pattern => sizeOf pattern + 1
 
-/-- Whether every byte is ASCII. The `@U`/`@L`/`@u`/`@Q` transforms
-depend on the locale for non-ASCII values, which `Env` does not
-determine, so non-ASCII values reject with `none`, as
-`caseSupported` does for case conversion. -/
+/-- Whether every byte is ASCII. -/
 def asciiBytes (bs : List UInt8) : Bool := bs.all (· < 128)
 
 /-- The three-digit octal digits of a byte value, most significant first. -/
@@ -512,10 +518,7 @@ def ansiQuoted (bytes : List UInt8) : List UInt8 :=
   [36, 39] ++ bytes.flatMap quoteByteAnsi ++ [39]
 
 /-- Re-quote an ASCII value byte-wise as GNU Bash 5.2 does for
-`${NAME@Q}`: a single-quoted string when every byte is printable
-ASCII, otherwise a `$'…'` ANSI-C string. A value that is exactly one
-single quote is the exception: Bash prints `\'` there, not the
-close-escape-reopen form. -/
+`${NAME@Q}`: single-quoted when printable ASCII, else `$'…'`. -/
 def quoteBytes (bytes : List UInt8) : List UInt8 :=
   if bytes == [39] then [92, 39]
   else if bytes.all isPrintableByte then plainQuoted bytes else ansiQuoted bytes
