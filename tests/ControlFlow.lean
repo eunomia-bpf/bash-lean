@@ -37,6 +37,9 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 
 -- Each `!` negates, so an even number of them restores the status.
 #guard statusOf "! ! true" == some 0
+-- A double negation restores a nonzero predecessor's status too.
+#guard statusOf "! ! (exit 7)" == some 7
+#guard statusOf "false; ! ! (exit 7)" == some 7
 #guard statusOf "! ! false" == some 1
 #guard statusOf "! ! ! true" == some 1
 #guard statusOf "! ! ! false" == some 0
@@ -64,6 +67,12 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "false; X=0; until [[ $X = 1 ]]; do X=1; false; done" == some 1
 #guard statusOf "false; while false; do (exit); done" == some 0
 #guard statusOf "false; until true; do (exit); done" == some 0
+-- The loop body observes the condition's status: after the condition
+-- succeeds once, the body runs and the loop ends with its status.
+#guard statusOf "X=0; while [[ $X -eq 0 ]]; do X=1; done" == some 0
+#guard statusOf "X=0; while [[ $X -eq 0 ]]; do X=1; [[ $X -eq 1 ]]; done" == some 0
+#guard (runSrc "X=0; while [[ $X -eq 0 ]]; do X=1; [[ $X -eq 1 ]]; done").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "1")
 
 -- An empty `for` list succeeds without running the body.
 #guard statusOf "false; for i in; do :; done" == some 0
