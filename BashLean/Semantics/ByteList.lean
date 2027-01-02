@@ -1,4 +1,6 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.NameLists
+import BashLean.Semantics.StaticWordQuery
 
 /-!
 # Byte-array contents as lists

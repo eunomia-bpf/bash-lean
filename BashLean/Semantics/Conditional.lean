@@ -1,4 +1,6 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.NameLists
+import BashLean.Semantics.StaticWordQuery
 import BashLean.Semantics.Arithmetic
 import BashLean.OS.Env
 import BashLean.Syntax.Ast

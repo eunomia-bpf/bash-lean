@@ -13,7 +13,11 @@ first and reads their bytes as glob syntax again, as Bash does.
 Conversion is bytewise over the value's UTF-8 bytes. How Bash converts
 a letter outside ASCII depends on the locale, which `Env` does not
 determine, so `caseSupported` admits only ASCII values. It also admits
-only patterns whose single-character match is certain.
+only patterns whose single-character match is certain. A present empty
+pattern matches nothing, so it is the identity on every character,
+while an absent pattern (`none`) converts every character or the
+first one: the two empties are distinct in Bash, and `caseSupported`
+keeps them so.
 -/
 
 namespace BashLean.Semantics
@@ -191,7 +195,9 @@ def singleCharMatch : List GlobTok → UInt8 → Bool
 
 /-- Whether a compiled pattern matches the head byte of a value as a
 single-character glob: the pattern must be `*` tokens around at
-most one non-star token. -/
+most one non-star token. The empty pattern matches nothing: Bash
+matches a present empty pattern against no character, so case
+conversion with one is the identity. -/
 def patternMatchesHead : List GlobTok → List UInt8 → Bool
   | [], _ => false
   | _ :: _, [] => false
@@ -319,10 +325,14 @@ def tokSupported : GlobTok → Bool
 /-- Does the model convert this value with this pattern as Bash does? The value
 must be ASCII. Bash matches the pattern against one whole character,
 so a pattern with two or more non-star tokens matches nothing
-certainly, and a pattern with at most one is decided by that token. -/
+certainly, and a pattern with at most one is decided by that token. A
+present empty pattern matches nothing and is admitted as the
+identity; an absent pattern converts every character or the first
+one. -/
 def caseSupported (pat : Option (List GlobTok)) (v : List UInt8) : Bool :=
   v.all (· < 128) && match pat with
     | none => true
+    | some [] => true
     | some toks => !toks.isEmpty && toks.all tokSupported
 
 /-- Scan a POSIX class name after `[:`, up to and including the
