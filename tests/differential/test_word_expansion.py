@@ -164,7 +164,7 @@ class WordExpansionPatterns(unittest.TestCase):
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "he"}, "${X#$P}"), "llo")
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "h*"}, "${X#\"$P\"}"), "hello")
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "lo"}, "${X%$P}"), "hel")
-        self.assertEqual(bash_pattern("hello", r"${X/\\l/L}"), "heLlo")
+        self.assertEqual(bash_pattern("hello", r"${X/\l/L}"), "heLlo")
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "Z"}, "${X/h/$P}"), "Zello")
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "Z"}, "${X/h/\"$P\"}"), "Zello")
         # An empty double-quoted pattern still compiles to nothing and
