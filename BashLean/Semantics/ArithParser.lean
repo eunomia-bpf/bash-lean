@@ -479,7 +479,12 @@ def staticallyNeg? (e : Arith) : Option Bool :=
 constant and negative (`2 ** -1`, `2 ** -+1`, `2 ** (1 - 2)`, even
 inside a branch `&&`, `||` or `?:` never evaluates). Bash reports
 these at parse time, before any short-circuiting. A named exponent
-is not flagged: its value is only known when evaluated. -/
+is not flagged: its value is only known when evaluated.
+
+Subscript indices are not scanned: an index is evaluated only when
+the subscript itself is, so `0 && B[2 ** -1]` never evaluates the
+index and is accepted, while a live `B[2 ** -1]` errors when the
+index is evaluated. -/
 def staticallyNegExp : Arith → Bool
   | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
   | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
@@ -491,13 +496,24 @@ def staticallyNegExp : Arith → Bool
   | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
   | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
   | .bitXorAssign _ e | .bitOrAssign _ e => staticallyNegExp e
-  | .assignSub _ idx e | .addAssignSub _ idx e | .subAssignSub _ idx e
-  | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
-  | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
-  | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
-    staticallyNegExp idx || staticallyNegExp e
-  | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
-  | .postIncSub _ idx | .postDecSub _ idx => staticallyNegExp idx
+  | .assignSub _ _ e | .addAssignSub _ _ e | .subAssignSub _ _ e
+  | .mulAssignSub _ _ e | .divAssignSub _ _ e | .modAssignSub _ _ e
+  | .shlAssignSub _ _ e | .shrAssignSub _ _ e | .bitAndAssignSub _ _ e
+  | .bitXorAssignSub _ _ e | .bitOrAssignSub _ _ e => staticallyNegExp e
   | _ => false
+
+theorem staticallyNegExp_subscript {name : String} {idx : Arith} :
+    staticallyNegExp (.subscript name idx) = false := rfl
+
+theorem staticallyNegExp_pow_subscript {l : Arith} {name : String} {idx : Arith} :
+    staticallyNegExp (.pow l (.subscript name idx)) = staticallyNegExp l := by
+  simp only [staticallyNegExp, staticallyNegExp_subscript, staticallyNeg?, constVal?]
+  simp
+
+theorem staticallyNegExp_land_false_subscript {l r : Arith} {name : String} {idx : Arith}
+    (h : staticallyNegExp l = false) :
+    staticallyNegExp (.land l (.pow (.lit 2) (.subscript name idx))) = false := by
+  simp only [staticallyNegExp, h, staticallyNegExp_subscript, staticallyNeg?, constVal?]
+  simp
 
 end BashLean.Semantics

@@ -575,6 +575,17 @@ theorem evalArith_pow_neg_exp {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {
   simp only [evalArith, hl, hr]
   simp [powOpt, hb]
 
+/-- A subscript index is evaluated only when the subscript is: a
+deciding `&&` left operand skips the whole subscript, so an index
+that would error (a negative exponent) leaves the environment
+untouched. -/
+theorem evalArith_land_zero_subscript {fuel : Nat} {env env2 : Env} {l : Arith}
+    {name : String} {idx : Arith}
+    (hl : evalArith fuel env l = some (0, env2)) :
+    evalArith (fuel + 1) env (.land l (.subscript name idx)) = some (0, env2) := by
+  simp only [evalArith, hl]
+  simp
+
 /-- A subscript at index `0` reads the scalar variable. -/
 theorem evalArith_subscript_zero {fuel : Nat} {env env2 : Env} {name : String}
     {idx : Arith} {a : Int}

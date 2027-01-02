@@ -362,6 +362,29 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "2 ** (1-2)" = none
 #guard parseArith "2 ** (1+1)" = some (.pow (.lit 2) (.add (.lit 1) (.lit 1)))
 
+-- A subscript index is evaluated only when the subscript is, so a
+-- statically negative exponent inside an index is deferred: it is
+-- accepted at parse time and errors only when the index is
+-- evaluated, matching Bash 5.2.
+#guard parseArith "0 && 2 ** (B[2 ** -1])" =
+  some (.land (.lit 0) (.pow (.lit 2) (.subscript "B" (.pow (.lit 2) (.neg (.lit 1))))))
+#guard parseArith "0 && B[2 ** -1]" =
+  some (.land (.lit 0) (.subscript "B" (.pow (.lit 2) (.neg (.lit 1)))))
+#guard parseArith "2 ** (B[2 ** -1])" =
+  some (.pow (.lit 2) (.subscript "B" (.pow (.lit 2) (.neg (.lit 1)))))
+#guard value "0 && B[2 ** -1]" = some 0
+#guard value "0 && 2 ** (B[2 ** -1])" = some 0
+#guard value "0 || B[2 ** -1]" = none
+#guard value "1 || B[2 ** -1]" = some 1
+#guard value "0 ? B[2 ** -1] : 7" = some 7
+#guard value "0 && B[2 ** -1] ** 2" = some 0
+#guard inEnv [("B", "0")] "0 && 2 ** (B[2 ** -1])" = some (0, [("B", "0")])
+#guard inEnv [("B", "0"), ("C", "3")] "0 && B[C=5]" = some (0, [("B", "0"), ("C", "3")])
+#guard value "B[2 ** -1]" = none
+#guard value "2 ** (B[2 ** -1])" = none
+#guard value "B[2 ** -1] ** 2" = none
+#guard value "0 && B[1-2]" = some 0
+
 -- Direct number and parse checks.
 #guard parseNumber "0x10" = some 16
 #guard parseNumber "08" = none
