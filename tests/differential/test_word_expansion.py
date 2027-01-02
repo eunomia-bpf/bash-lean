@@ -571,9 +571,11 @@ if __name__ == "__main__":
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
-# ${V@Q}, ${V@A} and ${V@E}. ``None`` means V is unset. The expected values
+# ${V@Q} and ${V@E}. ``None`` means V is unset. The expected values
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
-# same inputs. @A is ``V=`` followed by the @Q quoting of the value, and @E
+# same inputs. @A and @a report the export attribute, which the Lean model
+# does not record, so only the unset cases (which expand to empty) are
+# in this table. @E
 # decodes ANSI-C escapes in the value (named, \cX, octal, hex, \u/\U);
 # unknown or digit-less escapes stay literal and a NUL truncates the value.
 # The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
@@ -605,12 +607,6 @@ TRANSFORM_CASES = [
     ("'", "Q", "\\'"),
     ("''", "Q", "''\\'''\\'''"),
     ("a'", "Q", "'a'\\'''"),
-    ("abc", "A", "V='abc'"),
-    ("", "A", "V=''"),
-    ("a b", "A", "V='a b'"),
-    ("a'b", "A", "V='a'\\''b'"),
-    ("a\nb", "A", "V=$'a\\nb'"),
-    ("'", "A", "V=\\'"),
     (None, "A", ""),
     ("a\\tb\\nc", "E", "a\tb\nc"),
     ("a\\x41\\x4a\\101\\e[1m", "E", "aAJA\x1b[1m"),
@@ -623,12 +619,8 @@ TRANSFORM_CASES = [
     ("\\x4", "E", "\x04"),
     ("abc", "E", "abc"),
     (None, "E", ""),
-    # @a reports the attribute flags of a plain named variable, and a
-    # plain named variable carries none, so it is empty for set, empty
-    # and unset values alike.
-    ("abc", "a", ""),
-    ("", "a", ""),
-    ("a b", "a", ""),
+    # @A and @a report the export attribute, which the Lean model does
+    # not record, so set values reject and only unset expands to empty.
     (None, "a", ""),
 ]
 
