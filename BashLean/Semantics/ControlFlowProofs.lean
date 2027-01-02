@@ -502,9 +502,15 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
 /-- An unquoted word whose expansion is empty yields no field. -/
 theorem expandArgs_unquoted_empty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
-    (hrest : expandArgs env ws = some []) :
+    (ho : operandMayQuote w = false) (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, h, hq, ho, hrest]
+
+/-- An empty expansion that an operand can quote rejects. -/
+theorem expandArgs_operand_may_quote (env : Env) (w : Word) (ws : List Word)
+    (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
+    (ho : operandMayQuote w = true) : expandArgs env (w :: ws) = none := by
+  cases hr : expandArgs env ws <;> simp [expandArgs, h, hq, ho, hr]
 
 /-- A quoted word whose expansion is empty yields one empty field. -/
 theorem expandArgs_quoted_empty (env : Env) (w : Word) (ws : List Word)

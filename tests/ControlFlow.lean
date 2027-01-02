@@ -295,6 +295,16 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "false; $UNSET" == some 0
 #guard statusOf "$UNSET false" == some 1
 #guard statusOf "$UNSET exit 3" == some 3
+#guard statusOf "${U:-} exit 7" == some 7
+#guard statusOf "${U:-$V} exit 7" == some 7
+#guard statusOf "\"${U:-}\" exit 7" == some 127
+#guard statusOf "${U:-\"a\"}" == some 127
+-- An operand can give a quoted empty field: Bash has 127 for the first
+-- script and 7 for the second. The model rejects both.
+#guard runSrc "${U:-\"\"} exit 7" == none
+#guard runSrc "${U:+\"\"} exit 7" == none
+#guard runSrc "${U:-${V:-''}} exit 7" == none
+#guard statusOf "X=old; X=new ${U:-\"\"}; [[ $X == old ]]" == none
 -- The words expand before the prefix assignments.
 #guard statusOf "X=true; X=false $X" == some 0
 #guard statusOf "X=3; X=4 exit $X" == some 3
