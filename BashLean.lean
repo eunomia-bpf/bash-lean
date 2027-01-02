@@ -53,6 +53,7 @@ import BashLean.Semantics.Builtins
 import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs
+import BashLean.Semantics.VariableOptionProofs
 
 open Lean
 
