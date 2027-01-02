@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.Echo
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -34,31 +35,31 @@ What is modelled:
   the environment; a chain's status is its last executed pipeline's.
   A background separator (`&`) rejects: Bash runs the chain in a
   subshell concurrently, so its status is `0` and its effects race
-  with the rest of the list. Failing closed is safer than pretending
-  the chain runs synchronously.
+  with the rest of the list. Failing closed beats pretending it runs
+  synchronously.
 * `&&` / `||` are left-associative and short-circuit on the current
   status. Each `!` negates a normal status, so an odd number of `!`
   prefixes inverts it and an even number leaves it unchanged;
-  `exit` passes through unnegated, as in Bash. `time` is
-  transparent.
+  `exit` passes through unnegated, and `time` is transparent.
 * A simple command expands its leading assignments and its words with
   the statically determined fragment (`staticString?`). A command
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
-  and `World.execve` against the same filesystem, so PATH search,
-  search permissions and CLOEXEC handling are the OS model's, and a
-  failed lookup reports `127` with the world unchanged. Immediate
-  redirections are applied with `runRedirs` before the command runs,
-  and their descriptor changes are restored with
-  `restoreShellWorld` once the command has run, keeping the
-  filesystem effects of the opens: Bash applies redirections to a
-  copy of the descriptor table for a simple command, but a created
-  or truncated file stays created or truncated.
+  arguments as arithmetic expressions, `return` reports `2` outside
+  a function, `echo` writes on descriptor 1 of the setup world, and
+  the other builtins (`unmodelledBuiltins`) are rejected. Every other
+  command name goes through `World.pathLookup` and `World.execve`
+  against the same filesystem, so PATH search, search permissions
+  and CLOEXEC handling are the OS model's, and a failed lookup
+  reports `127` with the world unchanged. Immediate redirections
+  are applied with `runRedirs` before the command runs, and their
+  descriptor changes are restored with `restoreShellWorld` once the
+  command has run, keeping the filesystem effects of the opens:
+  Bash applies redirections to a copy of the descriptor table for
+  a simple command, but a created or truncated file stays created
+  or truncated.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
   changes do not leak back, while filesystem effects it makes stay
@@ -256,6 +257,9 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- continues in every case.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "echo" => -- Write on fd 1 of the setup world; restore the view.
+            let (st, wAfter) := runEcho wSetup args
+            some (.normal st, (restoreShellWorld w wAfter, env))
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with

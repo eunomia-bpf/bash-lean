@@ -64,6 +64,32 @@ def bash_status(script: str) -> int:
     return proc.returncode
 
 
+def bash_status_fd1_closed(script: str) -> int:
+    """Run `script` with descriptor 1 closed, matching the Lean
+    default world, whose process table opens no descriptors."""
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "exec 3>&1; exec 1>&-; " + script + "; echo rc=$? >&3"],
+        capture_output=True,
+        text=True,
+    )
+    for line in proc.stdout.splitlines():
+        if line.startswith("rc="):
+            return int(line[3:])
+    raise AssertionError(f"no status line for {script!r}: {proc.stdout!r} {proc.stderr!r}")
+
+
+# Guards whose expected status depends on descriptor 1 being closed
+# in the Lean default world. They are replayed with descriptor 1
+# closed instead of the inherited capture pipe.
+CLOSED_FD1_GUARDS = {
+    "echo a || false",
+    "echo",
+    '"echo" a',
+    "C=echo; $C a",
+}
+
+
 class ControlFlowDifferential(unittest.TestCase):
     def setUp(self):
         # Some guards create files.
@@ -78,7 +104,8 @@ class ControlFlowDifferential(unittest.TestCase):
         self.assertGreaterEqual(len(cases), 100, "expected a substantial guard table")
         mismatches = []
         for script, expected in cases:
-            got = bash_status(script)
+            runner = bash_status_fd1_closed if script in CLOSED_FD1_GUARDS else bash_status
+            got = runner(script)
             if got != expected:
                 mismatches.append((script, expected, got))
         self.assertEqual(

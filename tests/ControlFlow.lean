@@ -280,9 +280,20 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
 -- A builtin that is not modelled rejects: 127 would select a wrong branch.
 #guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard statusOf "echo a || false" == none
-#guard statusOf "X=new echo $X" == none
 #guard unmodelledBuiltins.all fun name => statusOf name == none
+
+-- `echo` writes on descriptor 1 through the OS write path. On the
+-- default world descriptor 1 is closed, so a nonempty write reports
+-- `1`; empty output skips the write and reports `0`.
+#guard statusOf "echo a || false" == some 1
+#guard statusOf "echo" == some 1
+#guard statusOf "echo -n" == some 0
+#guard statusOf "echo -n ''" == some 0
+#guard statusOf "echo -e '\\c'" == some 0
+#guard statusOf "echo -n '' || false" == some 0
+#guard (runSrc "X=new echo $X").map (fun p => p.2.2) == some []
+#guard statusOf "echo hi >&-" == some 1
+#guard statusOf "echo -n >&-" == some 0
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
@@ -345,9 +356,10 @@ def parsedButUnsupported (src : String) : Bool :=
 -- The words expand before the prefix assignments.
 #guard statusOf "X=true; X=false $X" == some 0
 #guard statusOf "X=3; X=4 exit $X" == some 3
--- A quoted builtin name, and a name from an expansion, reject too.
-#guard statusOf "\"echo\" a" == none
-#guard statusOf "C=echo; $C a" == none
+-- A quoted builtin name, and a name from an expansion, also reach
+-- `echo` after expansion; the write fails on the closed descriptor.
+#guard statusOf "\"echo\" a" == some 1
+#guard statusOf "C=echo; $C a" == some 1
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
@@ -559,3 +571,37 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard (runSrc "X=5; [[ (X++ -eq 5) ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "6")
 #guard (runSrc "[[ $'1\r+2' -eq 0 ]]").map (fun p => flowStatus p.1) == some 1
 #guard (runSrc "[[ 0 -eq $'1\r+2' ]]").map (fun p => flowStatus p.1) == some 1
+
+-- `echo` renders bytes, not text: redirections capture the exact
+-- byte sequence, including binary escapes, and the filesystem
+-- effects survive descriptor restoration.
+def echoFileBytes (src : String) (path : String) : Option (List UInt8) :=
+  (runSrc src).map fun p =>
+    match p.2.1.resolve path with
+    | .ok (_, _, node) =>
+      match node.data with
+      | .file bytes => bytes
+      | _ => []
+    | .error _ => []
+
+#guard echoFileBytes "v=hi; echo \"$v\" >out" "./out" == some [104, 105, 10]
+#guard echoFileBytes "echo a b >out" "./out" == some [97, 32, 98, 10]
+#guard echoFileBytes "echo -n hi >out" "./out" == some [104, 105]
+#guard echoFileBytes "echo -e 'a\\tb' >out" "./out" == some [97, 9, 98, 10]
+#guard echoFileBytes "echo -e 'a\\cb' later >out" "./out" == some [97]
+#guard echoFileBytes "echo -e '\\0400' >out" "./out" == some [0, 10]
+#guard echoFileBytes "echo -e '\\x41\\x4' >out" "./out" == some [65, 4, 10]
+#guard echoFileBytes "echo -e '\\u0041' >out" "./out" == some [65, 10]
+#guard echoFileBytes "echo -e '\\U0001F600' >out" "./out" ==
+  some [0xF0, 0x9F, 0x98, 0x80, 10]
+#guard echoFileBytes "echo -e '\\uD800' >out" "./out" ==
+  some [237, 160, 128, 10]
+#guard echoFileBytes "echo -- -n >out" "./out" == some [45, 45, 32, 45, 110, 10]
+#guard echoFileBytes "echo -E -e 'a\\tb' >out" "./out" == some [97, 9, 98, 10]
+#guard echoFileBytes "echo -e -E 'a\\tb' >out" "./out" == some [97, 92, 116, 98, 10]
+#guard echoFileBytes "echo -x hi >out" "./out" == some [45, 120, 32, 104, 105, 10]
+#guard echoFileBytes "echo -n '' >out" "./out" == some []
+#guard echoFileBytes "echo '' >out" "./out" == some [10]
+#guard statusOf "echo hi >out" == some 0
+#guard statusOf "echo hi >out; : < ./out" == some 0
+#guard (runSrc "echo hi >out").map (fun p => p.2.2) == some []

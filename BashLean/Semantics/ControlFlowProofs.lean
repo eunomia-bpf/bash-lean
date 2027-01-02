@@ -186,7 +186,7 @@ and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
@@ -197,9 +197,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, h5, h6, hm]
+  simp [h1, h2, h3, h4, h5, h6, h7, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -208,8 +208,8 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
   have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return" := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
@@ -579,5 +579,23 @@ theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : S
     (he : evalArithText env src = .err env') :
     evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
   simp only [evalArithCommand, hs, he]
+
+/-! ## `echo` builtin -/
+
+/-- `echo hi` runs the write on descriptor 1 of the pre-command
+world and reports its outcome, restoring the process-local view
+and leaving the environment unchanged. -/
+theorem evalSimple_echo {fuel : Nat} {w : World} {env : Env} {prev : UInt8} {st : UInt8}
+    (h : runEcho w ["hi"] = (st, w)) :
+    evalSimple (fuel + 1) (w, env) prev
+        ⟨.word ⟨⟨0, 0⟩, [.literal "echo".toUTF8]⟩,
+          [.word ⟨⟨0, 0⟩, [.literal "hi".toUTF8]⟩]⟩ =
+      some (.normal st, (w, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, h,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
 end BashLean.Semantics
