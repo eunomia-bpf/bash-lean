@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.ByteList
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
@@ -12,16 +13,6 @@ and replacement, and indirect expansions.
 
 namespace BashLean.Semantics
 
-/-- Decoding a string's UTF-8 bytes returns the string. -/
-theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
-  unfold String.fromUTF8?
-  rw [dite_eq_left (by simpa using n.isValidUTF8)]
-  apply congrArg some
-  exact (String.append_left_inj n).mp rfl
-
-theorem fromUTF8?_toByteArray (n : String) :
-    String.fromUTF8? n.toByteArray = some n :=
-  fromUTF8?_toUTF8 n
 theorem expandParts_nil (env : Env) : expandParts env [] = some [] := by
   simp only [expandParts]
 
@@ -490,10 +481,11 @@ theorem starSeparator_empty (env : Env) (h : Env.lookup env "IFS" = some "") :
     starSeparator env = [] := by
   simp [starSeparator, h]
 
-/-- A nonempty `IFS` joins `${!prefix*}` with its first character. -/
+/-- A nonempty `IFS` joins `${!prefix*}` with the UTF-8 bytes of its
+first character, so a multibyte separator is kept whole. -/
 theorem starSeparator_first (env : Env) (v : String) (c : Char) (cs : List Char)
     (h : Env.lookup env "IFS" = some v) (hv : v.toList = c :: cs) (hne : v ≠ "") :
-    starSeparator env = [c.toNat.toUInt8] := by
+    starSeparator env = (String.singleton c).toUTF8.toList := by
   simp [starSeparator, h, hv, hne]
 
 /-- A valid nonempty stem expands `@` as the space-joined prefix list. -/
@@ -735,7 +727,6 @@ theorem decodeEscapes_literal_and_nul :
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
   · have h1 : digitValueOf.go 8 3 [48, 98] 0 = 0 := by decide
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
-
 
 /-- A variable whose text parses as a literal evaluates to that
 literal, wrapped to 64 bits, without changing the environment. -/

@@ -703,6 +703,17 @@ def namesWord (stem : String) (mode : AllElements) : Word :=
     == some "FOOFOO_BAR".toUTF8.toList
 #guard staticWord? [("IFS", " x"), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .star)
     == some "FOO FOO_BAR".toUTF8.toList
+-- A multibyte first character of `IFS` joins with its full UTF-8
+-- bytes (U+0100 is `196, 128`), not its low byte.
+#guard staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] (namesWord "ZZ" .star)
+    == some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList)
+#guard staticWord? [("IFS", "€"), ("ZZ_A", "1"), ("ZZ_B", "2")] (namesWord "ZZ" .star)
+    == some ("ZZ_A".toUTF8.toList ++ [226, 130, 172] ++ "ZZ_B".toUTF8.toList)
+-- `@` ignores `IFS` and still joins with a space.
+#guard staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] (namesWord "ZZ" .at)
+    == some "ZZ_A ZZ_B".toUTF8.toList
+#guard patExpand "cmd ${!ZZ_*}" [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ==
+    some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList)
 -- Empty or non-name stems are bad substitutions.
 #guard staticWord? [("FOO", "1")] (namesWord "" .at) == none
 #guard staticWord? [("FOO", "1")] (namesWord "" .star) == none

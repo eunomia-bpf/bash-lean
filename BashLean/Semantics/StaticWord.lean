@@ -143,14 +143,16 @@ def dedupNames (l : List String) : List String := (dedupNamesAux l []).reverse
 def matchingNames (env : Env) (stem : String) : List String :=
   dedupNames ((env.map Prod.fst).filter (hasNamePrefix stem))
 
-/-- The separator joining a `${!prefix*}` result. -/
+/-- The separator joining a `${!prefix*}` result: the UTF-8 bytes of
+the first character of `IFS`, so a multibyte separator is kept whole
+rather than truncated to its low byte. -/
 def starSeparator (env : Env) : List UInt8 :=
   match Env.lookup env "IFS" with
   | none => [32]
   | some "" => []
   | some v => match v.toList with
     | [] => []
-    | c :: _ => c.toNat.toUInt8 :: []
+    | c :: _ => (String.singleton c).toUTF8.toList
 
 /-- Expand `${!prefix*}` and `${!prefix@}`. Empty or invalid prefixes
 reject; an empty match is empty. -/
