@@ -185,7 +185,8 @@ theorem casePatternMatches_lits (bs : List UInt8) :
 and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
-    (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit")
+    (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
+      name ≠ "cd")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
@@ -196,9 +197,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, hm]
+  simp [h1, h2, h3, h4, h5, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -206,17 +207,18 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     {name : String} (hb : name ∈ unmodelledBuiltins) :
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
-  have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" := by
-    refine ⟨?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+  have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
+      name ≠ "cd" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
-  obtain ⟨h1, h2, h3, h4⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
-  simp [h1, h2, h3, h4, hb]
+  simp [h1, h2, h3, h4, h5, hb]
 
 /-! ## Case arm selection and status -/
 

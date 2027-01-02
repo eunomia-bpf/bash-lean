@@ -512,3 +512,28 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard (runSrc "X=5; [[ (X++ -eq 5) ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "6")
 #guard (runSrc "[[ $'1\r+2' -eq 0 ]]").map (fun p => flowStatus p.1) == some 1
 #guard (runSrc "[[ 0 -eq $'1\r+2' ]]").map (fun p => flowStatus p.1) == some 1
+
+-- `cd` changes the OS directory and updates `PWD` / `OLDPWD`.
+#guard statusOf "cd /" == some 0
+#guard (runSrc "cd /").map (fun p => Env.lookup p.2.2 "PWD") == some (some "/")
+#guard (runSrc "cd /").map (fun p => Env.lookup p.2.2 "OLDPWD") == some (some "/")
+#guard (runSrc "cd /; cd /").map (fun p => Env.lookup p.2.2 "OLDPWD") == some (some "/")
+#guard statusOf "cd .." == some 0
+#guard (runSrc "cd /..").map (fun p => Env.lookup p.2.2 "PWD") == some (some "/")
+#guard (runSrc "cd /; cd ..").map (fun p => Env.lookup p.2.2 "PWD") == some (some "/")
+#guard (runSrc "cd .").map (fun p => Env.lookup p.2.2 "PWD") == some (some "/")
+#guard statusOf "cd nosuchdir" == some 1
+-- A failed `cd` leaves the environment untouched; the prefix
+-- assignment is restored, so `PWD` is unset again afterwards.
+#guard (runSrc "PWD=/ cd nosuchdir").map (fun p => p.2.2) == some []
+#guard statusOf "cd / /" == some 2
+#guard statusOf "cd" == some 1
+#guard statusOf "cd -" == some 1
+#guard statusOf "cd -- /" == some 0
+#guard (runSrc "cd -- /").map (fun p => Env.lookup p.2.2 "PWD") == some (some "/")
+#guard statusOf "cd --" == some 1
+#guard statusOf "HOME=/ cd" == some 0
+#guard (runSrc "HOME=/ cd").map (fun p => Env.lookup p.2.2 "PWD") == some (some "/")
+#guard (runSrc "PWD=/bogus cd /").map (fun p => p.2.2) == some [("OLDPWD", "/bogus")]
+#guard (runSrc "cd nosuchdir").map (fun p => p.2.2) == some []
+#guard statusOf "(cd /; cd nosuchdir)" == some 1
