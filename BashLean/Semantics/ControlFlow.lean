@@ -142,18 +142,52 @@ def isLiteralWord (w : Word) (s : String) : Bool :=
   | [.literal b] => b == s.toUTF8
   | _ => false
 
-/-- The status `exit` reports: the argument as a decimal integer
-modulo 256 when it is a plain integer, the previous status when no
-argument is given, and `2` when the argument is not an integer, as
-Bash 5.2 does. -/
-def exitStatus (prev : UInt8) (args : List String) : Option UInt8 :=
+/-- The value of one `exit` argument modulo 256, or `none` when
+Bash reports it as not a number. Whitespace is trimmed, an
+optional sign is accepted, and the rest must be decimal digits.
+The value is decimal, not an arithmetic constant: `exit 010`
+is `10` and `exit 0x10` is rejected. The magnitude is a signed
+64-bit integer: past `9223372036854775807` or below
+`-9223372036854775808` is rejected. `-1` is `255`, `256` is `0`. -/
+def exitIntValue? (s : String) : Option Nat :=
+  let trimmed := String.ofList ((s.toList.dropWhile (fun c => c == ' ' || c == '\t' || c == '\n')).reverse.dropWhile (fun c => c == ' ' || c == '\t' || c == '\n') |>.reverse)
+  let (neg, digits) := match trimmed.toList with
+    | '-' :: rest => (true, String.ofList rest)
+    | '+' :: rest => (false, String.ofList rest)
+    | _ => (false, trimmed)
+  if digits.isEmpty then none
+  else (digitsValue? digits).bind fun n =>
+    if neg then
+      if n ≤ 9223372036854775808 then some ((256 - n % 256) % 256) else none
+    else if n ≤ 9223372036854775807 then some (n % 256) else none
+
+/-- `exit` on arguments after any `--` terminator. A single
+integer ends the shell with its value modulo 256; a single bad
+argument ends it with `2`; extra arguments end it with `1`
+when the first argument is valid and `2` otherwise. -/
+def exitFlowArgs (prev : UInt8) (args : List String) : Option ExitFlow :=
   match args with
-  | [] => some prev
-  | [s] =>
-    match digitsValue? s with
-    | some n => some (n % 256).toUInt8
-    | none => some 2
-  | _ :: _ => none
+  | [] => some (.exit prev)
+  | [s] => match exitIntValue? s with
+      | some n => some (.exit n.toUInt8)
+      | none => some (.exit 2)
+  | s :: _ => match exitIntValue? s with
+      | some _ => some (.exit 1)
+      | none => some (.exit 2)
+
+/-- What `exit` does with its arguments. A leading `--` is a
+terminator, so `exit -- 3` is `3` and a bare `exit --` takes
+the previous status. A single integer ends the shell with
+that value modulo 256; no argument ends it with the previous
+status. Every other list also ends the shell: a bad integer
+gives `2`, and extra arguments give `1` when the first
+argument is valid and `2` when it is not, as in Bash 5.2. -/
+def exitFlow (prev : UInt8) (args : List String) : Option ExitFlow :=
+  match args with
+  | [] => some (.exit prev)
+  | ["--"] => some (.exit prev)
+  | "--" :: rest => exitFlowArgs prev rest
+  | _ => exitFlowArgs prev args
 
 /-- Run an external command through the OS model: PATH lookup, then
 `execve` in the loaded world. A lookup failure reports `127` and a
@@ -218,8 +252,8 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
               | "true" | ":" => some (.normal 0, state)
               | "false" => some (.normal 1, state)
               | "exit" =>
-                match exitStatus prev argStrings with
-                | some st => some (.exit st, state)
+                match exitFlow prev argStrings with
+                | some flow => some (flow, state)
                 | none => none
               | "return" | "break" | "continue" => none
               | _ =>
