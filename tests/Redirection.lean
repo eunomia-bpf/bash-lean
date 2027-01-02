@@ -570,6 +570,39 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound "\u000C1") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "\r") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1 2") none) == none
+-- Repeated unary signs fold by parity, with bound whitespace allowed
+-- between signs (probed against GNU Bash): `--1` is 1, `---1` is -1,
+-- `-+1` is -1, and a lone sign is an arithmetic syntax error.
+#guard staticWord? [("X", "hello")] (substrWord (bound "--1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "---1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "- -1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "+-1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "-+1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "++1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " -+1 ") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "-0x1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "--0x1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " -010 ") none)
+    == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "-") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "+") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "--") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound " - ") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "--1")))
+    == some "e".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "+-1")))
+    == some "ell".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -")))
+    == none
 -- Negative offsets count from the end; a start before the value is empty.
 #guard staticWord? [("X", "hello")] (substrWord (bound " -1 ") (some (bound "1 ")))
     == some "o".toUTF8.toList

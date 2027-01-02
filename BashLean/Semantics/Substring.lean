@@ -50,16 +50,28 @@ def isBoundWs (c : Char) : Bool :=
 def trimBoundWs (s : String) : String :=
   String.ofList ((s.toList.dropWhile isBoundWs).reverse.dropWhile isBoundWs |>.reverse)
 
+/-- Consume a run of unary signs separated by bound whitespace from
+the front of a character list, returning whether an odd number of
+`-` signs was seen and the remaining characters. Signs fold as unary
+operators in arithmetic, so `--1`, `+-1`, `- -1` and `---1` read as
+`1`, `-1`, `1` and `-1`. -/
+def foldSigns : List Char → Bool × List Char
+  | [] => (false, [])
+  | '-' :: rest => let (neg, tail) := foldSigns rest; (!neg, tail)
+  | '+' :: rest => foldSigns rest
+  | c :: rest => if isBoundWs c then foldSigns rest else (false, c :: rest)
+
 /-- Whether a bound's expanded bytes are a statically determined integer
-constant: after trimming bound whitespace (space, tab, newline), an
-optional sign, then bound whitespace again, then an integer constant
+constant: after trimming bound whitespace (space, tab, newline), a run
+of unary signs separated by bound whitespace, then an integer constant
 read by `parseNumber` — decimal, leading-zero octal, `0x`/`0X` hex,
 or `base#digits` — and trailing bound whitespace, wrapped into signed
 64 bits, as in arithmetic expansion. Empty or all-whitespace bounds
 are zero, matching Bash's arithmetic reading of a blank offset. A
-digit too large for its base, a base outside `2..64`, a `base#` with
-no digits, whitespace between digits, or any other shape (operators,
-names, quotes, backslashes) is dynamic. -/
+lone sign with no constant after it, a digit too large for its base,
+a base outside `2..64`, a `base#` with no digits, whitespace between
+digits, or any other shape (operators, names, quotes, backslashes)
+is dynamic. -/
 def intBound? (bs : List UInt8) : Option Int :=
   match String.fromUTF8? bs.toByteArray with
   | none => none
@@ -67,11 +79,8 @@ def intBound? (bs : List UInt8) : Option Int :=
     let trimmed := trimBoundWs src
     if trimmed.isEmpty then some 0
     else
-      let (neg, rest) :=
-        if trimmed.startsWith "-" then (true, String.ofList (trimmed.toList.drop 1))
-        else if trimmed.startsWith "+" then (false, String.ofList (trimmed.toList.drop 1))
-        else (false, trimmed)
-      let digits := trimBoundWs rest
+      let (neg, restChars) := foldSigns trimmed.toList
+      let digits := trimBoundWs (String.ofList restChars)
       if digits.isEmpty then none
       else (parseNumber digits).map fun v => if neg then wrap64 (-v) else v
 
@@ -160,27 +169,44 @@ theorem intBound?_empty : intBound? [] = some 0 := by
   rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
   simp [trimBoundWs]
 
-/-- An unsigned bound is the `parseNumber` constant, unwrapped only by
-the grammar itself: `intBound?` delegates to the arithmetic-constant
-reader, so hex, `base#digits`, octal and wrapping all agree with
-`$((...))` literals. -/
+/-- A sign-free bound is the `parseNumber` constant, unwrapped only
+by the grammar itself: `intBound?` delegates to the
+arithmetic-constant reader, so hex, `base#digits`, octal and
+wrapping all agree with `$((...))` literals. The premise is stated
+on `foldSigns`, which is the sign fold `intBound?` itself applies. -/
 theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
     (hdec : String.fromUTF8? bs.toByteArray = some src)
-    (ht : trimBoundWs src = digits) (htrim : trimBoundWs digits = digits)
-    (hne : digits ≠ "")
-    (hsign : !digits.startsWith "-" && !digits.startsWith "+") :
+    (ht : trimBoundWs src = digits)
+    (hf : foldSigns digits.toList = (false, digits.toList))
+    (htrim : trimBoundWs digits = digits) (hne : digits ≠ "") :
     intBound? bs = parseNumber digits := by
   simp only [intBound?, hdec, ht]
-  have h1 : digits.startsWith "-" = false := by
-    have h := hsign
-    simp only [Bool.and_eq_true] at h
-    cases hb : digits.startsWith "-" <;> simp_all
-  have h2 : digits.startsWith "+" = false := by
-    have h := hsign
-    simp only [Bool.and_eq_true] at h
-    cases hb : digits.startsWith "+" <;> simp_all
-  rw [h1, h2]
+  rw [hf]
   simp [htrim, hne]
+
+/-- A trimmed bound whose signs fold to `neg` with remainder
+`digits` reads as `parseNumber digits`, negated and re-wrapped
+when `neg`. This is the sign fold itself, not a special case for
+any one bound. -/
+theorem intBound?_of_signs {bs : List UInt8} {raw trimmed : String} {neg : Bool}
+    {digits : String}
+    (hdec : String.fromUTF8? bs.toByteArray = some raw)
+    (ht : trimBoundWs raw = trimmed)
+    (hft : trimBoundWs trimmed = trimmed)
+    (hf : foldSigns trimmed.toList = (neg, digits.toList))
+    (htrim : trimBoundWs digits = digits) (hne : digits ≠ "") :
+    intBound? bs =
+      (parseNumber digits).map fun v => if neg then wrap64 (-v) else v := by
+  have hne_trimmed : trimmed ≠ "" := by
+    intro h; subst h
+    have h2 : (false, ([] : List Char)) = (neg, digits.toList) := hf
+    have h1 : digits.toList = [] := congrArg Prod.snd h2 |>.symm
+    exact hne (String.ext (by rw [h1]; rfl))
+  simp only [intBound?, hdec, ht, hf, htrim]
+  rw [String.ofList_toList, htrim]
+  have h1 : trimmed.isEmpty = false := by simp [hne_trimmed]
+  have h2 : digits.isEmpty = false := by simp [hne]
+  simp [h1, h2]
 
 /-- Bound whitespace is exactly space, tab and newline: `trimBoundWs`
 strips those from both ends and leaves a carriage return, vertical

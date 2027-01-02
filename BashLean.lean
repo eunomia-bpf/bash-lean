@@ -25,6 +25,7 @@ import BashLean.Semantics.PromptProofs
 import BashLean.Semantics.StaticWordLength
 import BashLean.Semantics.IndicesProofs
 import BashLean.Semantics.Substring
+import BashLean.Semantics.SubstringProofs
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.CaseConversionLemmas
 import BashLean.Semantics.CaseConversionProofs

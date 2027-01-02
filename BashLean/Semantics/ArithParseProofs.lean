@@ -242,4 +242,112 @@ theorem parseNumber_one : parseNumber "1" = some 1 := by
   show some (wrap64 1) = some 1
   rw [wrap64_of_range (by decide) (by decide)]
 
+theorem parseNumber_0x1 : parseNumber "0x1" = some 1 := by
+  have hsplit : "0x1".splitOn "#" = ["0x1"] := by
+    show "0x1".splitOnAux "#" 0 0 0 [] = ["0x1"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "0x1" 0 = false from rfl]
+    rw [show (String.Pos.Raw.get "0x1" 0 == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "0x1".splitOnAux "#" 0 (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0 [] = ["0x1"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "0x1" (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) = false from rfl]
+    rw [show (String.Pos.Raw.get "0x1" (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "0x1".splitOnAux "#" 0 (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0 [] = ["0x1"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "0x1" (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0)) = false from rfl]
+    rw [show (String.Pos.Raw.get "0x1" (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0)) == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "0x1".splitOnAux "#" 0 (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0)) 0 [] = ["0x1"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "0x1" (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0)) = true from rfl]
+    show [String.Pos.Raw.extract "0x1" 0 (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0))].reverse = ["0x1"]
+    rw [show String.Pos.Raw.extract "0x1" 0 (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "0x1" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0)) = "0x1" from rfl]
+    rfl
+  have h1 : ("0x1".startsWith "0x" || "0x1".startsWith "0X") = true := by simp
+  have hlist : ("0x1".drop 2).toString.toList = ['1'] := rfl
+  have hd : digitValue 16 '1' = some 1 := by unfold digitValue; decide
+  have hl : digitValueList 16 0 ['1'] = some 1 := by
+    show (match digitValue 16 '1' with
+      | some d => if d < 16 then digitValueList 16 (0 * 16 + d) [] else none
+      | none => none) = some 1
+    rw [hd]
+    show (if (1 : Int) < 16 then digitValueList 16 (0 * 16 + 1) [] else none) = some 1
+    rw [show (0 : Int) * 16 + 1 = 1 from rfl]
+    show (if (1 : Int) < 16 then some 1 else none) = some 1
+    decide
+  unfold parseNumber
+  rw [hsplit]
+  show (if "0x1".startsWith "0x" || "0x1".startsWith "0X" then
+        let ds := "0x1".drop 2
+        if ds.isEmpty then some 0 else (digitValueList 16 0 ds.toString.toList).map wrap64
+      else if "0x1".length ≥ 2 && "0x1".startsWith "0" then
+        (digitValueList 8 0 "0x1".toList).map wrap64
+      else (digitValueList 10 0 "0x1".toList).map wrap64) = some 1
+  rw [h1]
+  dsimp only
+  have hds : ("0x1".drop 2).toString = "1" := rfl
+  have he : ("0x1".drop 2).isEmpty = false := by decide
+  rw [hds, he]
+  show Option.map wrap64 (digitValueList 16 0 "1".toList) = some 1
+  rw [show "1".toList = ['1'] from rfl, hl]
+  show some (wrap64 1) = some 1
+  rw [wrap64_of_range (by decide) (by decide)]
+
+theorem parseNumber_010 : parseNumber "010" = some 8 := by
+  have hsplit : "010".splitOn "#" = ["010"] := by
+    show "010".splitOnAux "#" 0 0 0 [] = ["010"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "010" 0 = false from rfl]
+    rw [show (String.Pos.Raw.get "010" 0 == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "010".splitOnAux "#" 0 (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0 [] = ["010"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "010" (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) = false from rfl]
+    rw [show (String.Pos.Raw.get "010" (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "010".splitOnAux "#" 0 (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0 [] = ["010"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "010" (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0)) = false from rfl]
+    rw [show (String.Pos.Raw.get "010" (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0)) == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "010".splitOnAux "#" 0 (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0)) 0 [] = ["010"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "010" (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0)) = true from rfl]
+    show [String.Pos.Raw.extract "010" 0 (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0))].reverse = ["010"]
+    rw [show String.Pos.Raw.extract "010" 0 (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy (String.Pos.Raw.next "010" (String.Pos.Raw.unoffsetBy 0 0)) 0)) 0)) = "010" from rfl]
+    rfl
+  have h1 : ("010".startsWith "0x" || "010".startsWith "0X") = false := by simp
+  have h2 : ("010".length ≥ 2 && "010".startsWith "0") = true := by simp [show "010".length = 3 from rfl]
+  have hlist : "010".toList = ['0', '1', '0'] := rfl
+  have hd0 : digitValue 8 '0' = some 0 := by unfold digitValue; decide
+  have hd1 : digitValue 8 '1' = some 1 := by unfold digitValue; decide
+  have hl : digitValueList 8 0 ['0', '1', '0'] = some 8 := by
+    show (match digitValue 8 '0' with
+      | some d => if d < 8 then digitValueList 8 (0 * 8 + d) ['1', '0'] else none
+      | none => none) = some 8
+    rw [hd0]
+    show (if (0 : Int) < 8 then digitValueList 8 (0 * 8 + 0) ['1', '0'] else none) = some 8
+    rw [show (0 : Int) * 8 + 0 = 0 from rfl]
+    show (if (0 : Int) < 8 then (match digitValue 8 '1' with
+      | some d => if d < 8 then digitValueList 8 (0 * 8 + d) ['0'] else none
+      | none => none) else none) = some 8
+    rw [hd1]
+    show (if (0 : Int) < 8 then (if (1 : Int) < 8 then digitValueList 8 (0 * 8 + 1) ['0'] else none) else none) = some 8
+    rw [show (0 : Int) * 8 + 1 = 1 from rfl]
+    show (if (0 : Int) < 8 then (if (1 : Int) < 8 then (match digitValue 8 '0' with
+      | some d => if d < 8 then digitValueList 8 (1 * 8 + d) [] else none
+      | none => none) else none) else none) = some 8
+    rw [hd0]
+    show (if (0 : Int) < 8 then (if (1 : Int) < 8 then (if (0 : Int) < 8 then digitValueList 8 (1 * 8 + 0) [] else none) else none) else none) = some 8
+    rw [show (1 : Int) * 8 + 0 = 8 from rfl]
+    show (if (0 : Int) < 8 then (if (1 : Int) < 8 then (if (0 : Int) < 8 then some 8 else none) else none) else none) = some 8
+    decide
+  unfold parseNumber
+  rw [hsplit]
+  show (if "010".startsWith "0x" || "010".startsWith "0X" then
+        let ds := "010".drop 2
+        if ds.isEmpty then some 0 else (digitValueList 16 0 ds.toString.toList).map wrap64
+      else if "010".length ≥ 2 && "010".startsWith "0" then
+        (digitValueList 8 0 "010".toList).map wrap64
+      else (digitValueList 10 0 "010".toList).map wrap64) = some 8
+  rw [h1, h2, hlist, hl]
+  show some (wrap64 8) = some 8
+  rw [wrap64_of_range (by decide) (by decide)]
+
 end BashLean.Semantics

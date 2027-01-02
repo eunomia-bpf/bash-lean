@@ -380,6 +380,22 @@ SUBSTRING_CASES = [
     ("hello", "\r", None, None),
     ("hello", "1 2", None, None),
     ("hello", "1", "\t2", "el"),
+    # Repeated unary signs fold by parity, whitespace allowed between
+    # signs; a leading space keeps `:` from reading as the default
+    # operator. A lone sign is an arithmetic syntax error.
+    ("hello", " --1", None, "ello"),
+    ("hello", " ---1", None, "o"),
+    ("hello", " - -1", None, "ello"),
+    ("hello", " +-1", None, "o"),
+    ("hello", " -+1", None, "o"),
+    ("hello", " ++1", None, "ello"),
+    ("hello", " -0x1", None, "o"),
+    ("hello", " --0x1", None, "ello"),
+    ("hello", " -010 ", None, ""),
+    ("hello", " --", None, None),
+    ("hello", "1", "--1", "e"),
+    ("hello", "1", "+-1", "ell"),
+    ("hello", "1", " -", None),
 ]
 
 
