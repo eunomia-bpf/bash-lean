@@ -259,7 +259,7 @@ decreasing_by
       | (split <;> omega)
       | omega
 
-/-- Decode ANSI-C escapes in a byte string for `${NAME@E}`, following the same rules as `decodeAnsiC` on the value's bytes: named escapes, `\cX` control bytes, up to three octal digits, up to two hexadecimal digits, and `\u`/`\U` code points (encoded as UTF-8, surrogates included). -/
+/-- Decode ANSI-C escapes in a byte string for `${NAME@E}`, following the same rules as `decodeAnsiC` on the value's bytes: named escapes, `\cX` control bytes, up to three octal digits, up to two hexadecimal digits, and `\u`/`\U` code points (encoded as UTF-8, surrogates included). An escape that produces a NUL byte — a raw NUL, a `\c` control whose byte is `0`, an octal or hexadecimal escape whose value is `0`, a `\u`/`\U` escape whose code point is `0`, or an octal escape whose low byte is `0` (value `0` or `256`, as in `\0` or `\400`) — ends the decoded value, discarding the rest of the value, as Bash truncates the result at the first NUL. An octal value whose low byte is nonzero keeps that byte, so `\401` decodes to `1` and `\777` to `255`. -/
 def decodeEscapes : List UInt8 → List UInt8
   | [] => []
   | b :: bs =>
@@ -275,7 +275,8 @@ def decodeEscapes : List UInt8 → List UInt8
             | [] => [92, 99]
             | x :: xs =>
               let ctrl := if x == 63 then 127 else x &&& 31
-              ctrl :: decodeEscapes
+              if ctrl == 0 then []
+              else ctrl :: decodeEscapes
                 (if x == 92 && xs.head? == some 92 then xs.tail else xs)
           else if c == 120 then
             let k := digitCount 16 2 cs
@@ -285,14 +286,16 @@ def decodeEscapes : List UInt8 → List UInt8
           else if c == 117 || c == 85 then
             let k := digitCount 16 (if c == 117 then 4 else 8) cs
             if k == 0 then 92 :: c :: decodeEscapes cs
+            else if digitValueOf 16 (if c == 117 then 4 else 8) cs == 0 then []
             else utf8OfCode (digitValueOf 16 (if c == 117 then 4 else 8) cs) ++
               decodeEscapes (cs.drop k)
           else if c.toNat < 48 || 56 < c.toNat then
             92 :: c :: decodeEscapes cs
           else
             let k := digitCount 8 3 (c :: cs)
-            if digitValueOf 8 3 (c :: cs) == 0 then []
-            else (digitValueOf 8 3 (c :: cs)).toUInt8 :: decodeEscapes ((c :: cs).drop k)
+            let val := digitValueOf 8 3 (c :: cs)
+            if val.toUInt8 == 0 then []
+            else val.toUInt8 :: decodeEscapes ((c :: cs).drop k)
 termination_by bs => bs.length
 decreasing_by
   all_goals
