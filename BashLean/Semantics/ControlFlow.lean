@@ -1,5 +1,6 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.Umask
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -197,15 +198,18 @@ command after fall-through or retesting. -/
 def caseArmStatus (body : CommandList) (st : UInt8) : UInt8 :=
   if body.terminated.isEmpty && body.final.isNone then 0 else st
 
+/-- `echo` or `umask`, dispatched by name. -/
+def runEchoOrUmask (name : String) (wSetup : World) (args : List String) :
+    Option (UInt8 × World) :=
+  if name == "echo" then runEcho wSetup args else runUmask wSetup args
+
 mutual
 
 /-- Expand a simple command's leading assignments and words, then run
-it. Redirections run before the assignments, unless there is no command
-word. They run in source order; the descriptor changes
-they make belong to the command alone, so the process-local view is
-restored to the pre-command world once the command has run, keeping
-the filesystem effects of the opens (an external command keeps the
-world `execve` produced). -/
+it. Redirections run in source order, before the assignments unless
+there is no command word; their descriptor changes belong to the
+command alone, so the process-local view is restored afterwards,
+keeping the filesystem effects of the opens. -/
 def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
     (parts : OneOrMore (SimplePart)) : Option FlowResult :=
   let ⟨w, env⟩ := state
@@ -243,21 +247,18 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             | some st => some (.exit st, (restoreShellWorld w wSetup, env))
             | none => none
           | "let" =>
-            -- `let` runs in the prefix-assignment environment and
-            -- its mutations persist, but the prefix names go back
-            -- to their pre-assignment values, as in Bash.
+            -- `let` mutates in the prefix environment; the prefix
+            -- names then go back to their pre-assignment values.
             let (st, envAfter) := evalLetArgs envRun args
             let envFinal := restorePrefix env envAfter assignments
             some (.normal st, (restoreShellWorld w wSetup, envFinal))
-          | "echo" =>
-            match runEcho wSetup args with
+          | "echo" | "umask" =>
+            match runEchoOrUmask name wSetup args with
             | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
             | none => none
           | "return" =>
-            -- No function definition is modelled, so there is no
-            -- enclosing function to return from. Bash 5.2 still
-            -- validates the arguments first: too many arguments
-            -- report `1`, a non-integer reports `2`.
+            -- No function is modelled, so there is no enclosing
+            -- function; Bash 5.2 still validates the arguments.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
           | _ =>
@@ -280,12 +281,10 @@ def evalCommand (fuel : Nat) (state : ShellState) (prev : UInt8)
     | .coproc _ _ => none
 
 /-- Run a compound command form. Its redirections apply around the
-form in the same way as a simple command's: set up, run the form in
-the setup world, then restore the pre-command process-local view,
-keeping the filesystem effects of the opens and of the body. A
-subshell's environment changes are discarded and its `exit` becomes
-an ordinary status; a subshell's child process is dropped with the
-restored process table, while its filesystem writes survive. -/
+form as in a simple command: set up, run in the setup world, then
+restore the pre-command process-local view, keeping filesystem
+effects. A subshell's environment and child process are dropped,
+and its `exit` becomes an ordinary status. -/
 def evalCompound (fuel : Nat) (state : ShellState) (prev : UInt8)
     (form : Compound) (redirs : List Redirection) : Option FlowResult :=
   let ⟨w, env⟩ := state
@@ -310,18 +309,18 @@ def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
     match form with
     | .braceGroup body => evalList fuel state prev body
     | .subshell body =>
-      -- Fork the child. The child's environment changes and its
-      -- process-local view are discarded by the caller, but the
-      -- filesystem writes it makes stay in the shared inode table,
-      -- and the status is the child's last status.
+      -- Fork, then switch to the child; the caller's
+      -- `restoreShellWorld` drops its entry again.
       match state.1.fork with
-      | (.ok _, wChild) =>
-        match evalList fuel (wChild, state.2) prev body with
-        | none => none
-        | some (flow, childState) => some (.normal (flowStatus flow), childState)
+      | (.ok child, wForked) =>
+        match wForked.resume child false with
+        | (.ok _, wChild) =>
+          match evalList fuel (wChild, state.2) prev body with
+          | none => none
+          | some (flow, childState) => some (.normal (flowStatus flow), childState)
+        | _ => some (.normal 1, state)
       | (.error _, _) => some (.normal 1, state)
-      | (.blocked, _) => none
-      | (.unsupported _, _) => none
+      | _ => none
     | .ifThen branches otherwise => evalIf fuel state prev branches otherwise
     | .loop kind condition body => evalLoop fuel state prev kind condition body
     | .iterate kind name source body => evalIterate fuel state prev kind name source body

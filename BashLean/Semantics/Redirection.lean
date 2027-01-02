@@ -422,9 +422,21 @@ and pipe table. A forked subshell's extra process entry is dropped
 with `before`'s table, while its filesystem writes survive in the
 shared inode table. -/
 def restoreShellWorld (before after : World) : World :=
+  -- The active process keeps the mask `after` reached: `umask` is a
+  -- process-wide setting, not a descriptor change, so restoring the
+  -- pre-command process table wholesale would undo it. Every other
+  -- process entry keeps its pre-command value, so a subshell child's
+  -- entry is still dropped.
+  let procs :=
+    match after.fs.procs.get before.pid, before.fs.procs.get before.pid with
+    | some p, some bp =>
+        if p.umask == bp.umask then before.fs.procs
+        else before.fs.procs.set before.pid { bp with umask := p.umask }
+    | _, _ => before.fs.procs
   { before with fs := { before.fs with
       inodes := after.fs.inodes
       openFiles := after.fs.openFiles
+      procs := procs
       nextIno := after.fs.nextIno
       nextOfd := after.fs.nextOfd
       nextFd := after.fs.nextFd
@@ -436,14 +448,55 @@ theorem restoreShellWorld_processImage (before after : World) :
       (restoreShellWorld before after).pid = before.pid := by
   constructor <;> rfl
 
-/-- A restored world keeps the pre-command process and inactive
-tables: the descriptor changes of a temporary redirection never leak
-back into the shell, and a subshell's child process is forgotten. -/
+/-- A restored world keeps the pre-command inactive and pipe tables:
+the descriptor changes of a temporary redirection never leak back
+into the shell, and a subshell's child process is forgotten. -/
 theorem restoreShellWorld_tables (before after : World) :
-    (restoreShellWorld before after).fs.procs = before.fs.procs ∧
-      (restoreShellWorld before after).inactive = before.inactive ∧
+    (restoreShellWorld before after).inactive = before.inactive ∧
       (restoreShellWorld before after).pipes = before.pipes := by
-  exact ⟨rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl⟩
+
+/-- When the active process exists on both sides, restoration keeps
+the pre-command process table except for the active process's mask,
+which takes `after`'s value. -/
+theorem restoreShellWorld_procs {before after : World} {p bp : ProcState}
+    (ha : after.fs.procs.get before.pid = some p)
+    (hb : before.fs.procs.get before.pid = some bp) :
+    (restoreShellWorld before after).fs.procs =
+      (if p.umask == bp.umask then before.fs.procs
+       else before.fs.procs.set before.pid { bp with umask := p.umask }) := by
+  simp only [restoreShellWorld, ha, hb]
+
+/-- When `after` has no entry for the active process, restoration
+keeps the pre-command process table exactly. -/
+theorem restoreShellWorld_procs_noAfter {before after : World}
+    (ha : after.fs.procs.get before.pid = none) :
+    (restoreShellWorld before after).fs.procs = before.fs.procs := by
+  simp only [restoreShellWorld, ha]
+
+/-- The active process keeps the mask `after` reached, with every
+other field of its pre-command entry. -/
+theorem restoreShellWorld_active_mask {before after : World} {p bp : ProcState}
+    (ha : after.fs.procs.get before.pid = some p)
+    (hb : before.fs.procs.get before.pid = some bp) :
+    (restoreShellWorld before after).fs.procs.get before.pid =
+      some { bp with umask := p.umask } := by
+  rw [restoreShellWorld_procs ha hb]
+  by_cases h : p.umask == bp.umask
+  · rw [if_pos h]
+    have hu : p.umask = bp.umask := by simpa using h
+    rw [hb]
+    simp [hu]
+  · rw [if_neg h]
+    exact AssocMap.get_set_eq _ _ _
+
+/-- When the active process is missing from `after`, restoration
+keeps its pre-command entry. -/
+theorem restoreShellWorld_active_mask_missing {before after : World} {bp : ProcState}
+    (ha : after.fs.procs.get before.pid = none)
+    (hb : before.fs.procs.get before.pid = some bp) :
+    (restoreShellWorld before after).fs.procs.get before.pid = some bp := by
+  rw [restoreShellWorld_procs_noAfter ha, hb]
 
 /-- A restored world keeps the post-command shared filesystem: every
 inode and open-file description created, truncated or written while
@@ -462,10 +515,14 @@ theorem restoreShellWorld_sharedFs (before after : World) :
 changes nothing: the pre-command world is returned exactly. -/
 theorem restoreShellWorld_self (w : World) : restoreShellWorld w w = w := by
   unfold restoreShellWorld
-  cases w <;> rfl
+  cases h : w.fs.procs.get w.pid with
+  | none => rfl
+  | some _ => simp [h]
 
 /-- When only the shared filesystem moved, restoration returns the
 pre-command view over the new filesystem. -/
+-- The process tables agree, so the active process's mask agrees
+-- too and the mask-carrying branch keeps the pre-command table.
 theorem restoreShellWorld_fs_only {before after : World}
     (h : after.toProcessImage = before.toProcessImage) (hp : after.pid = before.pid)
     (hprocs : after.fs.procs = before.fs.procs) (hin : after.inactive = before.inactive)
@@ -479,7 +536,15 @@ theorem restoreShellWorld_fs_only {before after : World}
           nextOfd := after.fs.nextOfd
           nextFd := after.fs.nextFd
           clock := after.fs.clock } } := by
-  cases before <;> cases after <;> simp_all [restoreShellWorld]
+  have hget : after.fs.procs.get after.pid = before.fs.procs.get before.pid := by
+    rw [hprocs, hp]
+  cases hb : before.fs.procs.get before.pid with
+  | none =>
+    have ha : after.fs.procs.get before.pid = none := by rw [← hp, hget, hb]
+    simp [restoreShellWorld, ha, hb]
+  | some p =>
+    have ha : after.fs.procs.get before.pid = some p := by rw [← hp, hget, hb]
+    simp [restoreShellWorld, ha, hb]
 
 /-- When the kernel returns the target itself, the file is already in
 place: nothing is duplicated and the target stays open. -/
