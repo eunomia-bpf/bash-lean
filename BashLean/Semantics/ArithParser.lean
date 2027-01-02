@@ -119,6 +119,11 @@ def tokenizeChars : List Char → Option (List Tok)
   | c :: rest =>
     if isSpaceC c then
       tokenizeChars rest
+    else if c == ')' then
+      -- After a parenthesized operand, a `++`/`--` pair is not a
+      -- postfix: Bash applies the same rule as after a number, so
+      -- `(1)++1` is `1 + +1` and `(1)++B` is a syntax error.
+      (tokenizeAfterNumber rest).map fun ts => .op ")" :: ts
     else if isDigitC c then
       scanNum [c] rest
     else if isAlphaC c then
@@ -175,7 +180,7 @@ def tokenizeAfterNumber : List Char → Option (List Tok)
         if d == c && nextIsName rest' then none
         else (tokenizeChars (d :: rest')).map fun ts => .op (c.toString) :: ts
       | [] => some [.op (c.toString)]
-    else (tokenizeChars (c :: rest)).map fun ts => .op (c.toString) :: ts
+    else tokenizeChars (c :: rest)
 
 /-- Lex a run of `+`/`-` characters (and the space between them) as
 single-sign tokens, then hand the rest to `tokenizeChars`. Bash splits
@@ -351,34 +356,58 @@ def eatOp (st : PState) (op : String) : Option PState :=
   | _ => none
 
 
-/-- The value of an expression that is a literal under a chain of
-unary `+`, `-`, `!` and `~` (`-1`, `-+1`, `~0`), or `none` when
-the sign chain reaches anything else. `!` and `~` are handled
-exactly: `!n` is `1` for `n = 0` and `0` otherwise, `~n` is
-`-n - 1`. -/
-def literalVal? : Arith → Option Int
-  | .lit n => some n
-  | .neg e => literalVal? e |>.map (· * -1)
-  | .pos e => literalVal? e
-  | .not e => literalVal? e |>.map fun n => if n = 0 then 1 else 0
-  | .bitNot e => literalVal? e |>.map fun n => -n - 1
+/-- The value of a closed expression built only from literals and
+pure operators (`+ - * / % ** << >> < <= > >= == != & ^ | && || ! ~`
+and unary `+`/`-`), or `none` when it reads a variable, mutates
+state, or would itself error (division by zero, a negative
+exponent). Every step mirrors `evalArith`'s wrapping and
+truncation, so a folded value is exactly the value `evalArith`
+would produce. `&&` and `||` short-circuit as in `evalArith`, so
+their unselected side need not be constant. -/
+def constVal? : Arith → Option Int
+  | .lit n => some (wrap64 n)
+  | .neg e => constVal? e |>.map fun v => wrap64 (-v)
+  | .pos e => constVal? e
+  | .not e => constVal? e |>.map fun v => if v = 0 then 1 else 0
+  | .bitNot e => constVal? e |>.map bitNot
+  | .add l r => constVal? l >>= fun a => (constVal? r).map fun b => wrap64 (a + b)
+  | .sub l r => constVal? l >>= fun a => (constVal? r).map fun b => wrap64 (a - b)
+  | .mul l r => constVal? l >>= fun a => (constVal? r).map fun b => wrap64 (a * b)
+  | .div l r =>
+      constVal? l >>= fun a => constVal? r >>= fun b =>
+        if b = 0 then none else some (wrap64 (tdiv a b))
+  | .mod l r =>
+      constVal? l >>= fun a => constVal? r >>= fun b =>
+        if b = 0 then none else some (wrap64 (tmod a b))
+  | .pow l r => constVal? l >>= fun a => constVal? r >>= fun b => powOpt a b
+  | .shl l r => constVal? l >>= fun a => (constVal? r).map fun b => shl a b
+  | .shr l r => constVal? l >>= fun a => (constVal? r).map fun b => shr a b
+  | .lt l r => constVal? l >>= fun a => (constVal? r).map fun b => if a < b then 1 else 0
+  | .le l r => constVal? l >>= fun a => (constVal? r).map fun b => if a ≤ b then 1 else 0
+  | .gt l r => constVal? l >>= fun a => (constVal? r).map fun b => if a > b then 1 else 0
+  | .ge l r => constVal? l >>= fun a => (constVal? r).map fun b => if a ≥ b then 1 else 0
+  | .eq l r => constVal? l >>= fun a => (constVal? r).map fun b => if a = b then 1 else 0
+  | .ne l r => constVal? l >>= fun a => (constVal? r).map fun b => if a ≠ b then 1 else 0
+  | .bitAnd l r => constVal? l >>= fun a => (constVal? r).map fun b => bitAnd a b
+  | .bitXor l r => constVal? l >>= fun a => (constVal? r).map fun b => bitXor a b
+  | .bitOr l r => constVal? l >>= fun a => (constVal? r).map fun b => bitOr a b
+  | .land l r =>
+      constVal? l >>= fun a =>
+        if a = 0 then some 0 else (constVal? r).map fun b => if b ≠ 0 then 1 else 0
+  | .lor l r =>
+      constVal? l >>= fun a =>
+        if a ≠ 0 then some 1 else (constVal? r).map fun b => if b ≠ 0 then 1 else 0
+  | .comma _ r => constVal? r
   | _ => none
 
-/-- `some true` when the expression is statically negative, `some
-false` when it is statically non-negative, `none` when its sign is
-not known without evaluating (`2 ** -X`, `2 ** (-1 ** 2)`). A
-power is negative only for a negative literal base to an odd
-literal exponent; otherwise the sign chain is decided by
-`literalVal?` (`-0` is not negative, `~0` is). -/
-def staticallyNeg? : Arith → Option Bool
-  | .pow l r =>
-      match literalVal? l, literalVal? r with
-      | some a, some b => some (a < 0 && b % 2 ≠ 0)
-      | _, _ => none
-  | e => (literalVal? e).map fun n => n < 0
+/-- `some true` when the expression is constant and negative, `some
+false` when it is constant and non-negative, `none` when its value
+is not constant (`2 ** -X`) or its evaluation would error. -/
+def staticallyNeg? (e : Arith) : Option Bool :=
+  (constVal? e).map fun n => n < 0
 
 /-- `true` when the expression contains a `**` whose exponent is
-statically negative (`2 ** -1`, `2 ** -+1`, `2 ** - 1`, even
+constant and negative (`2 ** -1`, `2 ** -+1`, `2 ** (1 - 2)`, even
 inside a branch `&&`, `||` or `?:` never evaluates). Bash reports
 these at parse time, before any short-circuiting. A named exponent
 is not flagged: its value is only known when evaluated. -/
