@@ -384,4 +384,236 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
 
+/-- `List.eraseDups` keeps each element at most once. -/
+theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
+    l.eraseDups.Nodup := by
+  have hloop : ∀ (as bs : List α), bs.Nodup →
+      (List.eraseDupsBy.loop (· == ·) as bs).Nodup := by
+    intro as
+    induction as with
+    | nil =>
+      intro bs hbs
+      show bs.reverse.Nodup
+      unfold List.Nodup at *
+      rw [List.pairwise_reverse]
+      apply List.Pairwise.imp _ hbs
+      intro a b hab; exact Ne.symm hab
+    | cons a as ih =>
+      intro bs hbs
+      unfold List.eraseDupsBy.loop
+      split
+      · next h =>
+        exact ih bs hbs
+      · next h =>
+        apply ih
+        rw [List.nodup_cons]
+        refine ⟨?_, hbs⟩
+        intro ha
+        have hany : bs.any (fun x => a == x) = true :=
+          List.any_eq_true.mpr ⟨a, ha, beq_self_eq_true a⟩
+        rw [hany] at h
+        exact absurd h (by simp)
+  have hdef : l.eraseDups = List.eraseDupsBy.loop (· == ·) l [] := by rfl
+  rw [hdef]
+  exact hloop l [] List.nodup_nil
+
+theorem string_le_trans (a b c : String) (hab : a ≤ b) (hbc : b ≤ c) : a ≤ c :=
+  List.le_trans hab hbc
+
+theorem string_le_total (a b : String) : a ≤ b ∨ b ≤ a := by
+  by_cases h : b < a
+  · exact Or.inr (List.lt_asymm h)
+  · exact Or.inl h
+
+/-- Every name `prefixNames` returns carries the prefix. -/
+theorem mem_prefixNames_prefix {env : Env} {pre : String} {name : String}
+    (h : name ∈ prefixNames env pre) : pre.isPrefixOf name = true := by
+  unfold prefixNames at h
+  split at h
+  · simp at h
+  · rw [List.mem_mergeSort, List.mem_eraseDups] at h
+    rw [List.mem_filterMap] at h
+    obtain ⟨kv, hmem, hif⟩ := h
+    have h' : (if pre.isPrefixOf kv.1 then some kv.1 else none) = some name := hif
+    split at h'
+    · injection h' with hname_eq
+      rw [← hname_eq]
+      exact by assumption
+    · simp at h'
+
+/-- Every name `prefixNames` returns is a name in the environment. -/
+theorem mem_prefixNames_env {env : Env} {pre : String} {name : String}
+    (h : name ∈ prefixNames env pre) : ∃ v, (name, v) ∈ env := by
+  unfold prefixNames at h
+  split at h
+  · simp at h
+  · rw [List.mem_mergeSort, List.mem_eraseDups] at h
+    rw [List.mem_filterMap] at h
+    obtain ⟨kv, hmem, hif⟩ := h
+    have h' : (if pre.isPrefixOf kv.1 then some kv.1 else none) = some name := hif
+    split at h'
+    · injection h' with hname_eq
+      exact ⟨kv.2, hname_eq ▸ hmem⟩
+    · simp at h'
+
+/-- `prefixNames` returns each name at most once. -/
+theorem prefixNames_nodup (env : Env) (pre : String) : (prefixNames env pre).Nodup := by
+  unfold prefixNames
+  split
+  · exact List.nodup_nil
+  · exact (List.mergeSort_perm _ _).nodup_iff.mpr (eraseDups_nodup _)
+
+/-- `prefixNames` returns the names in bytewise sorted order. -/
+theorem prefixNames_sorted (env : Env) (pre : String) :
+    (prefixNames env pre).Pairwise (· ≤ ·) := by
+  unfold prefixNames
+  split
+  · exact List.Pairwise.nil
+  · have h := List.pairwise_mergeSort (le := fun a b => decide (a ≤ b))
+      (l := (env.filterMap fun kv => if pre.isPrefixOf kv.1 then some kv.1 else none).eraseDups)
+      (by intro a b c hab hbc
+          simp only [decide_eq_true_eq] at hab hbc ⊢
+          exact string_le_trans a b c hab hbc)
+      (by intro a b; simp only [decide_eq_true_eq, Bool.or_eq_true]
+          exact string_le_total a b)
+    simpa using h
+
+/-- An empty prefix matches nothing. -/
+theorem prefixNames_empty (env : Env) : prefixNames env "" = [] := by
+  simp [prefixNames]
+
+/-- No name in the environment carries the prefix, so the list is empty. -/
+theorem prefixNames_none {env : Env} {pre : String}
+    (h : ∀ kv ∈ env, pre.isPrefixOf kv.1 = false) : prefixNames env pre = [] := by
+  unfold prefixNames
+  split
+  · rfl
+  · have hfm : List.filterMap
+        (fun kv => if pre.isPrefixOf kv.1 then some kv.1 else none) env = [] := by
+      rw [List.filterMap_eq_nil_iff]
+      intro kv hkv
+      rw [h kv hkv]
+      rfl
+    rw [hfm]
+    simp
+
+/-- A digit-led stem is a bad substitution and rejects the word. -/
+theorem expandNames_digit_none (env : Env) (quoted : Bool) :
+    expandNames env "1".toUTF8 .star quoted = none := by
+  show (match String.fromUTF8? "1".toByteArray with
+    | none => none
+    | some pre => if prefixStemOk "1".toByteArray = true then
+        (match AllElements.star with
+        | .at => if quoted then
+            some (String.intercalate (namesSeparator env AllElements.at)
+              (prefixNames env pre)).toUTF8.toList
+          else none
+        | .star =>
+            some (String.intercalate (namesSeparator env AllElements.star)
+              (prefixNames env pre)).toUTF8.toList)
+      else none) = none
+  rw [fromUTF8?_toByteArray]
+  have hok : prefixStemOk "1".toByteArray = false := by
+    have hlist : ("1".toByteArray).toList = [49] := by
+      have h1 : "1" = String.ofList ['1'] := rfl
+      rw [h1, String.toByteArray_ofList, List.utf8Encode_singleton,
+        String.utf8EncodeChar_eq_singleton (by decide)]
+      have hval : ('1'.val.toUInt8 : UInt8) = 49 := by decide
+      rw [hval]
+      show (List.toByteArray [49]).toList = [49]
+      unfold ByteArray.toList
+      show ByteArray.toList.loop (List.toByteArray [49]) 0 [] = [49]
+      rw [show List.toByteArray [49] = ⟨#[49]⟩ from rfl]
+      show ByteArray.toList.loop (⟨#[49]⟩ : ByteArray) 0 [] = [49]
+      unfold ByteArray.toList.loop
+      show (if 0 < (⟨#[49]⟩ : ByteArray).size then
+          ByteArray.toList.loop (⟨#[49]⟩ : ByteArray) (0 + 1)
+            ((⟨#[49]⟩ : ByteArray).get! 0 :: []) else [].reverse) = [49]
+      rw [ite_eq_left (by decide)]
+      show ByteArray.toList.loop (⟨#[49]⟩ : ByteArray) 1 [49] = [49]
+      unfold ByteArray.toList.loop
+      show (if 1 < (⟨#[49]⟩ : ByteArray).size then
+          ByteArray.toList.loop (⟨#[49]⟩ : ByteArray) (1 + 1)
+            ((⟨#[49]⟩ : ByteArray).get! 1 :: [49]) else [49].reverse) = [49]
+      rw [ite_eq_right (by decide)]
+      rfl
+    unfold prefixStemOk
+    rw [hlist]
+    rfl
+  rw [hok]
+  rfl
+
+/-- With `IFS` unset, the `@` form joins with a space. -/
+theorem namesSeparator_at_unset {env : Env} (h : Env.lookup env "IFS" = none) :
+    namesSeparator env .at = " " := by
+  simp [namesSeparator, h]
+
+/-- With `IFS` set and empty, the quoted `@` form still joins with
+a space, unlike the `*` form. -/
+theorem namesSeparator_at_empty {env : Env} (h : Env.lookup env "IFS" = some "") :
+    namesSeparator env .at = " " := by
+  simp [namesSeparator, h]
+
+/-- An unquoted `@` form expands to one word per name, so it rejects
+the word. -/
+theorem expandNames_at_unquoted_none (env : Env) (stem : ByteArray) :
+    expandNames env stem .at false = none := by
+  unfold expandNames
+  split
+  · rfl
+  · split
+    · rfl
+    · rfl
+
+/-- With `IFS` unset, the `*` form joins with a space. -/
+theorem namesSeparator_star_unset {env : Env} (h : Env.lookup env "IFS" = none) :
+    namesSeparator env .star = " " := by
+  simp [namesSeparator, h]
+
+/-- With `IFS` set and empty, the `*` form joins with no separator. -/
+theorem namesSeparator_star_empty {env : Env} (h : Env.lookup env "IFS" = some "") :
+    namesSeparator env .star = "" := by
+  simp [namesSeparator, h]
+
+/-- With `IFS` set and nonempty, the `@` form joins with its first
+character. -/
+theorem namesSeparator_at_first {env : Env} {w : String} {c : Char} {rest : List Char}
+    (h : Env.lookup env "IFS" = some w) (hv : w.toList = c :: rest) :
+    namesSeparator env .at = String.ofList [c] := by
+  have hvne : w ≠ "" := by
+    intro hw0
+    rw [hw0] at hv
+    simp at hv
+  rw [namesSeparator, h]
+  split
+  · rename_i heq
+    injection heq
+  · rename_i heq
+    injection heq with hww
+    · exact absurd hww hvne
+  · rename_i heq
+    injection heq with hww
+    subst hww
+    rw [hv]
+
+/-- With `IFS` set and nonempty, the `*` form joins with its first character. -/
+theorem namesSeparator_star_first {env : Env} {w : String} {c : Char} {rest : List Char}
+    (h : Env.lookup env "IFS" = some w) (hv : w.toList = c :: rest) :
+    namesSeparator env .star = String.ofList [c] := by
+  have hvne : w ≠ "" := by
+    intro hw0
+    rw [hw0] at hv
+    simp at hv
+  rw [namesSeparator, h]
+  split
+  · rename_i heq
+    injection heq
+  · rename_i heq
+    injection heq with hww
+    · exact absurd hww hvne
+  · rename_i heq
+    injection heq with hww
+    subst hww
+    rw [hv]
+
 end BashLean.Semantics

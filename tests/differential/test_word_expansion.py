@@ -373,5 +373,110 @@ class WordExpansionIndirect(unittest.TestCase):
                 self.assertEqual(bash_indirect(referrer, target, expr), expected)
 
 
+# (environment assignments in order, unquoted, expression, expected or None)
+# ``unquoted`` is true only for the ``@`` cases whose Bash side is
+# probed as separate words; every other case is probed quoted, so
+# that ``*`` keeps its ``IFS`` join instead of being split again.
+# The Lean side is the ``namesWord`` / ``namesWordQuoted`` ``#guard``
+# suite in tests/Redirection.lean. Names come out bytewise sorted,
+# each once. ``IFS`` is unset unless listed. Both ``*`` and quoted
+# ``@`` join with the first character of ``IFS`` (a space when
+# unset). ``None`` expected means Bash reports a bad substitution
+# (digit-led stem) and the Lean guards assert
+# ``none``. Unquoted ``@`` expands to separate words, which have no
+# single-string expansion, so those cases pin the Bash side of the
+# word-splitting only: the expected value is the words joined with
+# newlines, and the Lean guards assert ``none`` there.
+NAMES_CASES = [
+    ([("apple", "1"), ("apple2", "2"), ("apple_pie", "3"), ("mango", "4")],
+     False, "${!a*}", "apple apple2 apple_pie"),
+    ([("apple", "1"), ("apple2", "2"), ("apple_pie", "3"), ("mango", "4")],
+     True, "${!a@}", "apple\napple2\napple_pie"),
+    ([("apple", "1"), ("apple2", "2"), ("apple_pie", "3")],
+     False, "${!apple*}", "apple apple2 apple_pie"),
+    ([("apple", "1"), ("apple2", "2"), ("apple_pie", "3")],
+     True, "${!apple2@}", "apple2"),
+    ([("apple", "1"), ("apple2", "2"), ("apple_pie", "3")],
+     False, "${!apple_*}", "apple_pie"),
+    ([("apple", "1"), ("mango", "2"), ("banana", "3")],
+     False, "${!m*}", "mango"),
+    ([("apple", "1"), ("mango", "2"), ("banana", "3")],
+     False, "${!q*}", ""),
+    ([("apple", "1"), ("mango", "2"), ("banana", "3")],
+     True, "${!q@}", ""),
+    ([], False, "${!a*}", ""),
+    ([], True, "${!a@}", ""),
+    ([("apple", "1"), ("Apricot", "2")], False, "${!a*}", "apple"),
+    ([("apple", "1"), ("Apricot", "2")], False, "${!A*}", "Apricot"),
+    ([("apple2", "1"), ("apple", "2"), ("apple_pie", "3")],
+     False, "${!a*}", "apple apple2 apple_pie"),
+    ([("apple_pie", "1"), ("apple2", "2"), ("apple", "3")],
+     False, "${!a*}", "apple apple2 apple_pie"),
+    ([("apricot", "1"), ("apple", "2"), ("mango", "3")],
+     False, "${!a*}", "apple apricot"),
+    ([("aB", "1"), ("aA", "2"), ("aa", "3"), ("a1", "4"), ("a_", "5")],
+     False, "${!a*}", "a1 aA aB a_ aa"),
+    ([("x1", "1"), ("x10", "2"), ("x2", "3"), ("x20", "4")],
+     False, "${!x*}", "x1 x10 x2 x20"),
+    ([("IFS", ":"), ("apple", "1"), ("apple2", "2"), ("apple_pie", "3")],
+     False, "${!a*}", "apple:apple2:apple_pie"),
+    ([("IFS", ": "), ("apple", "1"), ("apple2", "2")],
+     False, "${!a*}", "apple:apple2"),
+    ([("IFS", ":"), ("apple", "1"), ("apple2", "2"), ("apple_pie", "3")],
+     True, "${!a@}", "apple\napple2\napple_pie"),
+    ([("IFS", " "), ("apple", "1"), ("apple2", "2")],
+     False, "${!a*}", "apple apple2"),
+    ([("IFS", ""), ("apple", "1"), ("apple2", "2"), ("apple_pie", "3")],
+     False, "${!a*}", "appleapple2apple_pie"),
+    ([("IFS", ""), ("apple", "1"), ("apple2", "2")],
+     True, "${!a@}", "apple\napple2"),
+    ([("IFS", " :"), ("apple", "1"), ("apple2", "2")],
+     False, "${!a*}", "apple apple2"),
+    ([("apple", "1"), ("apple2", "2"), ("apple_pie", "3"), ("mango", "4")],
+     False, "${!a@}", "apple apple2 apple_pie"),
+    ([("IFS", ":"), ("apple", "1"), ("apple2", "2"), ("apple_pie", "3")],
+     False, "${!a@}", "apple:apple2:apple_pie"),
+    ([("IFS", ""), ("apple", "1"), ("apple2", "2")],
+     False, "${!a@}", "apple apple2"),
+    ([("apple2", "1"), ("apple", "2")],
+     False, "${!a@}", "apple apple2"),
+    ([("apple", "1")], False, "${!q@}", ""),
+    ([], False, "${!a@}", ""),
+    ([("apple", "1")], True, "${!1a@}", None),
+    ([("apple", "1")], True, "${!1*}", None),
+    ([("apple", "1"), ("banana", "2")], True, "${!*}", ""),
+    ([("apple", "1"), ("banana", "2")], False, "${!@}", ""),
+]
+
+
+def bash_names(assignments, unquoted, expr):
+    prefix = "".join(f"{k}={v!r}\n" for k, v in assignments)
+    if unquoted:
+        # Unquoted ``@``: one word per line.
+        script = prefix + f"printf '%s\\n' {expr}\n"
+    else:
+        # Quoted: assign, then print the single value. ``*`` joins
+        # with the first ``IFS`` character, which word splitting
+        # would undo if printed unquoted.
+        script = prefix + f"x=\"{expr}\"\nprintf '%s' \"$x\"\n"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", script],
+        capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout
+    if unquoted:
+        out = out[:-1] if out.endswith("\n") else out
+    return out
+
+
+class WordExpansionNames(unittest.TestCase):
+    def test_prefix_names_match_lean_guards(self):
+        for assignments, unquoted, expr, expected in NAMES_CASES:
+            with self.subTest(assignments=assignments, unquoted=unquoted, expr=expr):
+                self.assertEqual(bash_names(assignments, unquoted, expr), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

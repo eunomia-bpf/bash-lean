@@ -175,6 +175,86 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.replace .first [.literal "l".toUTF8] none)) == some "helo".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.replace .first [.star] (some [.literal "L".toUTF8]))) == none
+/-- A `${!stem*}` / `${!stem@}` prefix-name word. -/
+def namesWord (stem : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.names stem.toUTF8 mode)]⟩
+
+-- Prefix names: bytewise sorted, each name once; unset IFS joins `*` with a space.
+#guard staticWord? [("apple", "1"), ("apple2", "2"), ("apple_pie", "3"), ("mango", "4")]
+    (namesWord "a" .star) == some "apple apple2 apple_pie".toUTF8.toList
+#guard staticWord? [("apple", "1"), ("apple2", "2"), ("apple_pie", "3")]
+    (namesWord "apple" .star) == some "apple apple2 apple_pie".toUTF8.toList
+#guard staticWord? [("apple", "1"), ("apple2", "2"), ("apple_pie", "3")]
+    (namesWord "apple_" .star) == some "apple_pie".toUTF8.toList
+#guard staticWord? [("apple", "1"), ("mango", "2"), ("banana", "3")]
+    (namesWord "m" .star) == some "mango".toUTF8.toList
+#guard staticWord? [("apple", "1"), ("mango", "2"), ("banana", "3")]
+    (namesWord "q" .star) == some []
+#guard staticWord? [] (namesWord "a" .star) == some []
+-- Case-sensitive: `A` does not match lowercase names.
+#guard staticWord? [("apple", "1"), ("Apricot", "2")]
+    (namesWord "a" .star) == some "apple".toUTF8.toList
+#guard staticWord? [("apple", "1"), ("Apricot", "2")]
+    (namesWord "A" .star) == some "Apricot".toUTF8.toList
+-- Sorted order, not definition order.
+#guard staticWord? [("apple2", "1"), ("apple", "2"), ("apple_pie", "3")]
+    (namesWord "a" .star) == some "apple apple2 apple_pie".toUTF8.toList
+#guard staticWord? [("apple_pie", "1"), ("apple2", "2"), ("apple", "3")]
+    (namesWord "a" .star) == some "apple apple2 apple_pie".toUTF8.toList
+#guard staticWord? [("apricot", "1"), ("apple", "2"), ("mango", "3")]
+    (namesWord "a" .star) == some "apple apricot".toUTF8.toList
+#guard staticWord? [("aB", "1"), ("aA", "2"), ("aa", "3"), ("a1", "4"), ("a_", "5")]
+    (namesWord "a" .star) == some "a1 aA aB a_ aa".toUTF8.toList
+#guard staticWord? [("x1", "1"), ("x10", "2"), ("x2", "3"), ("x20", "4")]
+    (namesWord "x" .star) == some "x1 x10 x2 x20".toUTF8.toList
+-- Duplicate environment entries do not repeat a name.
+#guard staticWord? [("apple", "1"), ("apple", "2"), ("apple2", "3")]
+    (namesWord "a" .star) == some "apple apple2".toUTF8.toList
+#guard staticWord? [("apple", "1"), ("apple2", "3"), ("apple", "2")]
+    (namesWord "a" .star) == some "apple apple2".toUTF8.toList
+-- The `*` form joins with the first character of IFS; unquoted `@` splits.
+#guard staticWord? [("IFS", ":"), ("apple", "1"), ("apple2", "2"), ("apple_pie", "3")]
+    (namesWord "a" .star) == some "apple:apple2:apple_pie".toUTF8.toList
+#guard staticWord? [("IFS", ": "), ("apple", "1"), ("apple2", "2")]
+    (namesWord "a" .star) == some "apple:apple2".toUTF8.toList
+#guard staticWord? [("IFS", " "), ("apple", "1"), ("apple2", "2")]
+    (namesWord "a" .star) == some "apple apple2".toUTF8.toList
+#guard staticWord? [("IFS", ""), ("apple", "1"), ("apple2", "2"), ("apple_pie", "3")]
+    (namesWord "a" .star) == some "appleapple2apple_pie".toUTF8.toList
+#guard staticWord? [("IFS", " :"), ("apple", "1"), ("apple2", "2")]
+    (namesWord "a" .star) == some "apple apple2".toUTF8.toList
+#guard staticWord? [("apple", "1"), ("apple2", "2"), ("apple_pie", "3")]
+    (namesWord "a" .at) == none
+#guard staticWord? [("apple", "1"), ("apple2", "2"), ("apple_pie", "3")]
+    (namesWord "apple2" .at) == none
+#guard staticWord? [("apple", "1"), ("mango", "2")]
+    (namesWord "q" .at) == none
+#guard staticWord? [] (namesWord "a" .at) == none
+#guard staticWord? [("apple", "1"), ("apple2", "2")]
+    (namesWord "" .at) == none
+-- A digit-led stem is a bad substitution; an empty stem matches nothing.
+#guard staticWord? [("apple", "1")] (namesWord "1" .star) == none
+#guard staticWord? [("apple", "1"), ("banana", "2")] (namesWord "" .star) == some []
+/-- A quoted `${!stem@}` prefix-name word: one word inside double quotes. -/
+def namesWordQuoted (stem : String) : Word :=
+  ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names stem.toUTF8 .at)]]⟩
+-- Quoted `@` joins like `*`: first character of IFS, sorted.
+#guard staticWord? [("apple", "1"), ("apple2", "2"), ("apple_pie", "3"), ("mango", "4")]
+    (namesWordQuoted "a") == some "apple apple2 apple_pie".toUTF8.toList
+#guard staticWord? [("IFS", ":"), ("apple", "1"), ("apple2", "2"), ("apple_pie", "3")]
+    (namesWordQuoted "a") == some "apple:apple2:apple_pie".toUTF8.toList
+#guard staticWord? [("IFS", ""), ("apple", "1"), ("apple2", "2")]
+    (namesWordQuoted "a") == some "apple apple2".toUTF8.toList
+#guard staticWord? [("apple2", "1"), ("apple", "2")]
+    (namesWordQuoted "a") == some "apple apple2".toUTF8.toList
+#guard staticWord? [("apple", "1")] (namesWordQuoted "q") == some []
+#guard staticWord? [] (namesWordQuoted "a") == some []
+#guard staticWord? [("apple", "1")] (namesWordQuoted "1a") == none
+#guard staticWord? [("apple", "1"), ("banana", "2")] (namesWordQuoted "") == some []
+-- Array indices stay rejected: `Env` carries no array state.
+#guard staticWord? [("arr", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "arr".toUTF8 .at)]⟩ == none
+#guard staticWord? [("arr", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "arr".toUTF8 .star)]⟩ == none
+
 -- Indirect substring and case conversion stay rejected until their slices.
 #guard staticWord? [("REF", "X"), ("X", "hello")]
     (indirectWord (.substring [.literal "1".toUTF8] none)) == none
@@ -311,6 +391,21 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 #guard patExpand "cmd ${!REF}" [] == none
 #guard patExpand "cmd ${!REF#h}" [("REF", "X"), ("X", "hello")] == some "ello".toUTF8.toList
 #guard patExpand "cmd ${!REF:-dflt}" [("REF", "X")] == some "dflt".toUTF8.toList
+
+-- Parsed prefix-name forms agree with the hand-built words.
+#guard patExpand "cmd ${!a*}" [("apple", "1"), ("apple2", "2"), ("mango", "4")]
+    == some "apple apple2".toUTF8.toList
+#guard patExpand "cmd ${!a@}" [("apple", "1"), ("apple2", "2"), ("mango", "4")] == none
+#guard patExpand "cmd ${!a*}" [("IFS", ":"), ("apple", "1"), ("apple2", "2")]
+    == some "apple:apple2".toUTF8.toList
+#guard patExpand "cmd \"${!a@}\"" [("IFS", ":"), ("apple", "1"), ("apple2", "2")]
+    == some "apple:apple2".toUTF8.toList
+#guard patExpand "cmd \"${!a@}\"" [("IFS", ""), ("apple", "1"), ("apple2", "2")]
+    == some "apple apple2".toUTF8.toList
+#guard patExpand "cmd ${!a*}" [("apple2", "1"), ("apple", "2")]
+    == some "apple apple2".toUTF8.toList
+#guard patExpand "cmd ${!q*}" [("apple", "1")] == some []
+#guard patExpand "cmd ${!1a*}" [("apple", "1")] == none
 
 
 -- Pattern removal: shortest and longest literal prefix / suffix.

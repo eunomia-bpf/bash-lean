@@ -176,32 +176,69 @@ private theorem resolveTildes_eq (env : Env) (p : WordPart) (ok : quotedPartOk p
   | case5 => rfl
 
 /-- Quoting the same parameter node preserves both bytes and failure
-when the operand passes the static expander's double-quote check. -/
+when the operand passes the static expander's double-quote check and
+is not a prefix-name `@` expansion, which quotes differently. -/
 theorem hereStringBytes_quote_param (env : Env) (s t : Span)
     (xs ys : List WordPart) (e : Expansion (List WordPart))
-    (ok : quotedPartOk (.parameter e) = true) :
+    (ok : quotedPartOk (.parameter e) = true)
+    (hne : ∀ stem, e ≠ .names stem .at) :
     hereStringBytes env ⟨s, xs ++ .parameter e :: ys⟩ =
     hereStringBytes env ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩ := by
-  have quoted (p : WordPart) (h : quotedPartOk p = true) :
+  have quoted (p : WordPart) (h : quotedPartOk p = true)
+      (hnames : ∀ stem, p ≠ .parameter (.names stem .at)) :
       expandPart env (.doubleQuoted [p]) = expandPart env p := by
+    have hq : ∀ (q : WordPart), (∀ stem, q ≠ .parameter (.names stem .at)) →
+        expandPartQ env q = expandPart env q := by
+      intro q hq
+      cases q with
+      | parameter exp => cases exp with
+        | names stem mode =>
+          cases mode
+          next => exact absurd rfl (hq stem)
+          next => simp [expandPartQ, expandPart, expandNames]
+        | _ => simp [expandPartQ, expandPart]
+      | _ => simp [expandPartQ, expandPart]
     rw [expandPart, whenQuotedOk, ite_eq_left (by simp [quotedPartsOk, h]),
-      expandParts, expandParts_nil]
-    cases expandPart env p <;> simp
-  have prep (p : WordPart) (h : quotedPartOk p = true) :
+      expandPartsQ, hq p hnames]
+    cases expandPart env p <;> simp [expandPartsQ]
+  have prep (p : WordPart) (h : quotedPartOk p = true)
+      (hnames : ∀ stem, p ≠ .parameter (.names stem .at)) :
       prepareHerePart env (.doubleQuoted [p]) = .doubleQuoted [prepareHerePart env p] := by
-    simp only [prepareHerePart, quoted p h]
+    simp only [prepareHerePart, quoted p h hnames]
     cases expandPart env p <;> simp [resolveTildes]
-  have go (p : WordPart) (h : quotedPartOk p = true) (ps qs : List WordPart) :
+  have go (p : WordPart) (h : quotedPartOk p = true)
+      (hnames : ∀ stem, p ≠ .parameter (.names stem .at)) (ps qs : List WordPart) :
       expandParts env (ps ++ p :: qs) =
       expandParts env (ps ++ .doubleQuoted [p] :: qs) := by
     induction ps with
-    | nil => simp only [List.nil_append, expandParts, quoted p h]
+    | nil => simp only [List.nil_append, expandParts, quoted p h hnames]
     | cons a ps ih => simp only [List.cons_append, expandParts, ih]
+  have hneSelf : ∀ stem, (WordPartF.parameter e : WordPart) ≠
+      (WordPartF.parameter (.names stem .at) : WordPart) := fun stem hp => by
+    injection hp with heq
+    exact hne stem heq
+  have hnePrep : ∀ stem, prepareHerePart env (.parameter e) ≠
+      (WordPartF.parameter (.names stem .at) : WordPart) := by
+    intro stem hp
+    unfold prepareHerePart at hp
+    split at hp
+    · injection hp with heq
+      exact hne stem heq
+    · cases e with
+      | names stem' mode =>
+        cases mode
+        · exact absurd rfl (hne stem')
+        · simp only [resolveTildes] at hp
+          simp at hp
+      | _ =>
+        rw [resolveTildes_eq env _ ok] at hp
+        injection hp with heq
+        exact absurd heq (hne _)
   have prepared : quotedPartOk (prepareHerePart env (.parameter e)) = true := by
     unfold prepareHerePart
     split <;> simp only [resolveTildes_eq env _ ok, ok]
   simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
-    List.singleton_append, prep _ ok, go _ prepared]
+    List.singleton_append, prep _ ok hneSelf, go _ prepared hnePrep]
 
 /-- Plain scalar variables always pass the quote check. -/
 theorem hereStringBytes_quote_bare (env : Env) (s t : Span)
@@ -210,6 +247,7 @@ theorem hereStringBytes_quote_bare (env : Env) (s t : Span)
     hereStringBytes env ⟨s, xs ++ p :: ys⟩ =
     hereStringBytes env ⟨t, xs ++ .doubleQuoted [p] :: ys⟩ :=
   hereStringBytes_quote_param env s t xs ys (.bare (.variable name.toUTF8 none)) rfl
+    (fun stem hp => by cases hp)
 
 theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =

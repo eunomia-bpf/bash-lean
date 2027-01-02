@@ -388,10 +388,11 @@ theorem runRedir_hereString {w : World} {env : Env} {s : Span} {source : FdSourc
 double quotes without changing the result or final world, even on failure. -/
 theorem runRedir_hereString_quote_param (w : World) (env : Env) (source : FdSource)
     (r s r' t : Span) (xs ys : List WordPart) (e : Expansion (List WordPart))
-    (ok : quotedPartOk (.parameter e) = true) :
+    (ok : quotedPartOk (.parameter e) = true)
+    (hne : ∀ stem, e ≠ .names stem .at) :
     runRedir w env ⟨r, source, .hereString ⟨s, xs ++ .parameter e :: ys⟩⟩ =
     runRedir w env ⟨r', source, .hereString ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩⟩ := by
-  simp only [runRedir, hereStringBytes_quote_param env s t xs ys e ok]
+  simp only [runRedir, hereStringBytes_quote_param env s t xs ys e ok hne]
 
 /-- Quoting a plain scalar variable preserves the entire redirection. -/
 theorem runRedir_hereString_quote_bare (w : World) (env : Env) (source : FdSource)
@@ -400,7 +401,7 @@ theorem runRedir_hereString_quote_bare (w : World) (env : Env) (source : FdSourc
     runRedir w env ⟨r, source, .hereString ⟨s, xs ++ p :: ys⟩⟩ =
     runRedir w env ⟨r', source, .hereString ⟨t, xs ++ .doubleQuoted [p] :: ys⟩⟩ :=
   runRedir_hereString_quote_param w env source r s r' t xs ys
-    (.bare (.variable name.toUTF8 none)) rfl
+    (.bare (.variable name.toUTF8 none)) rfl (fun stem hp => by cases hp)
 
 /-- Plan and run the redirections of one command, in source order,
 stopping at the first failing redirection. -/

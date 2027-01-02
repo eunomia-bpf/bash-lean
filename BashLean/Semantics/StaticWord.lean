@@ -21,8 +21,9 @@ operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), evaluated
+slicing), prefix name lists `${!prefix*}` / `${!prefix@}` (see
+`expandNames`), and indirect expansions `${!NAME}` whose value
+names the variable to expand (see `resolveIndirect`), evaluated
 against an `Env` (the ordered `environ` list). Every other construct —
 command or process substitution, arithmetic, globs, tilde, brace
 expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}` and
@@ -159,9 +160,63 @@ def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → L
     if pat.length ≤ value.length && hasPrefix pat (value.drop (value.length - pat.length))
     then value.take (value.length - pat.length) ++ repl else value
 
+/-- Is a prefix stem usable in `${!stem*}` / `${!stem@}`? An empty
+stem matches nothing in Bash, and a stem starting with a digit is a
+bad substitution; any other stem is a literal prefix. -/
+def prefixStemOk (stem : ByteArray) : Bool :=
+  match stem.toList with
+  | [] => true
+  | b :: _ => !((48 ≤ b && b ≤ 57) || b == 45)
+
+/-- The separator Bash 5.2 joins a `${!prefix*}` or quoted
+`${!prefix@}` expansion with: the first character of `IFS` when it
+is set and nonempty, and a space when `IFS` is unset. When `IFS`
+is set and empty the `*` form joins with no separator, but the
+quoted `@` form still joins with a space. Unquoted `@` splits
+into separate words instead, so it has no separator here. -/
+def namesSeparator (env : Env) (mode : AllElements) : String :=
+  match Env.lookup env "IFS" with
+  | none => " "
+  | some "" => match mode with | .at => " " | .star => ""
+  | some v =>
+    match v.toList with
+    | c :: _ => String.ofList [c]
+    | [] => " "
+
+/-- The names of set variables beginning with `prefix`, in bytewise
+sorted order, each name once. Duplicate environment entries for a
+name do not repeat it. An empty prefix matches nothing in Bash. -/
+def prefixNames (env : Env) (pre : String) : List String :=
+  if pre.isEmpty then []
+  else ((env.filterMap fun kv => if pre.isPrefixOf kv.1 then some kv.1 else none).eraseDups).mergeSort
+    (fun a b => a ≤ b)
+
+/-- Expand `${!prefix*}` / `${!prefix@}`: the sorted names of set
+variables whose names begin with the prefix, joined as Bash joins
+them. Unquoted `${!prefix@}` expands to one word per name, which
+has no single-string expansion, so it rejects the word; quoted,
+it joins like `*`. A non-decodable or digit-led stem is a bad
+substitution and rejects the word. -/
+def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) (quoted : Bool) :
+    Option (List UInt8) :=
+  match String.fromUTF8? stem with
+  | none => none
+  | some pre => if prefixStemOk stem then
+      match mode with
+      | .at => if quoted then
+          some (String.intercalate (namesSeparator env .at)
+            (prefixNames env pre)).toUTF8.toList
+        else none
+      | .star =>
+          some (String.intercalate (namesSeparator env .star)
+            (prefixNames env pre)).toUTF8.toList
+    else none
+
 mutual
 /-- Expand one statically determined word part. Dynamic parts return
-`none`. -/
+`none`. Inside double quotes the quoted-mode pair is used, so a
+`${!prefix@}` there joins with a space instead of splitting into
+separate words. -/
 def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .literal b => some b.toList
   | .escaped b => some [b]
@@ -171,10 +226,11 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
     match decodeAnsiC spelling with
     | .ok b => some b.toList
     | .error _ => none
-  | .doubleQuoted parts => whenQuotedOk parts (expandParts env parts)
-  | .localized parts => whenQuotedOk parts (expandParts env parts)
+  | .doubleQuoted parts => whenQuotedOk parts (expandPartsQ env parts)
+  | .localized parts => whenQuotedOk parts (expandPartsQ env parts)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
+  | .parameter (.names stem mode) => expandNames env stem mode false
   | _ => none
 termination_by p => sizeOf p
 
@@ -186,6 +242,40 @@ def expandParts (env : Env) : List WordPart → Option (List UInt8)
     | none => none
     | some v =>
       match expandParts env ps with
+      | none => none
+      | some rest => some (v ++ rest)
+termination_by ps => sizeOf ps
+
+/-- Expand one part that is already inside double quotes: like
+`expandPart`, except a `${!prefix@}` joins with a space instead of
+splitting into separate words. Braced operands keep the unquoted
+expansion, so a prefix name list nested in a default operand inside
+quotes fails closed. -/
+def expandPartQ (env : Env) : WordPart → Option (List UInt8)
+  | .literal b => some b.toList
+  | .escaped b => some [b]
+  | .continuation => some []
+  | .singleQuoted b => some b.toList
+  | .ansiCQuoted spelling =>
+    match decodeAnsiC spelling with
+    | .ok b => some b.toList
+    | .error _ => none
+  | .doubleQuoted parts => whenQuotedOk parts (expandPartsQ env parts)
+  | .localized parts => whenQuotedOk parts (expandPartsQ env parts)
+  | .parameter (.bare p) => expandParam env p
+  | .parameter (.braced indirect p op) => expandBraced env indirect p op
+  | .parameter (.names stem mode) => expandNames env stem mode true
+  | _ => none
+termination_by p => sizeOf p
+
+/-- Expand a sequence of parts already inside double quotes, in order. -/
+def expandPartsQ (env : Env) : List WordPart → Option (List UInt8)
+  | [] => some []
+  | p :: ps =>
+    match expandPartQ env p with
+    | none => none
+    | some v =>
+      match expandPartsQ env ps with
       | none => none
       | some rest => some (v ++ rest)
 termination_by ps => sizeOf ps
