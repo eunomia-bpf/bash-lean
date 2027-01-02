@@ -314,6 +314,64 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=9 let \"X+1\"" == some 0
 #guard statusOf "X=9 return 5" == some 2
 #guard (runSrc "X=9 return 5").map (fun p => Env.lookup p.2.2 "X") == some none
+
+-- `unset` deletes environment names (GNU Bash 5.2). Valid names are
+-- deleted in the default mode; `-v` also reports invalid identifiers
+-- with status 1; `-f` and `-n` leave variables alone; `-v` and `-f`
+-- together report 1 without deleting anything; an unknown option
+-- cluster reports 2 without processing any name.
+#guard statusOf "unset" == some 0
+#guard statusOf "X=1; unset X" == some 0
+#guard (runSrc "X=1; unset X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1 Y=2; unset X Y").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1 Y=2; unset X Y").map (fun p => Env.lookup p.2.2 "Y") == some none
+#guard (runSrc "X=1 Y=2; unset X").map (fun p => Env.lookup p.2.2 "Y") == some (some "2")
+#guard statusOf "unset NOSUCH" == some 0
+#guard statusOf "unset 1x" == some 0
+#guard (runSrc "X=1; unset 1x X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "X=1; unset X 1x" == some 0
+#guard (runSrc "X=1; unset X 1x").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "unset -v X" == some 0
+#guard (runSrc "X=1; unset -v X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "unset -v 1x" == some 1
+#guard statusOf "unset -v \"\"" == some 1
+#guard (runSrc "X=1; unset -v 1x X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; unset -v 1x X").map (fun p => flowStatus p.1) == some 1
+#guard (runSrc "X=1; unset -v X 1x").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; unset -v X 1x").map (fun p => flowStatus p.1) == some 1
+#guard (runSrc "X=1 Y=2; unset -v X 1x Y").map (fun p => Env.lookup p.2.2 "Y") == some none
+#guard statusOf "unset -f X" == some 0
+#guard (runSrc "X=1; unset -f X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "unset -n X" == some 0
+#guard (runSrc "X=1; unset -n X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "unset -vn X" == some 0
+#guard (runSrc "X=1; unset -vn X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "unset -v -f X" == some 1
+#guard (runSrc "X=1; unset -v -f X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "unset -vf X" == some 1
+#guard (runSrc "X=1; unset -vf X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "unset -v -f" == some 1
+#guard statusOf "unset -z X" == some 2
+#guard (runSrc "X=1; unset -z X").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "unset ---" == some 2
+#guard (runSrc "X=1; unset -- X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "unset -- -v" == some 0
+#guard statusOf "unset -v -- -f" == some 1
+#guard (runSrc "X=1; unset -v -- -f").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard (runSrc "X=1; unset X -v").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "X=1; unset X -v" == some 0
+#guard (runSrc "X=1; unset -v X -n").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; unset -v X -n").map (fun p => flowStatus p.1) == some 1
+#guard (runSrc "X=1; unset -v X -f").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc "X=1; unset -v X -f").map (fun p => flowStatus p.1) == some 1
+#guard (runSrc "X=1 Y=2; unset -f X -v Y").map (fun p => Env.lookup p.2.2 "Y") == some (some "2")
+#guard statusOf "X=1 Y=2; unset -f X -v Y" == some 0
+#guard (runSrc "X=5; X=9 unset X").map (fun p => Env.lookup p.2.2 "X") == some (some "5")
+#guard (runSrc "Y=1; X=9 unset Y").map (fun p => Env.lookup p.2.2 "Y") == some none
+#guard (runSrc "X=9 unset X").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard statusOf "X=5; X=9 unset X" == some 0
+#guard statusOf "unset -v -" == some 1
+#guard statusOf "unset -" == some 0
 -- Without a command word, the assignments come before the redirections.
 #guard statusOf "X=2 < nofile" == some 1
 #guard statusOf "X=2 < nofile; [[ $X == 2 ]]" == some 0

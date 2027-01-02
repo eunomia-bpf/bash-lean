@@ -3,6 +3,7 @@ import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.Unset
 import BashLean.Semantics.FileTest
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
@@ -47,18 +48,19 @@ What is modelled:
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
+  arguments as arithmetic expressions, `return` reports `2` outside a
+  function, and `unset` deletes environment names; this layer defines
+  no functions, and the other builtins (`unmodelledBuiltins`) are
+  rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
   redirections are applied with `runRedirs` before the command runs,
-  and their descriptor changes are restored with
-  `restoreShellWorld` once the command has run, keeping the
-  filesystem effects of the opens: Bash applies redirections to a
-  copy of the descriptor table for a simple command, but a created
-  or truncated file stays created or truncated.
+  and their descriptor changes are restored with `restoreShellWorld`
+  once the command has run, keeping the filesystem effects of the
+  opens: Bash applies redirections to a copy of the descriptor
+  table for a simple command, but a created or truncated file
+  stays created or truncated.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
   changes do not leak back, while filesystem effects it makes stay
@@ -256,6 +258,13 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- continues in every case.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "unset" =>
+            -- `unset` runs in the prefix-assignment environment and
+            -- its deletions persist, but the prefix names go back
+            -- to their pre-assignment values, as in Bash.
+            let (st, envAfter) := evalUnset envRun args
+            let envFinal := restorePrefix env envAfter assignments
+            some (.normal st, (restoreShellWorld w wSetup, envFinal))
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with
@@ -700,8 +709,7 @@ def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
     match pipe with
     | .prefixOnly prefixes =>
       -- A pipeline with only prefixes behaves as if its command
-      -- succeeded: an odd number of `!` gives `1`, an even number `0`,
-      -- whatever the previous status was.
+      -- succeeded: an odd number of `!` gives `1`, an even number `0`.
       some (.normal (if prefixes.toList.countP (· == .negate) % 2 == 1 then 1 else 0), state)
     | .commands prefixes first rest =>
       if !rest.isEmpty then none
@@ -717,8 +725,7 @@ def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-- Run one `&&` / `||` chain. Each connector tests the current
 status: `&&` runs the next pipeline only when it is `0`, `||` only
-when it is not. The chain's status is the last executed pipeline's.
-Connectors are evaluated left to right. -/
+when it is not. The chain's status is the last executed pipeline's. -/
 def evalAndOr (fuel : Nat) (state : ShellState) (prev : UInt8)
     (chain : AndOr) : Option FlowResult :=
   match fuel with
@@ -730,8 +737,7 @@ def evalAndOr (fuel : Nat) (state : ShellState) (prev : UInt8)
       if flowIsExit flow then some (flow, state')
       else evalAndOrRest fuel state' (flowStatus flow) chain.rest
 
-/-- Run the remaining connectors of a chain, threading the current
-status and state. -/
+/-- Run the remaining connectors of a chain, threading status. -/
 def evalAndOrRest (fuel : Nat) (state : ShellState) (cur : UInt8)
     (rest : List (LogicOp × Pipeline)) : Option FlowResult :=
   match fuel with
@@ -752,10 +758,9 @@ def evalAndOrRest (fuel : Nat) (state : ShellState) (cur : UInt8)
           else evalAndOrRest fuel state' (flowStatus flow) more
 
 /-- Run a command list: its terminated chains in order, then the
-final chain if present. A `;` or newline separator sequences the
-chains; a background separator (`&`) rejects the list, since the
-chain would run concurrently in a subshell. The status is the last
-chain's. The empty list preserves the previous status and state. -/
+final chain if present. A background separator (`&`) rejects the
+list, since the chain would run concurrently in a subshell. The
+status is the last chain's; the empty list keeps `prev`. -/
 def evalList (fuel : Nat) (state : ShellState) (prev : UInt8)
     (body : CommandList) : Option FlowResult :=
   match fuel with
@@ -764,8 +769,7 @@ def evalList (fuel : Nat) (state : ShellState) (prev : UInt8)
     evalListChains fuel state prev body.terminated body.final
 
 /-- Run the terminated chains, then the final chain. A background
-separator rejects: the chain runs in a subshell concurrently, so its
-status is `0` and its effects race with the rest of the list. -/
+separator rejects: the chain runs concurrently, so its effects race. -/
 def evalListChains (fuel : Nat) (state : ShellState) (prev : UInt8)
     (terminated : List (AndOr × Separator)) (final : Option AndOr) :
     Option FlowResult :=
