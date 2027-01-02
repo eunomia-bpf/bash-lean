@@ -774,6 +774,12 @@ ARITH_CASES = [
     ([("x", "5")], "x[0]=9", None),
     ([("x", "5")], "x[0]+=2", None),
     ([("x", "5")], "x[1/0]", None),
+    ([("B", "9")], "0 && 2 ** (B[2 ** -1])", "0"),
+    ([("B", "9")], "2 ** (B[2 ** -1])", None),
+    ([("B", "9")], "B[2 ** -1]", None),
+    ([("B", "9")], "0 && B[2 ** -1]", "0"),
+    ([("B", "9")], "2 ** (B[0-1])", "1"),
+    ([("B", "9")], "0 && 2 ** (B[0-1])", "0"),
 ]
 
 
@@ -820,6 +826,29 @@ class WordExpansionArith(unittest.TestCase):
                     self.assertTrue(rc != 0 or _mutates(env, src), (out, rc))
                 else:
                     self.assertEqual((out, rc), (expected, 0))
+
+    def test_arith_command_reached_environment(self):
+        # An arithmetic error leaves the environment as it stood at
+        # the failure: completed comma operands persist, the failing
+        # operand never writes, and a skipped subscript index is
+        # never checked.  Each row is (initial assignments, command,
+        # expected status, expected value of B afterwards, or None
+        # when B is unset).
+        for init, src, status, b in [
+                ("B=9", "(( B=2, 1 / 0 ))", 1, "2"),
+                ("B=9", "(( B=2, 2 ** -1 ))", 1, "2"),
+                ("B=9", "(( 0 && (B=2, 2 ** -1) ))", 1, "9"),
+                ("B=9", "(( B=2, 1 / 0, C=3 ))", 1, "2"),
+                ("B=0", "(( 2 ** (B[0-1]) ))", 0, "0"),
+                ("B=0", "(( 0 && 2 ** (B[2 ** -1]) ))", 0, "0"),
+                ("B=0", "(( 2 ** (B[2 ** -1]) ))", 1, "0")]:
+            with self.subTest(src=src):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     init + "; " + src + "; rc=$?; "
+                     "printf '%s %s' \"$rc\" \"${B-unset}\""],
+                    capture_output=True, text=True)
+                self.assertEqual(proc.stdout, f"{status} {b if b is not None else 'unset'}")
 
     def test_mutating_forms_change_the_environment(self):
         for src in ("x=3", "x+=1", "x++", "++x", "x--"):
