@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.Echo
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -46,7 +47,8 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, `let` evaluates its
+  `false`, `:` and `exit` are modelled directly, `echo` writes its
+  arguments to descriptor `1` through the OS write path, `let` evaluates its
   arguments as arithmetic expressions and `return` reports `2` outside a
   function (this layer defines no functions), and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
@@ -256,6 +258,15 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- continues in every case.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "echo" =>
+            -- `echo` writes to descriptor `1` through the OS write
+            -- path, so a redirection such as `echo hi > file`
+            -- captures it; its output never touches the
+            -- environment, and the descriptor view the
+            -- redirections produced is kept.
+            match runEcho wSetup args with
+            | some (st, wAfter) => some (.normal st, (wAfter, env))
+            | none => none
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with
