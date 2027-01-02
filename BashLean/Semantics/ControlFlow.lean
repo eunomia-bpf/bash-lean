@@ -1,5 +1,6 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.Pwd
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -15,8 +16,7 @@ import BashLean.Parser.Parser
 The first executable layer above the parser: a fuel-bounded evaluator
 over `BashLean/OS` that runs a parsed `CommandList` the way Bash 5.2
 does for the fragment it models, and fails closed with `none` for
-everything outside that fragment. Nothing here is specific to a
-command name or a trace: the same functions run any parsed script.
+everything outside that fragment. Nothing here is specific to a command name or a trace: the same functions run any parsed script.
 
 State is a `World` (the `BashLean/OS` process, descriptor and
 filesystem state) plus the shell's `Env`. A result is the exit status
@@ -26,8 +26,7 @@ expansion, word splitting, arrays, subscripts, function calls and
 definitions, coproc, pipelines of more than one stage, `select`,
 `(( … ))` conditions outside arithmetic evaluation, `case` patterns
 that are not statically determined, and every other dynamic form.
-Failing closed is the point: an unmodelled construct is rejected,
-never approximated.
+Failing closed is the point: an unmodelled construct is rejected, never approximated.
 
 What is modelled:
 
@@ -40,8 +39,7 @@ What is modelled:
 * `&&` / `||` are left-associative and short-circuit on the current
   status. Each `!` negates a normal status, so an odd number of `!`
   prefixes inverts it and an even number leaves it unchanged;
-  `exit` passes through unnegated, as in Bash. `time` is
-  transparent.
+  `exit` passes through unnegated, as in Bash. `time` is transparent.
 * A simple command expands its leading assignments and its words with
   the statically determined fragment (`staticString?`). A command
   made only of assignments updates the environment and returns `0`.
@@ -49,8 +47,8 @@ What is modelled:
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
   arguments as arithmetic expressions, `return` reports `2` outside a
-  function (this layer defines no functions), `echo` writes through
-  `World.syscall (.write 1 …)`, and the other builtins
+  function (this layer defines no functions), `echo` and `pwd` write
+  through `World.syscall (.write 1 …)`, and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
@@ -80,17 +78,15 @@ What is modelled:
   left operand against the right operand compiled by the same
   `compilePatParts` (quoted parts stay literal, unquoted expansions
   are re-read as glob syntax), and the numeric comparisons
-  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
-  both operands as arithmetic with `evalArithText` (unset and
-  non-numeric values read as `0`; an arithmetic error in an operand
-  makes the comparison false, and increments and assignments inside
-  a comparison persist for later conditions). `[[ … ]]` answers file
-  tests from the OS filesystem; regexes and `-R` / `-o` options still
-  reject.
-  `((  …  ))` evaluates the
-  arithmetic fragment and reports `0` when nonzero, `1` when zero.
-  `[[ … ]]` evaluates the conditional fragment against the static
-  word expansion.
+  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate both operands
+  as arithmetic with `evalArithText` (unset and non-numeric values
+  read as `0`; an arithmetic error in an operand makes the comparison
+  false, and increments and assignments inside a comparison persist
+  for later conditions). `[[ … ]]` answers file tests from the OS
+  filesystem; regexes and `-R` / `-o` options still reject.
+  `((  …  ))` evaluates the arithmetic fragment and reports `0` when
+  nonzero, `1` when zero. `[[ … ]]` evaluates the conditional fragment
+  against the static word expansion.
 * `(( expr ))` as a command and `for (( … ))` use the same verified
   arithmetic evaluator (`evalArithText`) as `$(( … ))`.
 
@@ -251,6 +247,10 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             some (.normal st, (restoreShellWorld w wSetup, envFinal))
           | "echo" =>
             match runEcho wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
+          | "pwd" =>
+            match runPwd wSetup args with
             | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
             | none => none
           | "return" =>

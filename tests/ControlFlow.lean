@@ -303,6 +303,22 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "echo a > out || false" == some 0
 #guard statusOf "echo a > out && false" == some 1
 
+-- `pwd` writes the current directory's path through descriptor `1`,
+-- so a redirection captures it and a closed descriptor `1` reports `1`.
+-- The default world sits at the root, so the path is `/`.
+#guard statusOf "pwd" == some 1
+#guard statusOf "pwd > out" == some 0
+#guard statusOf "pwd >&-" == some 1
+#guard statusOf "pwd -P > out" == some 0
+#guard statusOf "pwd -L > out" == some 0
+#guard statusOf "pwd -- > out" == some 0
+#guard statusOf "pwd -x" == some 2
+#guard statusOf "pwd -w" == some 2
+#guard statusOf "pwd -" == some 1
+#guard statusOf "pwd extra > out" == some 0
+#guard statusOf "pwd > out || false" == some 0
+#guard statusOf "pwd > out && false" == some 1
+
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
 -- and keeps the environment reached at the failure, while a zero
