@@ -1,0 +1,241 @@
+import BashLean.Semantics.Arithmetic
+
+/-! Differential checks for verified 64-bit shell arithmetic expansion
+(`$(( ... ))`), against the values Bash 5.2 produces for the same
+expressions. Checks drive `evalArithText` / `evalArithTextString` /
+`parseNumber` / `parseArith` directly; assignment checks thread the
+`Env` so later evaluations see earlier writes. -/
+
+open BashLean.Semantics BashLean.OS
+
+namespace ArithmeticTests
+
+/-- The value of an expression evaluated in an empty environment. -/
+def value (src : String) : Option Int :=
+  (evalArithText [] src).map Prod.fst
+
+/-- The `(value, environment)` pair of an expression in an
+environment, or `none` when Bash would error. -/
+def inEnv (env : Env) (src : String) : Option (Int × Env) :=
+  evalArithText env src
+
+-- Precedence and associativity.
+#guard value "1 + 2 * 3" = some 7
+#guard value "(1 + 2) * 3" = some 9
+#guard value "10 - 4 - 3" = some 3
+#guard value "2 * 3 ** 2" = some 18
+#guard value "2 ** 3 * 4" = some 32
+#guard value "2 ** 3 ** 2" = some 512
+#guard value "-2 ** 2" = some 4
+#guard value "(-2) ** 3" = some (-8)
+#guard value "1 << 2 + 1" = some 8
+#guard value "1 + 2 << 1" = some 6
+#guard value "1 < 2 == 1" = some 1
+#guard value "1 || 0 && 0" = some 1
+#guard value "1 & 2 == 2" = some 1
+#guard value "1 ^ 2 & 3" = some 3
+#guard value "1 | 2 ^ 3" = some 1
+#guard value "5, 6, 7" = some 7
+#guard value "0 ? 1, 2 : 3" = some 3
+#guard value "1 ? 1, 2 : 3" = some 2
+#guard value "1 ? 2 : 3 ? 4 : 5" = some 2
+#guard value "0 ? 2 : 0 ? 4 : 5" = some 5
+
+-- Unary operators.
+#guard value "--5" = some 5
+#guard value "++5" = some 5
+#guard value "+-5" = some (-5)
+#guard value "~5" = some (-6)
+#guard value "~0" = some (-1)
+#guard value "!0" = some 1
+#guard value "!7" = some 0
+#guard value "- -5" = some 5
+
+-- Numeric literals: decimal, octal, hex, and base#digits.
+#guard value "010" = some 8
+#guard value "017" = some 15
+#guard value "00" = some 0
+#guard value "0x10" = some 16
+#guard value "0XaF" = some 175
+#guard value "0x" = some 0
+#guard value "16#ff" = some 255
+#guard value "2#1010" = some 10
+#guard value "10#19" = some 19
+#guard value "36#z" = some 35
+#guard value "64#10" = some 64
+#guard value "08" = none
+#guard value "08#17" = none
+#guard value "65#10" = none
+#guard value "1#1" = none
+#guard value "2#" = none
+#guard value "10#" = none
+#guard value "2#102" = none
+#guard value "1x" = none
+
+-- Wrapping into signed 64 bits.
+#guard value "9223372036854775807 + 1" = some (-9223372036854775808)
+#guard value "-9223372036854775808 - 1" = some 9223372036854775807
+#guard value "18446744073709551615" = some (-1)
+#guard value "18446744073709551616" = some 0
+#guard value "2 ** 63" = some (-9223372036854775808)
+#guard value "2 ** 64" = some 0
+#guard value "10 ** 20" = some 7766279631452241920
+#guard value "4611686018427387904 * 4" = some 0
+#guard value "-9223372036854775808 / -1" = some (-9223372036854775808)
+#guard value "-9223372036854775808 % -1" = some 0
+
+-- Truncated division and remainder; division by zero is an error.
+#guard value "-5 / 2" = some (-2)
+#guard value "-5 % 2" = some (-1)
+#guard value "5 % -2" = some 1
+#guard value "-5 % -2" = some (-1)
+#guard value "10 / 3" = some 3
+#guard value "-10 / 3" = some (-3)
+#guard value "-10 % 3" = some (-1)
+#guard value "1 / 0" = none
+#guard value "1 % 0" = none
+
+-- Shifts: count masked modulo 64, right shift arithmetic.
+#guard value "1 << 64" = some 1
+#guard value "1 << 65" = some 2
+#guard value "1 << -1" = some (-9223372036854775808)
+#guard value "8 >> -1" = some 0
+#guard value "-8 >> -1" = some (-1)
+#guard value "-8 >> 1" = some (-4)
+#guard value "-1 >> 1" = some (-1)
+#guard value "256 >> 8" = some 1
+
+-- Exponentiation.
+#guard value "0 ** 0" = some 1
+#guard value "0 ** 5" = some 0
+#guard value "2 ** 0" = some 1
+#guard value "(-1) ** 5" = some (-1)
+#guard value "2 ** -1" = none
+#guard value "5 ** -1" = none
+
+-- Bitwise and logical operators.
+#guard value "5 & 3" = some 1
+#guard value "5 | 3" = some 7
+#guard value "5 ^ 3" = some 6
+#guard value "-1 & 255" = some 255
+#guard value "1 && 2" = some 1
+#guard value "0 || 7" = some 1
+#guard value "0 && 1" = some 0
+#guard value "1 < 2" = some 1
+#guard value "2 <= 2" = some 1
+#guard value "3 == 3" = some 1
+#guard value "3 != 3" = some 0
+#guard value "3 > 2" = some 1
+#guard value "3 >= 4" = some 0
+
+-- Short-circuiting and lazy ternary branches.
+#guard value "0 && 1 / 0" = some 0
+#guard value "1 || 1 / 0" = some 1
+#guard value "0 ? 1 / 0 : 5" = some 5
+#guard value "1 ? 10 : 1 / 0" = some 10
+
+-- Variables: unset and non-numeric values are 0; text is re-parsed.
+#guard value "X" = some 0
+#guard value "X + 1" = some 1
+#guard inEnv [("A", "1+2")] "A" = some (3, [("A", "1+2")])
+#guard inEnv [("A", "1+2")] "A * 2" = some (6, [("A", "1+2")])
+#guard inEnv [("A", " 5")] "A" = some (5, [("A", " 5")])
+#guard inEnv [("A", "0x10")] "A" = some (16, [("A", "0x10")])
+#guard inEnv [("A", "010")] "A" = some (8, [("A", "010")])
+#guard inEnv [("A", "foo")] "A" = some (0, [("A", "foo")])
+#guard inEnv [("A", "08")] "A" = none
+#guard inEnv [("A", "1+")] "A" = none
+
+-- Assignments write decimal text back, threading the environment.
+#guard inEnv [] "x=1, x+=2" = some (3, [("x", "3")])
+#guard inEnv [] "a=b=4" = some (4, [("b", "4"), ("a", "4")])
+#guard inEnv [("x", "3")] "x++" = some (3, [("x", "4")])
+#guard inEnv [("x", "3")] "++x" = some (4, [("x", "4")])
+#guard inEnv [("x", "4")] "x--" = some (4, [("x", "3")])
+#guard inEnv [] "y+=3" = some (3, [("y", "3")])
+#guard inEnv [("x", "2")] "x <<= 3" = some (16, [("x", "16")])
+#guard inEnv [("x", "-8")] "x >>= 1" = some (-4, [("x", "-4")])
+#guard inEnv [("x", "10")] "x %= 3" = some (1, [("x", "1")])
+#guard inEnv [("x", "7")] "x /= 2" = some (3, [("x", "3")])
+#guard inEnv [("x", "5")] "x &= 6" = some (4, [("x", "4")])
+#guard inEnv [("x", "5")] "x |= 4" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x ^= 6" = some (3, [("x", "3")])
+#guard inEnv [("x", "1")] "x /= 0" = none
+#guard inEnv [] "x++ * 2" = some (0, [("x", "1")])
+#guard inEnv [("x", "1")] "x+++1" = some (2, [("x", "2")])
+#guard inEnv [("A", "1+2")] "A += 1" = some (4, [("A", "4")])
+#guard inEnv [("Q", "foo")] "Q++" = some (0, [("Q", "1")])
+#guard inEnv [("Q", "08")] "Q++" = none
+
+-- Ternary with assignment, and the assignment-on-non-variable error.
+#guard inEnv [] "1 ? a=2 : 3" = some (2, [("a", "2")])
+#guard inEnv [] "0 ? 1 : a=2" = none
+#guard inEnv [] "(x=5) + 1" = some (6, [("x", "5")])
+
+-- Empty expansion is 0; `()` and trailing tokens are errors.
+#guard value "" = some 0
+#guard value "   " = some 0
+#guard value "()" = none
+#guard value "1 2" = none
+#guard value "1 +" = none
+
+-- String form splices the decimal value.
+#guard evalArithTextString [] "1 + 2" = some ("3", [])
+#guard evalArithTextString [] "x=41+1" = some ("42", [("x", "42")])
+
+-- Bases above 36: uppercase letters are digits 36-61, lowercase
+-- stay 10-35, and `@`/`_` are 62/63.
+#guard evalArithText [] "62#A" = some (36, [])
+#guard evalArithText [] "62#Z" = some (61, [])
+#guard evalArithText [] "37#Z" = none
+#guard evalArithText [] "37#A" = some (36, [])
+#guard evalArithText [] "63#@" = some (62, [])
+#guard evalArithText [] "64#_" = some (63, [])
+#guard evalArithText [] "62#@" = none
+#guard evalArithText [] "62#AA" = some (2268, [])
+#guard parseNumber "64#@" = some 62
+#guard parseNumber "64#_" = some 63
+#guard parseNumber "62#A" = some 36
+
+-- A variable whose text names itself does not recurse forever.
+#guard inEnv [("self", "self")] "self" = none
+
+-- Prefix sign runs group their pairs from the right.
+#guard inEnv [("y", "-3")] "---y" = some (4, [("y", "-4")])
+#guard inEnv [("y", "5")] "---y" = some (-4, [("y", "4")])
+#guard inEnv [("y", "5")] "----y" = some (4, [("y", "4")])
+#guard inEnv [("y", "5")] "++-y" = some (-5, [("y", "5")])
+#guard inEnv [("y", "5")] "--++y" = some (6, [("y", "6")])
+
+-- Sign runs after a number split into binary and unary signs.
+#guard inEnv [] "1--1" = some (2, [])
+#guard inEnv [] "1++1" = some (2, [])
+#guard inEnv [] "1---1" = some (0, [])
+
+-- A doubled postfix before a number splits into signs.
+#guard inEnv [("x", "5")] "x+++++0x1F" = some (36, [("x", "6")])
+#guard inEnv [("x", "5")] "x++++1" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x++ ++1" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x++ ++ 1" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x++ + ++x" = some (12, [("x", "7")])
+#guard inEnv [("x", "5")] "x++++" = none
+#guard inEnv [("x", "5")] "x+++" = none
+#guard inEnv [("x", "5")] "x++ ++ x" = none
+#guard inEnv [("x", "5")] "x++++x" = none
+
+-- Exponentiation wraps and survives huge exponents.
+#guard evalArithText [] "2 ** 63" = some (-9223372036854775808, [])
+#guard evalArithText [] "3 ** 41" = some (-420491770248316829, [])
+#guard evalArithText [] "2 ** 9223372036854775807" = some (0, [])
+
+-- Direct number and parse checks.
+#guard parseNumber "0x10" = some 16
+#guard parseNumber "08" = none
+#guard parseNumber "16#ff" = some 255
+#guard parseArith "1+2" = some (.add (.lit 1) (.lit 2))
+#guard parseArith "2 ** 3 ** 2" = some (.pow (.lit 2) (.pow (.lit 3) (.lit 2)))
+#guard parseArith "x++" = some (.postInc "x")
+#guard parseArith "++x" = some (.preInc "x")
+#guard parseArith "x <<= 3" = some (.shlAssign "x" (.lit 3))
+
+end ArithmeticTests

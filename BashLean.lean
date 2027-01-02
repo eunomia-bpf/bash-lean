@@ -22,6 +22,7 @@ import BashLean.Semantics.RedirectionPreservation
 import BashLean.Semantics.RedirectionExecution
 import BashLean.Semantics.StageWire
 import BashLean.Semantics.DupPlan
+import BashLean.Semantics.Arithmetic
 
 open Lean
 
