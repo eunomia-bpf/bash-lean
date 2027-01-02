@@ -781,4 +781,13 @@ is defined only on a named variable. -/
 def staticLength? (env : Env) (w : Word) : Option Nat :=
   (staticString? env w).map String.length
 
+/-- Whether any part of the word is quoted. An unquoted word whose
+expansion is empty yields no field; a quoted word always yields
+exactly one field, possibly empty, as in Bash. -/
+def wordHasQuotedPart : Word → Bool
+  | ⟨_, parts⟩ => parts.any fun p =>
+      match p with
+      | .doubleQuoted _ | .singleQuoted _ | .ansiCQuoted _ | .localized _ => true
+      | _ => false
+
 end BashLean.Semantics
