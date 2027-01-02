@@ -54,9 +54,38 @@ close-on-exec bit. Duplication clears that bit on the target.
 of two consecutive successful pipe requests and the write end of the
 second. It identifies the resulting read-only and write-only
 descriptions, their nonblocking flags and the two empty queues.
-These statements cover descriptor setup in one process. Forking,
-closing unused ends in other processes and scheduling the pipeline
-require separate steps.
+
+Given a live caller, `wirePipes_fork_stage` allocates any number of
+pipes and constructs a fork and switch to a fresh child. From the
+same initial child state, each valid choice of stage admits a
+successful `wireStage` and an immediate exit with any status.
+The model places no limit on the number of descriptors.
+
+`wirePipes_entries` identifies the two open-file description numbers
+for each gap and preserves existing descriptor entries. For middle
+stages, `wirePipes_middle` derives the source conditions above.
+`wirePipes_queues` identifies the corresponding empty pipes. The example
+in `tests/Redirection.lean` shows that alternative wirings for adjacent
+stages select the writer and reader of the same pipe. A first or last
+stage wires only its one connected end. When the last stage moves a
+read end from 1 to 0, it leaves 1 closed. A single stage needs no moves.
+
+For other layouts, `forkStage_wire` takes the same source facts as
+`runSteps_planStageWire` in the parent. The child PID exceeds every key
+in the original process table. `runSteps_descriptorFrame` and
+`StageFork.keep_process` preserve every original process record during
+the child's copies and closes, even if a copy fails.
+
+`StageFork.exit_frame` restores the image and exact process table of
+the parent **after** pipe allocation, including all descriptor flags.
+Open-file descriptions, inodes and pipe queues are unchanged. Closing
+descriptors may change locks. The suspended image table loses any
+stale records at the parent and child PIDs. `StageFork.restore_inactive`
+gives exact restoration when each suspended PID has a process record
+and the active PID is absent from the suspended table.
+
+These results describe stage setup. They do not cover intervening
+commands, closing all unused pipe ends or scheduling a full pipeline.
 
 ## 5. Here-string delivery
 
