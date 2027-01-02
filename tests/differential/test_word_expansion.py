@@ -571,7 +571,7 @@ if __name__ == "__main__":
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
-# ${V@Q} and ${V@E}. ``None`` means V is unset. The expected values
+# ${V@Q}, ${V@K}, ${V@k} and ${V@E}. ``None`` means V is unset. The expected values
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
 # same inputs. @A and @a report the export attribute, which the Lean model
 # does not record, so only the unset cases (which expand to empty) are
@@ -608,6 +608,21 @@ TRANSFORM_CASES = [
     ("''", "Q", "''\\'''\\'''"),
     ("a'", "Q", "'a'\\'''"),
     (None, "A", ""),
+    # @K and @k quote a scalar exactly as @Q does.
+    ("abc", "K", "'abc'"),
+    ("", "K", "''"),
+    ("a b", "K", "'a b'"),
+    ("a'b", "K", "'a'\\''b'"),
+    ("a\nb", "K", "$'a\\nb'"),
+    ("a\tb", "K", "$'a\\tb'"),
+    ("'", "K", "\\'"),
+    ("", "k", "''"),
+    ("a b", "k", "'a b'"),
+    ("a'b", "k", "'a'\\''b'"),
+    ("a\nb", "k", "$'a\\nb'"),
+    ("'", "k", "\\'"),
+    (None, "K", ""),
+    (None, "k", ""),
     ("a\\tb\\nc", "E", "a\tb\nc"),
     ("a\\x41\\x4a\\101\\e[1m", "E", "aAJA\x1b[1m"),
     ("\\cz\\c?", "E", "\x1a\x7f"),

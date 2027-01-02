@@ -270,10 +270,25 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "a b")] (trWord .attributes) == none
 #guard staticWord? [] (trWord .attributes) == some []
 #guard staticWord? [("V", "é")] (trWord .attributes) == none
+-- @K and @k quote a scalar exactly as @Q does.
+#guard staticWord? [("V", "abc")] (trWord .quotedPairs) == some "'abc'".toUTF8.toList
+#guard staticWord? [("V", "")] (trWord .quotedPairs) == some "''".toUTF8.toList
+#guard staticWord? [("V", "a b")] (trWord .quotedPairs) == some "'a b'".toUTF8.toList
+#guard staticWord? [("V", "a'b")] (trWord .quotedPairs) == some "'a'\\''b'".toUTF8.toList
+#guard staticWord? [("V", "a\nb")] (trWord .quotedPairs) == some "$'a\\nb'".toUTF8.toList
+#guard staticWord? [("V", "'")] (trWord .quotedPairs) == some "\\'".toUTF8.toList
+#guard staticWord? [] (trWord .quotedPairs) == some []
+#guard staticWord? [("V", "é")] (trWord .quotedPairs) == none
+#guard staticWord? [("V", "abc")] (trWord .splitPairs) == some "'abc'".toUTF8.toList
+#guard staticWord? [("V", "")] (trWord .splitPairs) == some "''".toUTF8.toList
+#guard staticWord? [("V", "a b")] (trWord .splitPairs) == some "'a b'".toUTF8.toList
+#guard staticWord? [("V", "a'b")] (trWord .splitPairs) == some "'a'\\''b'".toUTF8.toList
+#guard staticWord? [("V", "a\nb")] (trWord .splitPairs) == some "$'a\\nb'".toUTF8.toList
+#guard staticWord? [("V", "'")] (trWord .splitPairs) == some "\\'".toUTF8.toList
+#guard staticWord? [] (trWord .splitPairs) == some []
+#guard staticWord? [("V", "é")] (trWord .splitPairs) == none
 -- Other transforms and non-variable parameters stay rejected.
 #guard staticWord? [("V", "abc")] (trWord .promptString) == none
-#guard staticWord? [("V", "abc")] (trWord .quotedPairs) == none
-#guard staticWord? [("V", "abc")] (trWord .splitPairs) == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1) (.transform .upper))]⟩ == none
 
 -- Assigning and error operators have no pure expansion.
