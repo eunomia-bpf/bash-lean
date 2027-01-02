@@ -277,14 +277,14 @@ theorem evalSimple_prefix_external
     (hExec : runExternal w envRun name [arg] = some (st, wAfter))
     (hne : name ≠ "" ∧ arg ≠ "")
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo")
     (hb : unmodelledBuiltins.contains name = false) :
     evalSimple (fuel + 2) (w, env) prev
         ⟨.assignment a,
           [.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩,
            .word ⟨⟨0, 0⟩, [.literal arg.toUTF8]⟩]⟩ =
       some (.normal st, (restoreShellWorld w wAfter, env)) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     leadingAssignments, List.filterMap, SimplePartF.redirection?,
@@ -293,7 +293,7 @@ theorem evalSimple_prefix_external
     expandPartWords, expandParts, expandPart, expandArgs, ha, hExec, hb,
     fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨hn0, ha0⟩ := hne
-  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, hm, hExec]
+  split <;> simp_all [hExec]
 /-! ## Case arm selection and status -/
 
 section
@@ -612,6 +612,103 @@ theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : S
     (he : evalArithText env src = .err env') :
     evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
   simp only [evalArithCommand, hs, he]
+
+/-! ## Arithmetic `for` header fields and the reached environment -/
+
+/-- An init or step field that evaluates keeps its reached
+environment. -/
+theorem evalArithForField_ok {env env' : Env} {word : Word} {src : String} {v : Int}
+    (hs : staticString? env word = some src)
+    (he : evalArithText env src = .ok v env') :
+    evalArithForField env (some word) = .ok env' := by
+  simp only [evalArithForField, hs, he]
+
+/-- An init or step field that errors keeps the environment
+reached at the failure. -/
+theorem evalArithForField_err {env env' : Env} {word : Word} {src : String}
+    (hs : staticString? env word = some src)
+    (he : evalArithText env src = .err env') :
+    evalArithForField env (some word) = .err env' := by
+  simp only [evalArithForField, hs, he]
+
+/-- A field outside the static fragment rejects the loop. -/
+theorem evalArithForField_rejected {env : Env} {word : Word}
+    (hs : staticString? env word = none) :
+    evalArithForField env (some word) = .rejected := by
+  simp only [evalArithForField, hs]
+
+/-- An absent field is a no-op. -/
+theorem evalArithForField_none (env : Env) :
+    evalArithForField env none = .ok env := rfl
+
+/-- A test that evaluates to a nonzero value passes, keeping its
+reached environment. -/
+theorem evalArithForTest_go {env env' : Env} {word : Word} {src : String} {v : Int}
+    (hv : v != 0)
+    (hs : staticString? env word = some src)
+    (he : evalArithText env src = .ok v env') :
+    evalArithForTest env (some word) = .go env' := by
+  simp [evalArithForTest, hs, he, hv]
+
+/-- A test that evaluates to zero stops the loop, keeping its
+reached environment. -/
+theorem evalArithForTest_stop {env env' : Env} {word : Word} {src : String}
+    (hs : staticString? env word = some src)
+    (he : evalArithText env src = .ok 0 env') :
+    evalArithForTest env (some word) = .stop env' := by
+  simp [evalArithForTest, hs, he]
+
+/-- A test that errors keeps the environment reached at the
+failure. -/
+theorem evalArithForTest_err {env env' : Env} {word : Word} {src : String}
+    (hs : staticString? env word = some src)
+    (he : evalArithText env src = .err env') :
+    evalArithForTest env (some word) = .err env' := by
+  simp only [evalArithForTest, hs, he]
+
+/-- A test outside the static fragment rejects the loop. -/
+theorem evalArithForTest_rejected {env : Env} {word : Word}
+    (hs : staticString? env word = none) :
+    evalArithForTest env (some word) = .rejected := by
+  simp only [evalArithForTest, hs]
+
+/-- An absent test always passes. -/
+theorem evalArithForTest_none (env : Env) :
+    evalArithForTest env none = .go env := rfl
+
+/-- An init error ends the loop normally with status `1` and the
+environment reached at the failure: the body never runs and the
+enclosing command list continues. -/
+theorem evalArithFor_init_err {fuel : Nat} {state : ShellState} {prev : UInt8}
+    {init test step : Option Word} {body : CommandList} {env' : Env}
+    (h : evalArithForField state.2 init = .err env') :
+    evalArithFor (fuel + 1) state prev init test step body =
+      some (.normal 1, (state.1, env')) := by
+  simp only [evalArithFor, h]
+
+/-- A test error ends the loop normally with status `1` and the
+environment reached at the failure: the body and the step never
+run. -/
+theorem evalArithForRoundLast_test_err {fuel : Nat} {state : ShellState} {prev : UInt8}
+    {test step : Option Word} {body : CommandList} {last : UInt8} {env' : Env}
+    (h : evalArithForTest state.2 test = .err env') :
+    evalArithForRoundLast (fuel + 1) state prev test step body last =
+      some (.normal 1, (state.1, env')) := by
+  simp only [evalArithForRoundLast, h]
+
+/-- A step error ends the loop normally with status `1` and the
+environment reached at the failure, retaining the body effects
+already run. -/
+theorem evalArithForRoundLast_step_err {fuel : Nat} {state : ShellState} {prev : UInt8}
+    {test step : Option Word} {body : CommandList} {last : UInt8}
+    {envTest : Env} {flow : ExitFlow} {bodyState : ShellState} {env' : Env}
+    (ht : evalArithForTest state.2 test = .go envTest)
+    (hb : evalList fuel (state.1, envTest) prev body = some (flow, bodyState))
+    (hex : flowIsExit flow = false)
+    (hs : evalArithForField bodyState.2 step = .err env') :
+    evalArithForRoundLast (fuel + 1) state prev test step body last =
+      some (.normal 1, (bodyState.1, env')) := by
+  simp [evalArithForRoundLast, ht, hb, hex, hs]
 
 /-! ## The `echo` builtin -/
 
