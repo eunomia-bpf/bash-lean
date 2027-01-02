@@ -22,6 +22,11 @@ def Env.set : Env → String → String → Env
   | (k, v') :: rest, n, v =>
     if k = n then (k, v) :: rest else (k, v') :: Env.set rest n v
 
+/-- Remove the first occurrence of a variable. -/
+def Env.remove : Env → String → Env
+  | [], _ => []
+  | (k, v) :: rest, n => if k = n then rest else (k, v) :: Env.remove rest n
+
 theorem Env.lookup_set_same (env : Env) (name val : String) :
     Env.lookup (Env.set env name val) name = some val := by
   induction env with

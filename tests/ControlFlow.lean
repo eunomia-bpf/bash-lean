@@ -235,7 +235,67 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "while false; do false; done" == some 0
 #guard statusOf "until true; do false; done" == some 0
 #guard statusOf "while true; do false; break; done" == none
-#guard runSrc "return 3" == none
+-- `return` outside a function reports `2` in Bash 5.2, whatever its
+-- argument: a plain integer, a non-integer, too many arguments, or
+-- none. Function definitions reject, so no call can receive one.
+#guard statusOf "return 3" == some 2
+#guard statusOf "return" == some 2
+#guard statusOf "return abc" == some 2
+#guard statusOf "return 1 2" == some 2
+#guard statusOf "return 258" == some 2
+#guard statusOf "false; return" == some 2
+#guard statusOf "if true; then return 3; fi" == some 2
+#guard statusOf "true && return 3 && true" == some 2
+#guard (runSrc "return 3").map (fun p => p.2.2) == some []
+
+-- `let` evaluates each argument as arithmetic, in order, threading
+-- the environment; the status is the last argument's: `0` when
+-- nonzero, `1` when zero or when an argument errors.
+#guard statusOf "let" == some 1
+#guard statusOf "let 1" == some 0
+#guard statusOf "let 0" == some 1
+#guard statusOf "let 1 0" == some 1
+#guard statusOf "let 0 1" == some 0
+#guard statusOf "let 1 2" == some 0
+#guard statusOf "let 0 0 1" == some 0
+#guard statusOf "let 1+1" == some 0
+#guard statusOf "let X=1" == some 0
+#guard (runSrc "let X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "let X=0" == some 1
+#guard (runSrc "let X=0").map (fun p => Env.lookup p.2.2 "X") == some (some "0")
+#guard (runSrc "let X=1 Y=2").map (fun p => (Env.lookup p.2.2 "X", Env.lookup p.2.2 "Y")) ==
+  some (some "1", some "2")
+#guard statusOf "let X=1 X=0 X=2" == some 0
+#guard (runSrc "let X=1 X=0 X=2").map (fun p => Env.lookup p.2.2 "X") == some (some "2")
+#guard statusOf "let X=1 X=0" == some 1
+#guard (runSrc "let X=1 X=0").map (fun p => Env.lookup p.2.2 "X") == some (some "0")
+-- A failing argument stops the rest, keeping the environment
+-- reached while reading it.
+#guard statusOf "let A=1 A+" == some 1
+#guard (runSrc "let A=1 A+").map (fun p => Env.lookup p.2.2 "A") == some (some "1")
+#guard statusOf "let A=1 A+ B=5" == some 1
+#guard (runSrc "let A=1 A+ B=5").map (fun p => Env.lookup p.2.2 "B") == some none
+#guard statusOf "let A=1 B=A+ C=3" == some 1
+#guard (runSrc "let A=1 B=A+ C=3").map (fun p => Env.lookup p.2.2 "C") == some none
+#guard statusOf "let \"X=2 ** -1\"" == some 1
+-- A prefix assignment reaches the arithmetic, and the mutations
+-- persist, except the prefix names, which go back to their
+-- pre-assignment values.
+#guard statusOf "B=2 let A=B" == some 0
+#guard (runSrc "B=2 let A=B").map (fun p => (Env.lookup p.2.2 "A", Env.lookup p.2.2 "B")) ==
+  some (some "2", none)
+#guard statusOf "B=2 let B=5" == some 0
+#guard (runSrc "B=2 let B=5").map (fun p => Env.lookup p.2.2 "B") == some none
+#guard statusOf "B=2 let B+1" == some 0
+#guard (runSrc "B=2 let B+1").map (fun p => Env.lookup p.2.2 "B") == some none
+#guard statusOf "B=9; B=2 let B=5" == some 0
+#guard (runSrc "B=9; B=2 let B=5").map (fun p => Env.lookup p.2.2 "B") == some (some "9")
+#guard (runSrc "B=9; B=2 let A=1").map (fun p => (Env.lookup p.2.2 "A", Env.lookup p.2.2 "B")) ==
+  some (some "1", some "9")
+-- An empty argument is a parse error, like in Bash.
+#guard statusOf "let \"\"" == some 1
+#guard statusOf "let X=1 2" == some 0
+
 
 -- `exit` ends the enclosing shell: following commands do not run,
 -- chains and conditions stop, `!` passes it through unnegated, and

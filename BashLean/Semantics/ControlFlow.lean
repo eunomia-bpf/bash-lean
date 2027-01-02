@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.LetBuiltin
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -195,6 +196,19 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
           | "exit" =>
             match exitStatus prev args with
             | some st => some (.exit st, (restoreShellWorld w wSetup, env))
+            | none => none
+          | "let" =>
+            -- Prefix assignments reach the arithmetic, and the
+            -- mutations persist, as in Bash; prefix names go
+            -- back to their pre-assignment values.
+            match evalLet envRun args with
+            | some (st, env') =>
+              some (.normal st, (restoreShellWorld w wSetup,
+                restorePrefix env env' (prefixNames assignments)))
+            | none => none
+          | "return" =>
+            match returnStatus args with
+            | some st => some (.normal st, (restoreShellWorld w wSetup, env))
             | none => none
           | _ =>
             if unmodelledBuiltins.contains name then none else

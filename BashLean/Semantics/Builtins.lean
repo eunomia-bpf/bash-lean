@@ -10,9 +10,9 @@ namespace BashLean.Semantics
 def unmodelledBuiltins : List String :=
   [".", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen",
     "complete", "compopt", "continue", "declare", "dirs", "disown", "echo", "enable", "eval",
-    "exec", "export", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill", "let",
+    "exec", "export", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill",
     "local", "logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray",
-    "readonly", "return", "set", "shift", "shopt", "source", "suspend", "test", "times", "trap",
+    "readonly", "set", "shift", "shopt", "source", "suspend", "test", "times", "trap",
     "type", "typeset", "ulimit", "umask", "unalias", "unset", "wait"]
 
 end BashLean.Semantics
