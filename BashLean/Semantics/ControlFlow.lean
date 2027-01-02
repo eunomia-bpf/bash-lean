@@ -49,12 +49,15 @@ What is modelled:
   search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
   redirections are applied with `runRedirs` before the command runs,
-  and are restored by discarding the world that setup produced —
-  Bash applies redirections to a copy of the descriptor table for a
-  simple command.
+  and their descriptor changes are restored with
+  `restoreShellWorld` once the command has run, keeping the
+  filesystem effects of the opens: Bash applies redirections to a
+  copy of the descriptor table for a simple command, but a created
+  or truncated file stays created or truncated.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
-  changes do not leak back. `if` / `elif` / `else`, `while` / `until`
+  changes do not leak back, while filesystem effects it makes stay
+  shared. `if` / `elif` / `else`, `while` / `until`
   and `for` iterate over their bodies with fuel; `for` iterates over
   its statically expanded words, or over the positional parameters
   when `in` is omitted (an empty list here, since no argv is modelled).
@@ -180,9 +183,10 @@ mutual
 
 /-- Expand a simple command's leading assignments and words, then run
 it. Redirections run first, in source order; the descriptor changes
-they make belong to the command alone, so the world is restored to
-the pre-command world once the command has run (an external command
-keeps the world `execve` produced). -/
+they make belong to the command alone, so the process-local view is
+restored to the pre-command world once the command has run, keeping
+the filesystem effects of the opens (an external command keeps the
+world `execve` produced). -/
 def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
     (parts : OneOrMore (SimplePart)) : Option FlowResult :=
   let ⟨w, env⟩ := state
@@ -191,7 +195,7 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
   | fuel + 1 =>
     let redirs := redirections parts.toList
     match runRedirs w env redirs with
-    | (.error _, _) => some (.normal 1, state)
+    | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
     | (.blocked, _) => none
     | (.unsupported _, _) => none
     | (.ok (), wSetup) =>
@@ -205,8 +209,9 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
       | some envRun =>
         match words with
         | [] =>
-          -- Assignment-only command: the new environment persists.
-          some (.normal 0, (wSetup, envRun))
+          -- Assignment-only command: the new environment persists,
+          -- and the opens keep their filesystem effects.
+          some (.normal 0, (restoreShellWorld w wSetup, envRun))
         | firstWord :: argWords =>
           match staticString? envRun firstWord with
           | none => none
@@ -215,16 +220,16 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             | none => none
             | some argStrings =>
               match name with
-              | "true" | ":" => some (.normal 0, state)
-              | "false" => some (.normal 1, state)
+              | "true" | ":" => some (.normal 0, (restoreShellWorld w wSetup, env))
+              | "false" => some (.normal 1, (restoreShellWorld w wSetup, env))
               | "exit" =>
                 match exitStatus prev argStrings with
-                | some st => some (.exit st, state)
+                | some st => some (.exit st, (restoreShellWorld w wSetup, env))
                 | none => none
               | "return" | "break" | "continue" => none
               | _ =>
                 match runExternal wSetup envRun name argStrings with
-                | some (st, wAfter) => some (.normal st, (wAfter, env))
+                | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
                 | none => none
 
 /-- Split a simple command's parts into its leading assignment prefix
@@ -276,22 +281,25 @@ def evalCommand (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-- Run a compound command form. Its redirections apply around the
 form in the same way as a simple command's: set up, run the form in
-the setup world, then restore the pre-command world unless the form
-is a subshell, whose fork already restores it. -/
+the setup world, then restore the pre-command process-local view,
+keeping the filesystem effects of the opens and of the body. A
+subshell's environment changes are discarded and its `exit` becomes
+an ordinary status; a subshell's child process is dropped with the
+restored process table, while its filesystem writes survive. -/
 def evalCompound (fuel : Nat) (state : ShellState) (prev : UInt8)
     (form : Compound) (redirs : List Redirection) : Option FlowResult :=
   let ⟨w, env⟩ := state
   match runRedirs w env redirs with
-    | (.error _, _) => some (.normal 1, state)
+    | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
     | (.blocked, _) => none
     | (.unsupported _, _) => none
     | (.ok (), wSetup) =>
     match evalCompoundBody fuel (wSetup, env) prev form with
     | none => none
-    | some (flow, (_, envAfter)) =>
+    | some (flow, (wAfter, envAfter)) =>
       match form with
-      | .subshell _ => some (.normal (flowStatus flow), (w, envAfter))
-      | _ => some (flow, (w, envAfter))
+      | .subshell _ => some (.normal (flowStatus flow), (restoreShellWorld w wAfter, env))
+      | _ => some (flow, (restoreShellWorld w wAfter, envAfter))
 
 /-- Run a compound form in the state its redirections produced. -/
 def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
@@ -302,14 +310,15 @@ def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
     match form with
     | .braceGroup body => evalList fuel state prev body
     | .subshell body =>
-      -- Fork the child: descriptor and file changes stay in the
-      -- child. The child's environment changes are discarded, but
-      -- the status is the child's last status.
+      -- Fork the child. The child's environment changes and its
+      -- process-local view are discarded by the caller, but the
+      -- filesystem writes it makes stay in the shared inode table,
+      -- and the status is the child's last status.
       match state.1.fork with
       | (.ok _, wChild) =>
         match evalList fuel (wChild, state.2) prev body with
         | none => none
-        | some (flow, (_, _)) => some (.normal (flowStatus flow), state)
+        | some (flow, childState) => some (.normal (flowStatus flow), childState)
       | (.error _, _) => some (.normal 1, state)
       | (.blocked, _) => none
       | (.unsupported _, _) => none
