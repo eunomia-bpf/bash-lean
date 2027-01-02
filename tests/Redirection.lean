@@ -1,4 +1,5 @@
 import BashLean.Semantics.Redirection
+import BashLean.Semantics.BraceSequences
 import BashLean.Semantics.StageWire
 
 /-! Differential and unit checks for generic word expansion and
@@ -1445,5 +1446,51 @@ def dups (src : String) (expected : Result Unit) : Test := do
   call (.write 0 [90]) (.okNat 1)
   expect (.exitTo 1 0) (.ok ())
   call (.pread 0 1 0) (.okBytes [90])
+
+
+-- Brace expansion: alternatives yield one word per alternative, in
+-- source order, and a single alternative word is a `staticWord?` result.
+#guard expandPartsList [] [.alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] []] ==
+  some ["a".toUTF8.toList, "b".toUTF8.toList]
+#guard expandPartsList [] [.alternatives [.literal "a".toUTF8] [.literal "b".toUTF8]
+    [[.literal "c".toUTF8]] ] ==
+  some ["a".toUTF8.toList, "b".toUTF8.toList, "c".toUTF8.toList]
+#guard expandPartsList [] [.alternatives [] [.literal "a".toUTF8] []] ==
+  some [[], "a".toUTF8.toList]
+#guard staticWord? [] ⟨⟨0, 0⟩, [.alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] []]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.alternatives [.literal "a".toUTF8] [.literal "a".toUTF8] []]⟩ == none
+#guard expandPartsList [] [.literal "x".toUTF8,
+    .alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] []] ==
+  some ["xa".toUTF8.toList, "xb".toUTF8.toList]
+#guard expandPartsList [] [.alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] [],
+    .alternatives [.literal "1".toUTF8] [.literal "2".toUTF8] []] ==
+  some ["a1".toUTF8.toList, "a2".toUTF8.toList, "b1".toUTF8.toList, "b2".toUTF8.toList]
+
+-- Brace expansion: integer sequences, ascending, descending, stepped,
+-- zero-padded, and negative.
+#guard intSequence? "1".toUTF8 "5".toUTF8 none == some ["1", "2", "3", "4", "5"]
+#guard intSequence? "5".toUTF8 "1".toUTF8 none == some ["5", "4", "3", "2", "1"]
+#guard intSequence? "1".toUTF8 "5".toUTF8 (some "2".toUTF8) == some ["1", "3", "5"]
+#guard intSequence? "5".toUTF8 "1".toUTF8 (some "2".toUTF8) == some ["5", "3", "1"]
+#guard intSequence? "1".toUTF8 "5".toUTF8 (some "-2".toUTF8) == some ["1", "3", "5"]
+#guard intSequence? "1".toUTF8 "5".toUTF8 (some "0".toUTF8) == some ["1", "2", "3", "4", "5"]
+#guard intSequence? "01".toUTF8 "05".toUTF8 none == some ["01", "02", "03", "04", "05"]
+#guard intSequence? "1".toUTF8 "05".toUTF8 none == some ["01", "02", "03", "04", "05"]
+#guard intSequence? "-01".toUTF8 "1".toUTF8 none == some ["-01", "000", "001"]
+#guard intSequence? "-1".toUTF8 "01".toUTF8 none == some ["-1", "00", "01"]
+#guard intSequence? "010".toUTF8 "08".toUTF8 none == some ["010", "009", "008"]
+#guard intSequence? "1".toUTF8 "4194305".toUTF8 none == none
+#guard intSequence? "9223372036854775808".toUTF8 "9223372036854775809".toUTF8 none == none
+#guard intSequence? "1".toUTF8 "x".toUTF8 none == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.sequence "1".toUTF8 "1".toUTF8 none]⟩ == some "1".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.sequence "1".toUTF8 "3".toUTF8 none]⟩ == none
+
+-- Brace expansion: letter sequences, both directions, with steps.
+#guard letterSequence? "a".toUTF8 "e".toUTF8 none == some ["a", "b", "c", "d", "e"]
+#guard letterSequence? "e".toUTF8 "a".toUTF8 none == some ["e", "d", "c", "b", "a"]
+#guard letterSequence? "a".toUTF8 "e".toUTF8 (some "2".toUTF8) == some ["a", "c", "e"]
+#guard letterSequence? "e".toUTF8 "a".toUTF8 (some "-2".toUTF8) == some ["e", "c", "a"]
+#guard letterSequence? "a".toUTF8 "1".toUTF8 none == none
+#guard letterSequence? "aa".toUTF8 "ab".toUTF8 none == none
 
 end RedirectionTests

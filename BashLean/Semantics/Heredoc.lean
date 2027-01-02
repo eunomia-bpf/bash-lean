@@ -118,13 +118,71 @@ theorem hereBodyBytes_glob_none (env : Env) :
       none := by
   simp [hereBodyBytes, whenQuotedOk, expandParts, expandPart]
 
-/-- The ordinary static expansion, when available, is sufficient.
-In particular there is no extra premise about unquoted parameters. -/
+/-- A top-level brace part: alternatives or a sequence. -/
+def isBracePart : WordPart → Bool
+  | .alternatives _ _ _ => true
+  | .sequence _ _ _ => true
+  | _ => false
+
+/-- A non-brace part expands as a singleton list exactly when its
+single-value expansion succeeds. -/
+theorem expandPartList_eq_of_not_brace {env : Env} {p : WordPart}
+    (hb : isBracePart p = false) :
+    expandPartList env p = (expandPart env p).map fun x => [x] := by
+  cases p with
+  | alternatives _ _ _ => simp [isBracePart] at hb
+  | sequence _ _ _ => simp [isBracePart] at hb
+  | literal => simp [expandPartList, expandPart]
+  | escaped => simp [expandPartList, expandPart]
+  | continuation => simp [expandPartList, expandPart]
+  | singleQuoted => simp [expandPartList, expandPart]
+  | ansiCQuoted s =>
+    cases h : Parser.decodeAnsiC s with
+    | ok b => simp [expandPartList, expandPart, h]
+    | error _ => simp [expandPartList, expandPart, h]
+  | doubleQuoted x =>
+    cases h : expandPart env (.doubleQuoted x) <;> simp [expandPartList, h]
+  | localized x =>
+    cases h : expandPart env (.localized x) <;> simp [expandPartList, h]
+  | parameter x =>
+    cases h : expandPart env (.parameter x) <;> simp [expandPartList, h]
+  | arithmetic => simp [expandPart, expandPartList]
+  | command => simp [expandPart, expandPartList]
+  | process => simp [expandPart, expandPartList]
+  | tilde => simp [expandPart, expandPartList]
+  | star => simp [expandPart, expandPartList]
+  | question => simp [expandPart, expandPartList]
+  | bracket => simp [expandPart, expandPartList]
+  | extglob => simp [expandPart, expandPartList]
+  | unclosedExtglob => simp [expandPart, expandPartList]
+
+/-- A brace-free list expands as a singleton list exactly when its
+single-value expansion succeeds. -/
+theorem expandPartsList_eq_of_not_brace {env : Env} {ps : List WordPart}
+    (hb : ∀ p ∈ ps, isBracePart p = false) :
+    expandPartsList env ps = (expandParts env ps).map fun x => [x] := by
+  induction ps with
+  | nil => simp [expandPartsList, expandParts]
+  | cons p ps ih =>
+    have hbp : isBracePart p = false := hb p (by simp)
+    have hbs : ∀ q ∈ ps, isBracePart q = false := fun q hq => hb q (by simp [hq])
+    rw [expandPartsList, expandParts, expandPartList_eq_of_not_brace hbp, ih hbs]
+    cases expandPart env p <;> cases expandParts env ps <;> simp
+
+/-- The ordinary static expansion, when available, is sufficient for a
+brace-free word. In particular there is no extra premise about
+unquoted parameters. -/
 theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
-    (h : staticWord? env w = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
+    (h : staticWord? env w = some bs) (hb : ∀ p ∈ w.parts, isBracePart p = false) :
+    hereStringBytes env w = some (bs ++ [10]) := by
+  have hparts : expandParts env w.parts = some bs := by
+    rw [staticWord?, expandPartsList_eq_of_not_brace hb] at h
+    cases h' : expandParts env w.parts with
+    | none => simp [h'] at h
+    | some v => simp only [h'] at h; simp only [Option.map_some] at h; rw [h]
   suffices ∀ ps : List WordPart, ∀ v, expandParts env ps = some v →
       expandParts env (ps.flatMap (hereStringPart env)) = some v by
-    rw [hereStringBytes, this w.parts bs h, Option.map_some]
+    rw [hereStringBytes, this w.parts bs hparts, Option.map_some]
   intro ps
   induction ps with
   | nil => exact fun _ h => h
@@ -214,7 +272,7 @@ theorem hereStringBytes_quote_bare (env : Env) (s t : Span)
 theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =
       some (s.toUTF8.toList ++ [10]) := by
-  apply hereStringBytes_of_static
+  apply hereStringBytes_of_static _ (by simp [isBracePart])
   exact staticWord?_literal env s.toUTF8
 
 /-- An unquoted scalar contributes its entire value. A missing variable
@@ -222,12 +280,12 @@ contributes no bytes, so the final newline is still present. -/
 theorem hereStringBytes_bare (env : Env) (name : String) (s : Span) :
     hereStringBytes env ⟨s, [.parameter (.bare (.variable name.toUTF8 none))]⟩ =
       some (((Env.lookup env name).getD "").toUTF8.toList ++ [10]) := by
-  apply hereStringBytes_of_static
+  apply hereStringBytes_of_static _ (by simp [isBracePart])
   have decode : String.fromUTF8? name.toByteArray = some name := by
     rw [String.fromUTF8?, dite_eq_left name.isValidUTF8]
     rfl
   cases h : Env.lookup env name <;>
-    simp [staticWord?, expandParts, expandPart, expandParam, decode, h]
+    simp [staticWord?, expandPartsList, expandPartList, expandPart, expandParam, decode, h]
 
 theorem hereStringBytes_quotedParam (val : String) :
     hereStringBytes [("X", val)]

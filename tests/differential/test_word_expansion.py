@@ -560,3 +560,53 @@ class WordExpansionTransforms(unittest.TestCase):
         self.assertEqual(bash_transform("é", "Q", locale="C"),
                          "$'\\303\\251'")
         self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")
+
+
+# (brace word, expected words) -- one word per line, in expansion order.
+# The Lean side of this table is the brace ``#guard`` suite in
+# tests/Redirection.lean (``intSequence?``, ``letterSequence?``,
+# ``expandPartsList``). The word is passed through ``eval "set -- $w"``
+# so brace expansion runs exactly as it does in a command line.
+BRACE_CASES = [
+    ("{1..5}", ["1", "2", "3", "4", "5"]),
+    ("{5..1}", ["5", "4", "3", "2", "1"]),
+    ("{1..5..2}", ["1", "3", "5"]),
+    ("{5..1..2}", ["5", "3", "1"]),
+    ("{1..5..-2}", ["1", "3", "5"]),
+    ("{1..5..0}", ["1", "2", "3", "4", "5"]),
+    ("{a..e}", ["a", "b", "c", "d", "e"]),
+    ("{e..a}", ["e", "d", "c", "b", "a"]),
+    ("{a..e..2}", ["a", "c", "e"]),
+    ("{e..a..-2}", ["e", "c", "a"]),
+    ("{01..05}", ["01", "02", "03", "04", "05"]),
+    ("{1..05}", ["01", "02", "03", "04", "05"]),
+    ("{01..5}", ["01", "02", "03", "04", "05"]),
+    ("{-01..1}", ["-01", "000", "001"]),
+    ("{-1..01}", ["-1", "00", "01"]),
+    ("{010..08}", ["010", "009", "008"]),
+    ("{1..3}", ["1", "2", "3"]),
+    ("{a..c}", ["a", "b", "c"]),
+    ("{c..a}", ["c", "b", "a"]),
+    ("{a,,b}", ["a", "", "b"]),
+    ("{,a}", ["", "a"]),
+    ("{a,}", ["a", ""]),
+    ("{,}", [""]),
+    ("x{a,,b}", ["xa", "x", "xb"]),
+    ("{a,b,c}", ["a", "b", "c"]),
+    ("{a,b}{1,2}", ["a1", "a2", "b1", "b2"]),
+]
+
+
+def bash_brace(word):
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         f"eval 'set -- {word}'\nfor w in \"$@\"; do printf '%s\\n' \"$w\"; done\n"],
+        capture_output=True, text=True, check=True)
+    return proc.stdout.splitlines()
+
+
+class WordExpansionBraces(unittest.TestCase):
+    def test_braces_match_lean_guards(self):
+        for word, expected in BRACE_CASES:
+            with self.subTest(word=word):
+                self.assertEqual(bash_brace(word), expected)
