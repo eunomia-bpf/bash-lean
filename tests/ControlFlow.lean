@@ -269,9 +269,19 @@ def parsedButUnsupported (src : String) : Bool :=
 -- Assignments persist; prefix assignments do not.
 #guard (runSrc "X=1").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "X=1; X=2").map (fun p => p.2.2) == some [("X", "2")]
-#guard (runSrc "X=new echo $X").map (fun p => flowStatus p.1) == some 127
-#guard (runSrc "X=new echo").map (fun p => flowStatus p.1) == some 127
-#guard (runSrc "X=new echo $X").map (fun p => p.2.2) == some []
+#guard (runSrc "X=new nosuchcmd $X").map (fun p => flowStatus p.1) == some 127
+#guard (runSrc "X=new nosuchcmd").map (fun p => flowStatus p.1) == some 127
+#guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
+-- A builtin that is not modelled rejects: 127 would select a wrong branch.
+#guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
+#guard statusOf "echo a || false" == none
+#guard statusOf "X=new echo $X" == none
+#guard unmodelledBuiltins.all fun name => statusOf name == none
+-- Without a command word, the assignments come before the redirections.
+#guard statusOf "X=2 < nofile" == some 1
+#guard statusOf "X=2 < nofile; [[ $X == 2 ]]" == some 0
+#guard statusOf "X=f; X=g > \"$X\"; : < g" == some 0
+#guard statusOf "X=f; X=g : > \"$X\"; : < f" == some 0
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []

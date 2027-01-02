@@ -14,8 +14,10 @@ the evaluator must reject it, which the Lean ``#guard`` itself pins;
 this test only asserts such scripts exist and that Bash does *not*
 reject them, so the ``none`` is a modelling limit, not a Bash error.
 """
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -63,6 +65,13 @@ def bash_status(script: str) -> int:
 
 
 class ControlFlowDifferential(unittest.TestCase):
+    def setUp(self):
+        # Some guards create files.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory.name)
+
     def test_status_guards_match_bash(self):
         text = LEAN_GUARDS.read_text(encoding="utf-8")
         cases = [(unescape(m.group(1)), int(m.group(2))) for m in SOME_RE.finditer(text)]
