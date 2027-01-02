@@ -7,7 +7,7 @@ open BashLean.Syntax BashLean.Parser BashLean.OS
 
 Proofs for the statically determined word-expansion fragment in
 `BashLean.Semantics.StaticWord`: defaulting, literal pattern removal
-and replacement, and indirect expansions.
+and replacement, tilde prefixes, and indirect expansions.
 -/
 
 namespace BashLean.Semantics
@@ -482,22 +482,6 @@ theorem matchingNames_nodup (env : Env) (stem : String) :
     (matchingNames env stem).Nodup :=
   dedupNames_nodup _
 
-/-- An unset `IFS` joins `${!prefix*}` with a space. -/
-theorem starSeparator_unset (env : Env) (h : Env.lookup env "IFS" = none) :
-    starSeparator env = [32] := by
-  simp [starSeparator, h]
-
-/-- An empty `IFS` joins `${!prefix*}` with no separator. -/
-theorem starSeparator_empty (env : Env) (h : Env.lookup env "IFS" = some "") :
-    starSeparator env = [] := by
-  simp [starSeparator, h]
-
-/-- A nonempty `IFS` joins `${!prefix*}` with its first character. -/
-theorem starSeparator_first (env : Env) (v : String) (c : Char) (cs : List Char)
-    (h : Env.lookup env "IFS" = some v) (hv : v.toList = c :: cs) (hne : v ≠ "") :
-    starSeparator env = [c.toNat.toUInt8] := by
-  simp [starSeparator, h, hv, hne]
-
 /-- A valid nonempty stem expands `@` as the space-joined prefix list. -/
 theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
     (hname : isVarName stem = true) :
@@ -510,7 +494,7 @@ theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
     cases he : stem.isEmpty with
     | false => rfl
     | true => exact absurd (String.isEmpty_iff.mp he) hne
-  simp [hempty, hname]
+  simp [hempty, hname, allElementsSeparator]
 
 /-- The empty stem matches nothing and rejects, as in Bash. -/
 theorem expandNames_empty_stem (env : Env) :
@@ -705,5 +689,110 @@ theorem decodeEscapes_literal_and_nul :
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
   · have h1 : digitValueOf.go 8 3 [48, 98] 0 = 0 := by decide
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+
+/-- An empty `ByteArray` is `ByteArray.empty`. -/
+private theorem byteArray_eq_empty_of_isEmpty {b : ByteArray}
+    (h : b.isEmpty = true) : b = ByteArray.empty := by
+  have hs : b.size = 0 := by
+    unfold ByteArray.isEmpty at h
+    exact (beq_iff_eq (α := Nat)).mp h
+  cases b with
+  | mk arr =>
+    rw [show arr = #[] from Array.eq_empty_of_size_eq_zero hs]
+    rfl
+
+/-- A `ByteArray` that compares equal is equal. -/
+private theorem byteArray_eq_of_beq {a b : ByteArray} (h : (a == b) = true) :
+    a = b := by
+  cases a with
+  | mk x =>
+    cases b with
+    | mk y =>
+      rw [show x = y from (beq_iff_eq (α := Array UInt8)).mp h]
+
+/-- `~` expands to the value of `HOME`. -/
+theorem expandTilde_home {env : Env} {home : String}
+    (h : Env.lookup env "HOME" = some home) :
+    expandTilde env ByteArray.empty = some home.toUTF8.toList := by
+  unfold expandTilde
+  rw [show ByteArray.empty.isEmpty = true from rfl, h]
+  rfl
+
+/-- `~` rejects when `HOME` is unset, instead of consulting a user
+database. -/
+theorem expandTilde_home_unset {env : Env} (h : Env.lookup env "HOME" = none) :
+    expandTilde env ByteArray.empty = none := by
+  unfold expandTilde
+  rw [show ByteArray.empty.isEmpty = true from rfl, h]
+  rfl
+
+/-- `~+` expands to the value of `PWD`. -/
+theorem expandTilde_pwd {env : Env} {pwd : String}
+    (h : Env.lookup env "PWD" = some pwd) :
+    expandTilde env "+".toUTF8 = some pwd.toUTF8.toList := by
+  unfold expandTilde
+  rw [show ("+".toUTF8).isEmpty = false from rfl,
+    show ("+".toUTF8 == "+".toUTF8) = true from rfl, h]
+  rfl
+
+/-- `~+` falls back to the literal `~+` when `PWD` is unset. -/
+theorem expandTilde_pwd_unset {env : Env} (h : Env.lookup env "PWD" = none) :
+    expandTilde env "+".toUTF8 = some "~+".toUTF8.toList := by
+  unfold expandTilde
+  rw [show ("+".toUTF8).isEmpty = false from rfl,
+    show ("+".toUTF8 == "+".toUTF8) = true from rfl, h]
+  rfl
+
+/-- `~-` expands to the value of `OLDPWD`. -/
+theorem expandTilde_oldpwd {env : Env} {old : String}
+    (h : Env.lookup env "OLDPWD" = some old) :
+    expandTilde env "-".toUTF8 = some old.toUTF8.toList := by
+  unfold expandTilde
+  rw [show ("-".toUTF8).isEmpty = false from rfl,
+    show ("-".toUTF8 == "+".toUTF8) = false from rfl,
+    show ("-".toUTF8 == "-".toUTF8) = true from rfl, h]
+  rfl
+
+/-- `~-` falls back to the literal `~-` when `OLDPWD` is unset. -/
+theorem expandTilde_oldpwd_unset {env : Env} (h : Env.lookup env "OLDPWD" = none) :
+    expandTilde env "-".toUTF8 = some "~-".toUTF8.toList := by
+  unfold expandTilde
+  rw [show ("-".toUTF8).isEmpty = false from rfl,
+    show ("-".toUTF8 == "+".toUTF8) = false from rfl,
+    show ("-".toUTF8 == "-".toUTF8) = true from rfl, h]
+  rfl
+
+/-- A named tilde prefix needs a user database, so it rejects. -/
+theorem expandTilde_named (env : Env) (stem : ByteArray)
+    (h : stem ≠ ByteArray.empty ∧ stem ≠ "+".toUTF8 ∧ stem ≠ "-".toUTF8) :
+    expandTilde env stem = none := by
+    unfold expandTilde
+    by_cases hstem : stem = ByteArray.empty
+    · subst hstem
+      exfalso; exact h.1 rfl
+    · have hne : stem.isEmpty = false := by
+        cases hE : stem.isEmpty with
+        | true => exact absurd (byteArray_eq_empty_of_isEmpty hE) hstem
+        | false => rfl
+      rw [hne]
+      have hplus : (stem == "+".toUTF8) = false := by
+        cases hq : (stem == "+".toUTF8) with
+        | true => exact absurd (byteArray_eq_of_beq hq) h.2.1
+        | false => rfl
+      have hminus : (stem == "-".toUTF8) = false := by
+        cases hq : (stem == "-".toUTF8) with
+        | true => exact absurd (byteArray_eq_of_beq hq) h.2.2
+        | false => rfl
+      rw [hplus, hminus]
+      rfl
+
+/-- A tilde prefix expands inside a word, followed by literal text. -/
+theorem staticWord?_tilde_home {env : Env} {home : String} {tail : ByteArray}
+    (h : Env.lookup env "HOME" = some home) :
+    staticWord? env ⟨⟨0, 0⟩, [.tilde ByteArray.empty, .literal tail]⟩ =
+      some (home.toUTF8.toList ++ tail.toList) := by
+  rw [staticWord?_cons (p := .tilde ByteArray.empty) (rest := [.literal tail])
+    (v := home.toUTF8.toList) (r := tail.toList)
+    (by simp [expandPart, expandTilde_home h]) (by simp [expandParts, expandPart])]
 
 end BashLean.Semantics

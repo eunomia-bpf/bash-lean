@@ -55,6 +55,24 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
+
+-- Tilde prefixes: `~` from HOME, `~+` from PWD, `~-` from OLDPWD.
+-- Unset HOME rejects (user-database fallback is not modelled); unset
+-- PWD/OLDPWD fall back to the literal `~+`/`~-` (the pre-`cd` state);
+-- named stems reject.
+#guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.tilde ByteArray.empty, .literal "/x".toUTF8]⟩
+    == some "/work/x".toUTF8.toList
+#guard staticWord? [("HOME", "")] ⟨⟨0, 0⟩, [.tilde ByteArray.empty]⟩ == some []
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde ByteArray.empty]⟩ == none
+#guard staticWord? [("PWD", "/p")] ⟨⟨0, 0⟩, [.tilde "+".toUTF8, .literal "/y".toUTF8]⟩
+    == some "/p/y".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde "+".toUTF8]⟩ == some "~+".toUTF8.toList
+#guard staticWord? [("OLDPWD", "/o")] ⟨⟨0, 0⟩, [.tilde "-".toUTF8]⟩ == some "/o".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde "-".toUTF8]⟩ == some "~-".toUTF8.toList
+#guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.tilde "root".toUTF8]⟩ == none
+#guard staticWord? [("HOME", "/work"), ("PWD", "/p"), ("OLDPWD", "/o")]
+    ⟨⟨0, 0⟩, [.tilde ByteArray.empty, .literal ":".toUTF8, .tilde "+".toUTF8,
+      .literal ":".toUTF8, .tilde "-".toUTF8]⟩ == some "/work:/p:/o".toUTF8.toList
 /-- A `${V…operand}` defaulting word. -/
 def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
@@ -491,12 +509,59 @@ def namesWord (stem : String) (mode : AllElements) : Word :=
     == some "FOOFOO_BAR".toUTF8.toList
 #guard staticWord? [("IFS", " x"), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .star)
     == some "FOO FOO_BAR".toUTF8.toList
--- Empty or non-name stems are bad substitutions; `indices` stays rejected.
+-- Empty or non-name stems are bad substitutions.
 #guard staticWord? [("FOO", "1")] (namesWord "" .at) == none
 #guard staticWord? [("FOO", "1")] (namesWord "" .star) == none
 #guard staticWord? [("FOO", "1")] (namesWord "1F" .at) == none
-#guard staticWord? [("FOO", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "FOO".toUTF8 .at)]⟩ == none
-#guard staticWord? [("FOO", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "FOO".toUTF8 .star)]⟩ == none
+
+/-- A scalar all-elements word: `${NAME[@]}` / `${NAME[*]}`. -/
+def allElementsWord (name : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.bare (.variable name.toUTF8 (some (.all mode))))]⟩
+
+/-- A scalar all-elements length word: `${#NAME[@]}` / `${#NAME[*]}`. -/
+def allElementsLengthWord (name : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable name.toUTF8 (some (.all mode))) .length)]⟩
+
+/-- A scalar all-elements indices word: `${!NAME[@]}` / `${!NAME[*]}`. -/
+def allElementsIndicesWord (name : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.indices name.toUTF8 mode)]⟩
+
+-- A set scalar is a one-element array: the value for `@`/`*`, length 1,
+-- and the single index `0`. A set-but-empty scalar is still one element.
+#guard staticWord? [("X", "hello")] (allElementsWord "X" .at) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (allElementsWord "X" .star) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "héllo")] (allElementsWord "X" .at) == some "héllo".toUTF8.toList
+#guard staticWord? [("X", "")] (allElementsWord "X" .at) == some []
+#guard staticWord? [] (allElementsWord "X" .at) == some []
+#guard staticWord? [] (allElementsWord "X" .star) == some []
+#guard staticWord? [("X", "hello")] (allElementsLengthWord "X" .at) == some "1".toUTF8.toList
+#guard staticWord? [("X", "hello")] (allElementsLengthWord "X" .star) == some "1".toUTF8.toList
+#guard staticWord? [("X", "")] (allElementsLengthWord "X" .at) == some "1".toUTF8.toList
+#guard staticWord? [] (allElementsLengthWord "X" .at) == some "0".toUTF8.toList
+#guard staticWord? [] (allElementsLengthWord "X" .star) == some "0".toUTF8.toList
+#guard staticWord? [("X", "hello")] (allElementsIndicesWord "X" .at) == some "0".toUTF8.toList
+#guard staticWord? [("X", "hello")] (allElementsIndicesWord "X" .star) == some "0".toUTF8.toList
+#guard staticWord? [("X", "")] (allElementsIndicesWord "X" .star) == some "0".toUTF8.toList
+#guard staticWord? [] (allElementsIndicesWord "X" .at) == some []
+#guard staticWord? [] (allElementsIndicesWord "X" .star) == some []
+-- A single index joins with nothing under `*` even with a nonempty IFS.
+#guard staticWord? [("IFS", ":"), ("X", "hello")] (allElementsIndicesWord "X" .star)
+    == some "0".toUTF8.toList
+-- Parsed all-elements forms agree with the hand-built words.
+#guard patExpand "cmd ${X[@]}" [("X", "hello")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X[*]}" [("X", "hello")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X[@]}" [] == some []
+#guard patExpand "cmd ${#X[@]}" [("X", "héllo")] == some "1".toUTF8.toList
+#guard patExpand "cmd ${#X[*]}" [("X", "hello")] == some "1".toUTF8.toList
+#guard patExpand "cmd ${#X[@]}" [] == some "0".toUTF8.toList
+#guard patExpand "cmd ${#X[*]}" [] == some "0".toUTF8.toList
+#guard patExpand "cmd ${!X[@]}" [("X", "hello")] == some "0".toUTF8.toList
+#guard patExpand "cmd ${!X[*]}" [("X", "hello")] == some "0".toUTF8.toList
+#guard patExpand "cmd ${!X[@]}" [] == some []
+#guard patExpand "cmd ${!X[*]}" [] == some []
+#guard patExpand "cmd ${!1X[@]}" [("X", "hello")] == none
+#guard patExpand "cmd ${X[0]}" [("X", "hello")] == none
+#guard patExpand "cmd ${X[-1]}" [("X", "hello")] == none
 -- Parsed prefix name lists agree with the hand-built words.
 #guard patExpand "cmd ${!F@}" [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3")] ==
     some "FOO FOO_BAR".toUTF8.toList

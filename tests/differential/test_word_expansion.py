@@ -11,6 +11,7 @@ the environment or aborts, and the Lean guards assert ``none`` there.
 """
 import os
 import subprocess
+import tempfile
 import unittest
 
 
@@ -471,6 +472,52 @@ if __name__ == "__main__":
     unittest.main()
 
 
+# (value of X, expression, expected expansion) for the scalar
+# all-elements fragment ${X[@]}, ${X[*]}, ${#X[@]}, ${#X[*]}, ${!X[@]}
+# and ${!X[*]}. ``None`` means X is unset. The expected values are the
+# ones the ``allElementsWord`` / ``allElementsLengthWord`` /
+# ``allElementsIndicesWord`` guards in tests/Redirection.lean assert
+# for the same inputs. A set scalar is a one-element array (including
+# when set to the empty string), and an unset scalar is an empty array.
+# Indexed subscripts such as ${X[0]} are not part of the fragment.
+ALL_ELEMENTS_CASES = [
+    ("hello", "${X[@]}", "hello"),
+    ("hello", "${X[*]}", "hello"),
+    ("héllo", "${X[@]}", "héllo"),
+    ("", "${X[@]}", ""),
+    (None, "${X[@]}", ""),
+    (None, "${X[*]}", ""),
+    ("hello", "${#X[@]}", "1"),
+    ("hello", "${#X[*]}", "1"),
+    ("héllo", "${#X[@]}", "1"),
+    ("", "${#X[@]}", "1"),
+    (None, "${#X[@]}", "0"),
+    (None, "${#X[*]}", "0"),
+    ("hello", "${!X[@]}", "0"),
+    ("hello", "${!X[*]}", "0"),
+    ("", "${!X[*]}", "0"),
+    (None, "${!X[@]}", ""),
+    (None, "${!X[*]}", ""),
+]
+
+
+def bash_all_elements(value, expr):
+    prefix = "unset X\n" if value is None else f"X={value!r}\n"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k != "X"})
+    return proc.stdout
+
+
+class WordExpansionAllElements(unittest.TestCase):
+    def test_all_elements_match_lean_guards(self):
+        for value, expr, expected in ALL_ELEMENTS_CASES:
+            with self.subTest(value=value, expr=expr):
+                self.assertEqual(bash_all_elements(value, expr), expected)
+
+
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
 # ${V@Q}, ${V@A} and ${V@E}. ``None`` means V is unset. The expected values
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
@@ -542,6 +589,66 @@ def bash_transform(value, transform, locale="C.UTF-8"):
          prefix + 'printf \'%s\' "${V@' + transform + '}"\n'],
         capture_output=True, text=True, check=True, env=env)
     return proc.stdout
+
+
+# (environment values in order, expression, expected expansion).
+# The Lean side of this table is the ``.tilde`` ``#guard`` suite in
+# tests/Redirection.lean, which builds the same ``.tilde`` parts the
+# parser produces for these unquoted prefixes. A named stem such as
+# ``~root`` is not in this table: Bash consults the user database,
+# which the Lean ``Env`` does not model, so the guard asserts
+# ``none`` there. Unset ``HOME`` is likewise not in this table for
+# the same reason.
+# ``PWD`` is set by ``cd`` below, not by assignment: Bash re-syncs
+# ``PWD`` from the current directory at startup. A plain ``OLDPWD=``
+# assignment sticks, but ``cd`` overwrites it, so the ``OLDPWD`` row
+# comes after the ``PWD`` row. ``~+`` and ``~-`` keep their literal
+# form only before any ``cd``; a ``cd`` sets both. The Lean fragment
+# models the directory variables from ``Env`` and keeps the literal
+# fallback for an unset variable, matching the pre-``cd`` state.
+TILDE_CASES = [
+    ([("HOME", "/work")], "~/x", "/work/x"),
+    ([("HOME", "")], "~", ""),
+    ([("PWD", "/p")], "~+/y", "/p/y"),
+    ([("PWD", "/p"), ("OLDPWD", "/o")], "~-", "/o"),
+    ([("HOME", "/work"), ("PWD", "/p"), ("OLDPWD", "/o")], "~+ ~- ~", "/p /o /work"),
+]
+
+
+def bash_tilde(env, expr):
+    # ``cd`` needs real directories; use throwaway ones and map the
+    # abstract ``/p`` and ``/o`` names onto them.
+    with tempfile.TemporaryDirectory() as tmp:
+        dirs = {"/p": os.path.join(tmp, "p"), "/o": os.path.join(tmp, "o")}
+        for d in dirs.values():
+            os.mkdir(d)
+        lines = []
+        for k, v in env:
+            if k == "HOME":
+                lines.append("HOME=%s\n" % repr(v))
+            elif k == "PWD":
+                # ``cd`` sets PWD and OLDPWD together; the OLDPWD
+                # row below overwrites the OLDPWD this sets.
+                lines.append("cd %s\n" % repr(dirs[v]))
+            elif k == "OLDPWD":
+                lines.append("OLDPWD=%s\n" % repr(dirs[v]))
+        proc = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-c",
+             "".join(lines) +
+             "printf '%s\\n' " + expr + "\n"],
+            capture_output=True, text=True, check=True,
+            env={k: v for k, v in os.environ.items()
+                 if k not in ("HOME", "PWD", "OLDPWD")})
+        for abstract, real in dirs.items():
+            proc.stdout = proc.stdout.replace(real, abstract)
+        return " ".join(proc.stdout.split())
+
+
+class WordExpansionTilde(unittest.TestCase):
+    def test_tilde_matches_lean_guards(self):
+        for env, expr, expected in TILDE_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_tilde(env, expr), expected)
 
 
 class WordExpansionTransforms(unittest.TestCase):
