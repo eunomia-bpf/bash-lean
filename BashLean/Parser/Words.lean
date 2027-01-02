@@ -8,7 +8,7 @@ abbrev ReadList := List String → Bool → P CommandList
 
 inductive Mode where
   | normal | hereString | quoted | delimiterQuote | here | hereStrip | arithmetic | operand | defaultWord
-  | quotedDefault | delimiter | regex | testPattern | pattern | bracket | brace
+  | quotedDefault | delimiter | regex | testPattern | pattern | bracket | brace | casePattern
   deriving BEq
 
 abbrev ReadParts := Mode → String → P Parts
@@ -96,7 +96,7 @@ def parameterOp (read : ReadParts) : P (Except SubstitutionError (ParamOp Parts)
   if c == '^' || c == ',' || c == '~' then
     advance
     let all ← eat (String.singleton c)
-    let pat ← read .operand "}"
+    let pat ← read .casePattern "}"
     let pattern := if pat.isEmpty then none else some pat
     if c == '~' then return .ok (.toggleCase all pattern)
     return .ok (.changeCase (c == '^') all pattern)
@@ -253,11 +253,14 @@ theorem extglob_run {s : Cursor} {op : GlobOp} (read : ReadParts)
   change (extglobBody read op stops).run { s.nextJoined with pos := s.nextJoined.pos + 1 } = _
   rw [eq, frame]
 
-/-- Pattern arms and conditional pattern operands also accept extended
-patterns when the option is off. -/
+/-- Pattern arms, conditional pattern operands and case-conversion
+patterns also accept extended patterns when the option is off: Bash
+reads those positions as patterns regardless. Case conversion is
+handled by recognising the extended node and failing closed on it,
+not by modelling its matching. -/
 def Mode.globEnabled (m : Mode) (ctx : ParseCtx) : Bool :=
   match m with
-  | .pattern | .testPattern => true
+  | .pattern | .testPattern | .casePattern => true
   | .normal | .hereString | .operand | .defaultWord | .brace => ctx.extglob
   | _ => false
 

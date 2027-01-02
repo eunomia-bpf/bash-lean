@@ -28,6 +28,40 @@ theorem expandToggleCase_unset {env : Env} {n : String}
     expandToggleCase env (.variable n.toUTF8 none) all pattern = some [] := by
   simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
+/-- An extended pattern in a case-conversion operand is unsupported:
+`compilePattern` has no arm for `.extglob` or `.unclosedExtglob`, so
+the pattern fails to compile and `expandChangeCase` / `expandToggleCase`
+reject the word instead of treating the operator bytes as literals. -/
+theorem compilePattern_extglob {env : Env} {op : GlobOp}
+    {arms : OneOrMore (List WordPart)} :
+    compilePattern env [WordPartF.extglob op arms] = none := by
+  simp [compilePattern]
+
+theorem compilePattern_unclosedExtglob {env : Env} {op : GlobOp}
+    {arms : OneOrMore (List WordPart)} :
+    compilePattern env [WordPartF.unclosedExtglob op arms] = none := by
+  simp [compilePattern]
+
+/-- A set ASCII variable with a leading extended pattern is rejected
+regardless of the value. -/
+theorem expandChangeCase_extglob {env : Env} {n v : String}
+    {upper all : Bool} {op : GlobOp} {arms : OneOrMore (List WordPart)}
+    {rest : List WordPart} (h : Env.lookup env n = some v) :
+    expandChangeCase env (.variable n.toUTF8 none) upper all
+        (some (WordPartF.extglob op arms :: rest)) = none := by
+  have hcp : compilePattern env (WordPartF.extglob op arms :: rest) = none := by
+    simp [compilePattern]
+  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, h, hcp]
+
+theorem expandToggleCase_extglob {env : Env} {n v : String}
+    {all : Bool} {op : GlobOp} {arms : OneOrMore (List WordPart)}
+    {rest : List WordPart} (h : Env.lookup env n = some v) :
+    expandToggleCase env (.variable n.toUTF8 none) all
+        (some (WordPartF.extglob op arms :: rest)) = none := by
+  have hcp : compilePattern env (WordPartF.extglob op arms :: rest) = none := by
+    simp [compilePattern]
+  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, h, hcp]
+
 /-- A set ASCII variable with no pattern converts the whole value when
 `all` is true. -/
 theorem expandChangeCase_none_all {env : Env} {n v : String}
