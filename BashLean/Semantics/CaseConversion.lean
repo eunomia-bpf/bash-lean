@@ -117,26 +117,108 @@ inductive GlobTok where
   | bracket (negated : Bool) (members : List UInt8)
   deriving Repr, DecidableEq
 
-/-- Read a bracket class's member list from raw bytes: a `-` between
-two members is a range, a `-` at the start or end is a literal
-member, and a reversed range matches nothing. -/
-def bracketMembers : List UInt8 → List (UInt8 × UInt8)
-  | [] => []
-  | [b] => [(b, b)]
-  | b :: [b'] => [(b, b), (b', b')]
-  | b :: b' :: b'' :: rest =>
-    if b' == 45 then (b, b'') :: bracketMembers rest
-    else (b, b) :: bracketMembers (b' :: b'' :: rest)
+/-- Whether a byte falls in one of the twelve POSIX character classes.
+The names match the `[:name:]` spelling; an unknown name matches
+nothing, as in Bash. -/
+def posixClassMatch (name : String) (b : UInt8) : Bool :=
+  let n := b.toNat
+  match name with
+  | "alnum" => (48 ≤ n && n ≤ 57) || (65 ≤ n && n ≤ 90) || (97 ≤ n && n ≤ 122)
+  | "alpha" => (65 ≤ n && n ≤ 90) || (97 ≤ n && n ≤ 122)
+  | "blank" => n == 32 || n == 9
+  | "cntrl" => n ≤ 31 || n == 127
+  | "digit" => 48 ≤ n && n ≤ 57
+  | "graph" => 33 ≤ n && n ≤ 126
+  | "lower" => 97 ≤ n && n ≤ 122
+  | "print" => 32 ≤ n && n ≤ 126
+  | "punct" => (33 ≤ n && n ≤ 47) || (58 ≤ n && n ≤ 64) || (91 ≤ n && n ≤ 96) || (123 ≤ n && n ≤ 126)
+  | "space" => n == 32 || n == 9 || n == 10 || n == 11 || n == 12 || n == 13
+  | "upper" => 65 ≤ n && n ≤ 90
+  | "xdigit" => (48 ≤ n && n ≤ 57) || (65 ≤ n && n ≤ 70) || (97 ≤ n && n ≤ 102)
+  | _ => false
 
-/-- Whether a byte is a member of a bracket class, ignoring negation. -/
-def bracketContains (members : List (UInt8 × UInt8)) (b : UInt8) : Bool :=
-  members.any fun (lo, hi) => lo ≤ b && b ≤ hi
+/-- Scan for the end of a `[:name:]` run starting just after the
+opening `[:`. Returns the run's name bytes and the rest, or `none`
+when no `:]` closes it. -/
+def classRunScan : List UInt8 → List UInt8 → Option (List UInt8 × List UInt8)
+  | [] => fun _ => none
+  | b :: bs => fun acc =>
+    if b == 58 && bs.head? == some 93 then some (acc.reverse, bs.tail)
+    else classRunScan bs (b :: acc)
 
-/-- Whether a bracket class matches a byte: membership, flipped by
-negation. -/
+/-- The rest returned by `classRunScan` is no longer than its input. -/
+theorem classRunScan_length_le {acc bs : List UInt8} {name rest : List UInt8}
+    (h : classRunScan bs acc = some (name, rest)) : rest.length ≤ bs.length := by
+  induction bs generalizing acc with
+  | nil => simp [classRunScan] at h
+  | cons b bs ih =>
+    simp only [classRunScan] at h
+    split at h
+    · simp only [Prod.mk.injEq, Option.some.injEq] at h
+      obtain ⟨_, hrest⟩ := h
+      rw [← hrest]
+      simp only [List.length_cons]
+      have htail : bs.tail.length ≤ bs.length := by
+        cases bs with
+        | nil => simp
+        | cons x xs => simp only [List.tail_cons, List.length_cons]; omega
+      omega
+    · have := ih h
+      simp only [List.length_cons]
+      omega
+
+/-- Read a `[:name:]` run from the bytes just after `[:`. -/
+def classRun : List UInt8 → Option (List UInt8 × List UInt8) :=
+  fun bs => classRunScan bs []
+
+/-- The rest returned by `classRun` is no longer than its input. -/
+theorem classRun_length_le {bs : List UInt8} {name rest : List UInt8}
+    (h : classRun bs = some (name, rest)) : rest.length ≤ bs.length :=
+  classRunScan_length_le h
+
+/-- Scan a bracket class's members after its first member byte,
+accumulating `acc` in reverse. A `]` closes the class; running out
+of bytes rejects it. A `[:name:]` run matches by `posixClassMatch`
+and contributes no member bytes; a reversed range matches nothing. -/
+def bracketMatchScan (b : UInt8) (hit : Bool) : List UInt8 → List UInt8 → Bool
+  | [], _ => hit
+  | x :: rest, acc =>
+    if x == 93 then hit || accMatch acc b
+    else if x == 91 && rest.head? == some 58 then
+      match h : classRun rest.tail with
+      | some (name, after) =>
+        bracketMatchScan b (hit || posixClassMatch (String.fromUTF8? name.toByteArray |>.getD "") b) after acc
+      | none => bracketMatchScan b hit rest (x :: acc)
+    else bracketMatchScan b hit rest (x :: acc)
+termination_by xs _ => xs.length
+decreasing_by
+  all_goals
+    first
+      | (have hle : after.length ≤ rest.tail.length := classRun_length_le h
+         have htail : rest.tail.length ≤ rest.length := by
+           cases rest with
+           | nil => simp
+           | cons y ys => simp only [List.tail_cons, List.length_cons]; omega
+         simp only [List.length_cons]
+         omega)
+      | (simp only [List.length_cons]; omega)
+where
+  accMatch : List UInt8 → UInt8 → Bool := fun acc b =>
+    match acc with
+    | [] => false
+    | [m] => m == b
+    | m :: [m'] => m == b || m' == b
+    | m :: m' :: m'' :: rest =>
+      if m' == 45 then (m ≤ b && b ≤ m'') || accMatch rest b
+      else (m == b) || accMatch (m' :: m'' :: rest) b
+
+/-- Whether a bracket class matches a byte: membership in the member
+bytes or a POSIX class, flipped by negation. The first byte after
+`[` is a member even when it is `]`; an empty class matches nothing. -/
 def bracketMatch (negated : Bool) (members : List UInt8) (b : UInt8) : Bool :=
-  let m := bracketContains (bracketMembers members) b
-  if negated then !m else m
+  match members with
+  | [] => false
+  | m :: ms => let r := bracketMatchScan b false ms [m]; if negated then !r else r
 
 /-- Whether a compiled pattern matches a single value byte. A `star`
 token matches any byte, including a literal `*`. -/
@@ -146,12 +228,21 @@ def tokMatches : GlobTok → UInt8 → Bool
   | .all, _ => true
   | .bracket negated members, c => bracketMatch negated members c
 
-/-- Whether a compiled pattern matches the head byte of a value. The
-empty pattern matches nothing. -/
+/-- Count the tokens that can discriminate a character: every token
+except the whole-word wildcard `*`. -/
+def nonStarCount : List GlobTok → Nat
+  | [] => 0
+  | .all :: ts => nonStarCount ts
+  | _ :: ts => nonStarCount ts + 1
+
+/-- Whether a compiled pattern matches a single value byte as a
+whole-character glob: at most one token discriminates, and that
+token matches. A pattern of only `*` tokens matches every byte, and
+a pattern with two or more discriminating tokens matches nothing. -/
 def patternMatchesHead : List GlobTok → List UInt8 → Bool
   | [], _ => false
   | _ :: _, [] => false
-  | t :: _, c :: _ => tokMatches t c
+  | ts, c :: _ => nonStarCount ts ≤ 1 && ts.any (fun t => tokMatches t c)
 
 /-- The bytes of a bracket class's parts. A quoted or escaped member is
 rejected: in `[a\-c]` Bash reads the `-` as a member, not as a range. -/
@@ -161,29 +252,157 @@ def bracketPartBytes : List WordPart → Option (List UInt8)
   | .continuation :: ps => bracketPartBytes ps
   | _ :: _ => none
 
-/-- Compile the parts of a bracket class into a token. The parser keeps a
+/-- Compile raw bracket member bytes into a token. The parser keeps a
 leading `!`/`^` inside the parts, so it is peeled here. -/
-def bracketTok (parts : List WordPart) : Option GlobTok :=
-  (bracketPartBytes parts).map fun bs =>
-    if bs.head? == some 94 || bs.head? == some 33 then .bracket true (bs.drop 1)
-    else .bracket false bs
+def bracketTok (bs : List UInt8) : GlobTok :=
+  if bs.head? == some 94 || bs.head? == some 33 then .bracket true (bs.drop 1)
+  else .bracket false bs
 
-/-- Is the match of this token certain? A `[` or `\` inside a bracket class
-may start a class such as `[:alpha:]` or quote the next member. -/
+/-- Does a `[:name:]` run start at the head of `bs`? Returns the bytes
+after the run's `:]`, or `none` when no run starts here. -/
+def classRunAt? : List UInt8 → Option (List UInt8)
+  | 91 :: 58 :: rest => (classRun rest).map Prod.snd
+  | _ => none
+
+/-- The index of the first `]` in `bs`, if any. -/
+def findClose : List UInt8 → Nat → Option Nat
+  | [], _ => none
+  | x :: xs, i => if x == 93 then some i else findClose xs (i + 1)
+
+/-- Scan literal parts for the `]` that closes a bracket class whose
+class's own `]` the parser already consumed. Returns the member
+bytes before that `]` and the parts after it. -/
+def takeToClose : List UInt8 → List WordPart → Option (List UInt8 × List WordPart)
+  | _, [] => none
+  | acc, .literal b :: ps =>
+    match findClose b.toList 0 with
+    | none => takeToClose (acc ++ b.toList) ps
+    | some i => some (acc ++ b.toList.drop i, ps)
+  | _, _ :: ps => none
+termination_by _ ps => ps.length
+decreasing_by
+  all_goals
+    cases ps with
+    | nil => simp
+    | cons y ys => simp only [List.length_cons]; omega
+
+/-- The remainder returned by `takeToClose` is strictly shorter than
+its input. -/
+theorem takeToClose_suffix {acc bs : List UInt8} {ps rest : List WordPart}
+    (h : takeToClose acc ps = some (bs, rest)) : rest.length < ps.length := by
+  induction ps generalizing acc with
+  | nil => simp [takeToClose] at h
+  | cons p ps ih =>
+    cases p with
+    | literal b =>
+      simp only [takeToClose] at h
+      split at h
+      · have := ih h
+        simp only [List.length_cons] at this ⊢
+        omega
+      · simp only [Prod.mk.injEq, Option.some.injEq] at h
+        obtain ⟨_, hrest⟩ := h
+        rw [← hrest]
+        simp only [List.length_cons]
+        omega
+    | _ => simp [takeToClose] at h
+
+/-- Collect the raw member bytes of a bracket class starting at the
+head of `parts`, restoring the `]` the parser consumed as the
+class's own terminator when a `[:name:]` run was present. Returns
+the member bytes and the parts after the class. -/
+def collectBracketBytes : List WordPart → Option (List UInt8 × List WordPart)
+  | .bracket parts :: ps =>
+    match bracketPartBytes parts with
+    | none => none
+    | some bs =>
+      match classRunAt? bs with
+      | some rest =>
+        if rest.contains 93 then some (bs, ps)
+        else takeToClose bs ps
+      | none => some (bs, ps)
+  | _ :: _ => none
+  | [] => none
+
+/-- The remainder returned by `takeToClose` has no larger `sizeOf`
+than its input: it is a suffix obtained by dropping literal parts. -/
+theorem takeToClose_sizeOf_le {acc bs : List UInt8} {ps rest : List WordPart}
+    (h : takeToClose acc ps = some (bs, rest)) : sizeOf rest ≤ sizeOf ps := by
+  induction ps generalizing acc with
+  | nil => simp [takeToClose] at h
+  | cons p ps ih =>
+    cases p with
+    | literal b =>
+      simp only [takeToClose] at h
+      split at h
+      · have := ih h
+        have h1 : sizeOf (.literal b :: ps)
+            = 1 + sizeOf (.literal b : WordPart) + sizeOf ps := rfl
+        omega
+      · simp only [Prod.mk.injEq, Option.some.injEq] at h
+        obtain ⟨_, hrest⟩ := h
+        rw [← hrest]
+        have h1 : sizeOf (.literal b :: ps)
+            = 1 + sizeOf (.literal b : WordPart) + sizeOf ps := rfl
+        have hpos : 1 ≤ sizeOf (.literal b : WordPart) := by
+          dsimp only [sizeOf, WordPartF._sizeOf_1]; omega
+        omega
+    | _ => simp [takeToClose] at h
+
+/-- The remainder returned by `collectBracketBytes` has smaller
+`sizeOf` than its input: it is a suffix of the input after the
+bracket part. -/
+theorem collectBracketBytes_sizeOf_suffix {parts : List WordPart}
+    {out : List UInt8 × List WordPart}
+    (h : collectBracketBytes parts = some out) : sizeOf out.2 < sizeOf parts := by
+  cases parts with
+  | nil => simp [collectBracketBytes] at h
+  | cons p ps =>
+    cases p with
+    | bracket pparts =>
+      have hcons : sizeOf (.bracket pparts :: ps)
+          = 1 + sizeOf (.bracket pparts : WordPart) + sizeOf ps := rfl
+      have hpos : 1 ≤ sizeOf (.bracket pparts : WordPart) := by
+        dsimp only [sizeOf, WordPartF._sizeOf_1]; omega
+      cases hb : bracketPartBytes pparts with
+      | none => simp [collectBracketBytes, hb] at h
+      | some bs =>
+        simp only [collectBracketBytes, hb] at h
+        cases hc : classRunAt? bs with
+        | none =>
+          simp only [hc] at h
+          cases h
+          rw [hcons]
+          show sizeOf ps < 1 + sizeOf (.bracket pparts : WordPart) + sizeOf ps
+          omega
+        | some rest =>
+          simp only [hc] at h
+          split at h
+          · cases h
+            rw [hcons]
+            show sizeOf ps < 1 + sizeOf (.bracket pparts : WordPart) + sizeOf ps
+            omega
+          · have hle := takeToClose_sizeOf_le h
+            rw [hcons]
+            omega
+    | _ => simp [collectBracketBytes] at h
+
+/-- Is the match of this token certain? A byte outside ASCII inside a
+bracket class depends on the locale, as for values. -/
 def tokSupported : GlobTok → Bool
   | .lit b => b < 128
   | .any | .all => true
-  | .bracket _ members => members.all fun b => b < 128 && b != 91 && b != 92
+  | .bracket _ members => members.all (· < 128)
 
 /-- Does the model convert this value with this pattern as Bash does? The value
-must be ASCII. Bash matches the pattern against one whole character, so a
-pattern of several tokens is rejected: most match nothing, but `a*` and
-extended globs such as `+(a)` can match. -/
+must be ASCII. Bash matches the pattern against one whole character as a
+single-character glob: at most one token discriminates, and a pattern
+with two or more discriminating tokens matches nothing, which the
+whole-pattern matcher decides. -/
 def caseSupported (pat : Option (List GlobTok)) (v : List UInt8) : Bool :=
   v.all (· < 128) && match pat with
     | none => true
-    | some [t] => tokSupported t
-    | some _ => false
+    | some ts => nonStarCount ts ≤ 1 && ts.all tokSupported
 
 /-- Scan a bracket class's members after its first member byte,
 accumulating `acc` in reverse. A `]` closes the class; running out
@@ -590,7 +809,8 @@ theorem patternMatchesHead_nil (value : List UInt8) :
 
 /-- A single literal token matches the head byte. -/
 theorem patternMatchesHead_single {b c : UInt8} {rest : List UInt8} :
-    patternMatchesHead [.lit b] (c :: rest) = (b == c) := rfl
+    patternMatchesHead [.lit b] (c :: rest) = (b == c) := by
+  simp [patternMatchesHead, nonStarCount, tokMatches]
 
 /-- An absent pattern converts only the first character when `all` is
 false: the head is converted by the one-character map and the rest
