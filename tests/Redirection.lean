@@ -44,6 +44,59 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
   | some ⟨_, cmd⟩ => return cmd.immediateRedirections
   | _ => return none
 
+-- Pure arithmetic: `$(( ... ))` and `$[...]` expand through the
+-- verified arithmetic evaluator. Mutating forms, errors and bodies
+-- whose expansion is dynamic reject with `none`.
+def arithWord (parts : List WordPart) : Word := ⟨⟨0, 0⟩, [.arithmetic .doubleParen parts]⟩
+def bracketWord (parts : List WordPart) : Word := ⟨⟨0, 0⟩, [.arithmetic .brackets parts]⟩
+
+#guard staticWord? [] (arithWord [.literal "1+2".toUTF8]) == some "3".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "1 + 2 * 3".toUTF8]) == some "7".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "(1+2)*3".toUTF8]) == some "9".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "5 % 3".toUTF8]) == some "2".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "-7 / 2".toUTF8]) == some "-3".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "-7 % 2".toUTF8]) == some "-1".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "2 ** 10".toUTF8]) == some "1024".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "16#ff".toUTF8]) == some "255".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "2#1010".toUTF8]) == some "10".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "010".toUTF8]) == some "8".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal " ".toUTF8]) == some "0".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "1 < 2 ? 10 : 20".toUTF8]) == some "10".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "0 && (1 / 0)".toUTF8]) == some "0".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "1 || (1 / 0)".toUTF8]) == some "1".toUTF8.toList
+#guard staticWord? [] (bracketWord [.literal "1+2".toUTF8]) == some "3".toUTF8.toList
+#guard staticWord? [("x", "5")] (arithWord [.parameter (.bare (.variable "x".toUTF8 none)),
+  .literal "+1".toUTF8]) == some "6".toUTF8.toList
+#guard staticWord? [] (arithWord [.parameter (.bare (.variable "u".toUTF8 none)),
+  .literal "+1".toUTF8]) == some "1".toUTF8.toList
+#guard staticWord? [("x", "1+2")] (arithWord [.parameter (.bare (.variable "x".toUTF8 none))])
+  == some "3".toUTF8.toList
+#guard staticWord? [("x", "5")] (arithWord [.parameter (.braced false (.variable "x".toUTF8 none)
+  (.defaulting .useDefault true [.literal "9".toUTF8])), .literal "+1".toUTF8])
+  == some "6".toUTF8.toList
+#guard staticWord? [] (arithWord [.parameter (.braced false (.variable "x".toUTF8 none)
+  (.defaulting .useDefault true [.literal "9".toUTF8])), .literal "+1".toUTF8])
+  == some "10".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal " ".toUTF8,
+  .arithmetic .doubleParen [.literal "1+1".toUTF8], .literal " + 1".toUTF8])
+  == some "3".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "x=3".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "x+=1".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "x++".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "++x".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "x--".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "1/0".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "2 ** -1".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "08".toUTF8]) == none
+#guard staticWord? [] (arithWord [.literal "1 +".toUTF8]) == none
+#guard staticWord? [] (arithWord [.parameter (.bare (.variable "x".toUTF8 none))]) == some "0".toUTF8.toList
+#guard staticWord? [("x", "y"), ("y", "z=1")] (arithWord [.parameter (.bare (.variable "x".toUTF8 none))]) == none
+#guard staticWord? [("x", "1/0")] (arithWord [.parameter (.bare (.variable "x".toUTF8 none))]) == none
+#guard staticWord? [] (arithWord [.star]) == none
+#guard staticWord? [] (arithWord [.command .dollarParen ⟨[], none⟩]) == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.literal "x=".toUTF8,
+  .arithmetic .doubleParen [.literal "1+2".toUTF8]]⟩ == some "x=3".toUTF8.toList
+
 -- Static expansion: literals, quotes and escapes concatenate in order.
 #guard staticWord? [] (lit "hello") == some "hello".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.literal "a".toUTF8, .singleQuoted "b".toUTF8,

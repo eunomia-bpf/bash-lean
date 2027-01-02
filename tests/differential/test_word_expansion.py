@@ -544,6 +544,102 @@ def bash_transform(value, transform, locale="C.UTF-8"):
     return proc.stdout
 
 
+# (env assignments, arithmetic source, expected expansion)
+# The Lean side of this table is the ``arithWord`` / ``bracketWord``
+# ``#guard`` suite in tests/Redirection.lean. ``None`` as the expected
+# value means the Lean fragment rejects (``none``): Bash either errors
+# on the source or the form mutates the environment, so no pure
+# expansion exists.
+ARITH_CASES = [
+    ([], "1+2", "3"),
+    ([], "1 + 2 * 3", "7"),
+    ([], "(1+2)*3", "9"),
+    ([], "5 % 3", "2"),
+    ([], "-7 / 2", "-3"),
+    ([], "-7 % 2", "-1"),
+    ([], "2 ** 10", "1024"),
+    ([], "16#ff", "255"),
+    ([], "2#1010", "10"),
+    ([], "010", "8"),
+    ([], " ", "0"),
+    ([], "1 < 2 ? 10 : 20", "10"),
+    ([], "0 && (1 / 0)", "0"),
+    ([], "1 || (1 / 0)", "1"),
+    ([], "1+2", "3"),
+    ([("x", "5")], "x+1", "6"),
+    ([], "u+1", "1"),
+    ([("x", "1+2")], "x", "3"),
+    ([("x", "5")], "${x:-9}+1", "6"),
+    ([], "${x:-9}+1", "10"),
+    ([], " $((1+1)) + 1", "3"),
+    ([], "x=3", None),
+    ([], "x+=1", None),
+    ([], "x++", None),
+    ([], "++x", None),
+    ([], "x--", None),
+    ([], "1/0", None),
+    ([], "2 ** -1", None),
+    ([], "08", None),
+    ([], "1 +", None),
+    ([("x", "y"), ("y", "z=1")], "x", None),
+    ([("x", "1/0")], "x", None),
+]
+
+
+def bash_arith(env, src):
+    prefix = "".join(f"{k}={v!r}\n" for k, v in env)
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + "printf '%s' \"$(( " + src + " ))\"\n"],
+        capture_output=True, text=True)
+    return proc.stdout, proc.returncode
+
+
+def _mutates(env, src):
+    """True when evaluating ``src`` changes a variable in ``env``."""
+    if not any(op in src for op in ("=", "++", "--")) and \
+            not any(op in v for _, v in env for op in ("=", "++", "--")):
+        return False
+    prefix = "".join(f"{k}={v!r}\n" for k, v in env)
+    # Recursive evaluation of a variable's text can mutate a name that
+    # is not itself in ``env`` (``x=y``, ``y="z=1"`` sets ``z``), so
+    # snapshot the whole environment before and after, not just ``env``.
+    dump = "declare -p | grep -E '^declare ' | sort"
+    def run(script):
+        # Clean environment: the ambient one carries unrelated state
+        # (and secrets) that must not leak into the comparison.
+        return subprocess.run(["env", "-i", "PATH=/usr/bin:/bin",
+                               "bash", "--noprofile", "--norc", "-c", script],
+                              capture_output=True, text=True).stdout
+    return run(prefix + dump + "\n") != \
+        run(prefix + "$(( " + src + " )) 2>/dev/null; " + dump + "\n")
+
+
+class WordExpansionArith(unittest.TestCase):
+    def test_arith_matches_lean_guards(self):
+        for env, src, expected in ARITH_CASES:
+            with self.subTest(env=env, src=src):
+                out, rc = bash_arith(env, src)
+                if expected is None:
+                    # Rejected forms either error in Bash (rc != 0) or
+                    # mutate the environment (assignment / ++ / --),
+                    # so they never print a pure expansion.
+                    # Errors fail the command; assignments and
+                    # ++ / -- succeed but change the environment.
+                    self.assertTrue(rc != 0 or _mutates(env, src), (out, rc))
+                else:
+                    self.assertEqual((out, rc), (expected, 0))
+
+    def test_mutating_forms_change_the_environment(self):
+        for src in ("x=3", "x+=1", "x++", "++x", "x--"):
+            with self.subTest(src=src):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     "x=5; $(( " + src + " )); printf '%s' \"$x\"",
+                    ], capture_output=True, text=True, check=True)
+                self.assertNotEqual(proc.stdout, "5")
+
+
 class WordExpansionTransforms(unittest.TestCase):
     def test_transforms_match_lean_guards(self):
         for value, transform, expected in TRANSFORM_CASES:
