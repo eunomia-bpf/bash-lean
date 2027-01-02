@@ -504,4 +504,26 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
   | semicolon => simp only [evalListChains, h, flowIsExit, flowStatus, ite_true]
   | newline => simp only [evalListChains, h, flowIsExit, flowStatus, ite_true]
 
+/-! ## Field cardinality -/
+
+/-- An unquoted word whose expansion is empty yields no field. -/
+theorem expandArgs_unquoted_empty (env : Env) (w : Word) (ws : List Word)
+    (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
+    (hrest : expandArgs env ws = some []) :
+    expandArgs env (w :: ws) = some [] := by
+  simp [expandArgs, h, hq, hrest]
+
+/-- A quoted word whose expansion is empty yields one empty field. -/
+theorem expandArgs_quoted_empty (env : Env) (w : Word) (ws : List Word)
+    (h : staticString? env w = some "") (hq : wordHasQuotedPart w = true)
+    (hrest : expandArgs env ws = some []) :
+    expandArgs env (w :: ws) = some [""] := by
+  simp [expandArgs, h, hq, hrest]
+
+/-- A nonempty word yields one field with its expansion. -/
+theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
+    (h : staticString? env w = some "a") (hrest : expandArgs env ws = some []) :
+    expandArgs env (w :: ws) = some ["a"] := by
+  simp [expandArgs, h, hrest]
+
 end BashLean.Semantics

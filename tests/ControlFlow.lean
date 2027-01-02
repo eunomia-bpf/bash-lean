@@ -272,4 +272,14 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=5; [[ $X -le 5 ]]" == some 0
 #guard statusOf "X=5; [[ $X -ge 6 ]]" == some 1
 #guard statusOf "X=hello; [[ $X < \"i\" ]]" == some 0
+
+-- Quoted vs unquoted empty expansions have different field counts:
+-- unquoted $X yields no argument, quoted "$X" yields one empty one.
+#guard statusOf "false; exit $X" == some 1
+#guard statusOf "false; exit \"$X\"" == some 2
+#guard statusOf "X=; false; exit $X" == some 1
+#guard statusOf "X=; false; exit \"$X\"" == some 2
+#guard statusOf "false; exit pre${X}" == some 2
+#guard statusOf "false; for i in $X; do exit 5; done" == some 0
+#guard statusOf "false; for i in \"$X\"; do exit 5; done" == some 5
 #guard statusOf "X=hello; [[ $X > \"i\" ]]" == some 1

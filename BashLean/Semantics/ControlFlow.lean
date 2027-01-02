@@ -248,7 +248,7 @@ def expandPrefix (fuel : Nat) (env : Env) : List (Located (Assignment Word)) →
       | none => none
       | some env' => expandPrefix fuel env' rest
 
-/-- Expand argument words with the static fragment, in order. -/
+/-- Expand argument words, in order. An unquoted empty expansion yields no field; a quoted word always yields one field, possibly empty. -/
 def expandArgs (env : Env) : List Word → Option (List String)
   | [] => some []
   | w :: ws =>
@@ -257,7 +257,9 @@ def expandArgs (env : Env) : List Word → Option (List String)
     | some s =>
       match expandArgs env ws with
       | none => none
-      | some rest => some (s :: rest)
+      | some rest =>
+          if s.isEmpty && !wordHasQuotedPart w then some rest
+          else some (s :: rest)
 
 /-- Run one command. `fuel` bounds compound recursion; simple commands
 delegate to `evalSimple`. -/
