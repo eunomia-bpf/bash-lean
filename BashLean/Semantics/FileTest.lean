@@ -81,6 +81,13 @@ def fileTest (w : World) (op : UnaryTest) (path : String) : Bool :=
     match statPath w path with | some (proc, _, node) => inGroup proc node.gid | none => false
   | _ => false
 
+/-- Is `a` newer than `b`? A file that exists is newer than one that does not. -/
+def newerNode (a b : Option Inode) : Bool :=
+  match a, b with
+  | some a, some b => tsLt b.mtime a.mtime
+  | some _, none => true
+  | none, _ => false
+
 /-- The binary file tests of `[[ … ]]` over resolved inodes. -/
 def fileTest2 (w : World) (op : BinaryTest) (lhs rhs : String) : Bool :=
   match op with
@@ -88,12 +95,11 @@ def fileTest2 (w : World) (op : BinaryTest) (lhs rhs : String) : Bool :=
     match statPath w lhs, statPath w rhs with
     | some (_, a, _), some (_, b, _) => a == b
     | _, _ => false
-  | .newer | .older =>
-    match statPath w lhs, statPath w rhs with
-    | some (_, _, a), some (_, _, b) =>
-      if op == .newer then tsLt b.mtime a.mtime else tsLt a.mtime b.mtime
-    | _, _ => false
+  | .newer => newerNode (node lhs) (node rhs)
+  | .older => newerNode (node rhs) (node lhs)
   | _ => false
+where
+  node (path : String) := (statPath w path).map fun (_, _, n) => n
 
 /-- A unary test is a file test when the conditional layer should
 answer it from the filesystem rather than from the environment. -/
