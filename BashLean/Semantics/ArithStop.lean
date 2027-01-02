@@ -29,18 +29,8 @@ where
     | .op o => if stack.head? = some o then stack.tail else stack
     | _ => stack
 
-/-- Bash reports an error for `name[]`, but uses the value 0 and continues. It
-does not read the scalar variable, and a `++` or `--` after it has no effect. -/
-def emptySubscripts : List Tok → List Tok
-  | .name _ :: .op "[]" :: .op "++" :: rest => .num "0" :: emptySubscripts rest
-  | .name _ :: .op "[]" :: .op "--" :: rest => .num "0" :: emptySubscripts rest
-  | .name _ :: .op "[]" :: rest => .num "0" :: emptySubscripts rest
-  | t :: rest => t :: emptySubscripts rest
-  | [] => []
-
 /-- Parse a complete token list. -/
-def parseTokens (source : List Tok) : Option Arith :=
-  let toks := emptySubscripts source
+def parseTokens (toks : List Tok) : Option Arith :=
   match parseComma (32 * toks.length + 32) { toks := toks, pos := 0 } with
   | some (e, st) => if st.pos = toks.length then some e else none
   | none => none
@@ -50,13 +40,13 @@ def isAssignOp : Tok → Bool
   | .op o => o = "=" || (assignSubCtor o).isSome
   | _ => false
 
-/-- Split the tokens after a name into its subscript `[ … ]` or `[]`, if there is one,
+/-- Split the tokens after a name into its subscript `[ … ]`, if there is one,
 and the rest. `depth` counts the open brackets. A subscript without an end
 gives `none`. -/
 def splitSubscript (depth : Nat) : List Tok → Option (List Tok × List Tok)
   | .op "[" :: rest => (splitSubscript (depth + 1) rest).map fun r => (.op "[" :: r.1, r.2)
   | toks@(t :: rest) =>
-    if depth = 0 then if t = .op "[]" then some ([t], rest) else some ([], toks)
+    if depth = 0 then some ([], toks)
     else if t = .op "]" && depth = 1 then some ([t], rest)
     else (splitSubscript (if t = .op "]" then depth - 1 else depth) rest).map
       fun r => (t :: r.1, r.2)
@@ -72,7 +62,7 @@ def unreadAt (unreadable : Bool) : Nat → List Tok → Bool
     match splitSubscript 0 rest with
     | some (_, rest) => unreadAt unreadable fuel rest
     | none => true
-  | _, .op o :: _ => o = "[" || o = "]" || o = "[]"
+  | _, .op o :: _ => o = "[" || o = "]"
   | 0, .name _ :: _ => false
 
 /-- The tokens before the name, with its subscript, at the end of `toks`. -/
@@ -172,29 +162,75 @@ token also after an operand, where it is not valid. -/
 def startsWithStep : List Char → Bool
   | c :: d :: rest =>
     (c = '+' || c = '-') && d = c &&
-      (((rest.dropWhile Char.isWhitespace).head?.map fun x => x.isAlpha || x = '_').getD false)
+      (((rest.dropWhile isSpaceC).head?.map isAlphaC).getD false)
   | _ => false
 
 /-- The tokens before the first character that is not a token, whether Bash fails
 as it reads that character, and the brackets after it. -/
 def readableTokens (src : List Char) : List Tok × Bool × List Tok :=
   let split := (List.range src.length).reverse.findSome? fun k =>
-    -- A prefix must not end inside or directly after such a token.
-    if (k > 0 && startsWithStep (src.drop (k - 1))) ||
+    -- A prefix must not end inside or directly after such a token. One that ends
+    -- in a space has the same tokens as a shorter one.
+    if (src[k - 1]?.map isSpaceC).getD false || (k > 0 && startsWithStep (src.drop (k - 1))) ||
         (k > 1 && startsWithStep (src.drop (k - 2))) then none
     else (tokenizeChars (src.take k)).map fun toks =>
-      (toks, !startsWithStep ((src.drop k).dropWhile Char.isWhitespace),
+      (toks, !startsWithStep ((src.drop k).dropWhile isSpaceC),
         (src.drop k).filterMap fun c =>
           if c = '[' then some (.op "[") else if c = ']' then some (.op "]") else none)
   split.getD ([], true, [])
 
+/-- Split the text after `[` at the matching `]`. `depth` counts the brackets
+that are open inside. Without a matching `]`, the result is `none`. -/
+def closeSubscript (depth : Nat) : List Char → Option (List Char × List Char)
+  | [] => none
+  | c :: rest =>
+    if c = ']' && depth = 0 then some ([], rest)
+    else
+      let depth := if c = '[' then depth + 1 else if c = ']' then depth - 1 else depth
+      (closeSubscript depth rest).map fun r => (c :: r.1, r.2)
+
+/-- Bash reads a subscript as text and parses it only if it needs the index. So
+an error in an index that is not needed has no effect. This replaces:
+
+* an index that does not parse, by `(2 ** -1)`, which fails only if evaluated;
+* the subscripts `[]`, `[@]` and `[*]`, by `[1]`. For each of them, a read gives 0 and a write has no
+  effect. -/
+def repairSubscripts : Nat → List Char → List Char
+  | fuel + 1, c :: text =>
+    if isAlnumC c then
+      let word := c :: text.takeWhile isAlnumC
+      let after := text.dropWhile isAlnumC
+      match isAlphaC c, after with
+      | true, '[' :: tail =>
+        match closeSubscript 0 tail with
+        | some (index, rest) =>
+          let index := repairSubscripts fuel index
+          let index :=
+            if index = [] || index = ['@'] || index = ['*'] then ['1']
+            else if (parseArith (String.ofList index)).isSome then index
+            else "(2 ** -1)".toList
+          word ++ '[' :: index ++ ']' :: repairSubscripts fuel rest
+        | none => word ++ after
+      | _, _ => word ++ repairSubscripts fuel after
+    else c :: repairSubscripts fuel text
+  | _, text => text
+
+/-- The text with each subscript as a unit that parses (`repairSubscripts`). -/
+def repairedText (src : String) : String :=
+  String.ofList (repairSubscripts (src.length + 1) src.toList)
+
+/-- Parse a text that `parseArith` rejects only because of its subscripts. -/
+def repairedArith (src : String) : Option Arith :=
+  parseArith (repairedText src)
+
 /-- The expression that has the effects of a text that does not parse, up to the
-error (`stopAt`). It always fails. -/
+error (`stopAt`). -/
 def stoppedArith (src : String) : Option Arith :=
-  match tokenizeChars src.toList with
+  let chars := (repairedText src).toList
+  match tokenizeChars chars with
   | some toks => stopAt toks false []
   | none =>
-    let (toks, unreadable, brackets) := readableTokens src.toList
+    let (toks, unreadable, brackets) := readableTokens chars
     stopAt toks unreadable brackets
 
 end BashLean.Semantics

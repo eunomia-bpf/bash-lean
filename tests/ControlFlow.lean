@@ -686,6 +686,15 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; C=1; X='B++'; (( 1 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
 #guard statusOf "B=5; C=1; X='B++'; (( C = 2 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 2 ]]" == some 0
 #guard statusOf "B=5; C=1; X='B++'; (( C = B X[] 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 1 ]]" == some 0
+-- Bash parses a subscript only if it needs the index.
+#guard statusOf "B=5; (( 0 && X[1+], B=7, 1 + )) && S=0 || S=1; [[ $S == 1 && $B == 7 ]]" == some 0
+#guard statusOf "B=5; (( 0 && X[1+], B=7 )) && S=0 || S=1; [[ $S == 0 && $B == 7 ]]" == some 0
+#guard statusOf "B=5; (( 0 && X[Y[@] 1]++, B=7 )) && S=0 || S=1; [[ $S == 0 && $B == 7 ]]" == some 0
+#guard statusOf "B=5; X=1; (( B++ + X[] - 2 )) && S=0 || S=1; [[ $S == 0 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; X=1; (( B++ + X[@] - 2 )) && S=0 || S=1; [[ $S == 0 && $B == 6 ]]" == some 0
+#guard statusOf "C=1; X=1; (( C = X[] = 3 )) && S=0 || S=1; [[ $S == 0 && $C == 3 && $X == 1 ]]" == some 0
+-- A carriage return is not a space.
+#guard statusOf "C=1; X=$'C=7++\u000dA'; (( X )) && S=0 || S=1; [[ $S == 1 && $C == 1 ]]" == some 0
 -- `[` starts a subscript only directly after a name.
 #guard statusOf "B=5; X='B++'; (( 1 X[B++] )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
 #guard statusOf "B=5; X='B++'; (( 1 X [B++] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
@@ -696,6 +705,7 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; X='B++, Y'; Y='B++ +'; (( X )) && S=0 || S=1; [[ $S == 1 && $B == 7 ]]" == some 0
 #guard statusOf "A=5; C=1; X='C=8'; (( ++A X = 2 )); [[ $A == 6 && $C == 8 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = (7) ++A )); [[ $A == 5 && $C == 7 ]]" == some 0
+#guard statusOf "A=5; C=1; (( C = (7)-- A )); [[ $A == 5 && $C == 7 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = ++A ++A )); [[ $A == 6 && $C == 1 ]]" == some 0
 -- The first branch of a conditional runs before Bash reads the second branch.
 #guard statusOf "B=5; (( 1 ? (B=2) : 2 ** -1 )); [[ $B == 2 ]]" == some 0

@@ -451,10 +451,11 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("x", "5")] "x[0] ? 1 : 2" = some (1, [("x", "5")])
 #guard inEnv [("x", "5")] "x[1,2]" = some (0, [("x", "5")])
 #guard inEnv [("x", "5")] "x[0][0]" = none
-#guard inEnv [("x", "5")] "x[]" = none
 #guard inEnv [("x", "5")] "x[ ]" = some (5, [("x", "5")])
-#guard inEnv [("x", "5")] "x[@]" = none
-#guard inEnv [("x", "5")] "x[*]" = none
+-- Bash prints an error for these three, but uses the value 0 and continues.
+#guard inEnv [("x", "5")] "x[]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[@]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[*]" = some (0, [("x", "5")])
 #guard inEnv [("x", "5")] "x[08]" = none
 #guard inEnv [("x", "5")] "x[1/0]" = none
 #guard inEnv [("x", "5")] "x[2**-1]" = none
