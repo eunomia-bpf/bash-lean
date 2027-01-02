@@ -650,19 +650,62 @@ theorem expandTransform_unset {env : Env} {n : String} {t : Transform}
   simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
 
 /-- `@A` is the variable name, an equals sign, and the `@Q` quoting of
-the value's bytes. -/
+the value's bytes, for any UTF-8 value. -/
 theorem expandTransform_assignment {env : Env} {n v : String}
-    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    (hv : Env.lookup env n = some v) :
     expandTransform env (.variable n.toUTF8 none) .assignment =
       some (n.toUTF8.toList ++ [61] ++ quoteBytes v.toUTF8.toList) := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
-/-- `@E` decodes ANSI-C escapes in the value's bytes. -/
+/-- `@E` decodes ANSI-C escapes in the value's bytes, for any UTF-8
+value. -/
 theorem expandTransform_escaped {env : Env} {n v : String}
-    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    (hv : Env.lookup env n = some v) :
     expandTransform env (.variable n.toUTF8 none) .escaped =
       some (decodeEscapes v.toUTF8.toList) := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
+
+/-- `@Q` re-quotes the value's bytes, for any UTF-8 value. -/
+theorem expandTransform_quoted {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) :
+    expandTransform env (.variable n.toUTF8 none) .quoted =
+      some (quoteBytes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
+
+/-- `@Q` keeps a well-formed UTF-8 character inside single quotes. -/
+theorem quoteBytes_utf8_char :
+    quoteBytes [104, 195, 169, 108, 108, 111] = [39, 104, 195, 169, 108, 108, 111, 39] := by
+  decide
+
+/-- `@Q` escapes an invalid byte on its own and keeps a well-formed
+character next to it unescaped. -/
+theorem quoteBytes_invalid_byte :
+    quoteBytes [104, 195, 169, 128, 122] =
+      [36, 39, 104, 195, 169, 92, 50, 48, 48, 122, 39] := by
+  decide
+
+/-- `@Q` escapes an overlong form byte by byte. -/
+theorem quoteBytes_overlong :
+    quoteBytes [192, 175, 195, 169] =
+      [36, 39, 92, 51, 48, 48, 92, 50, 53, 55, 195, 169, 39] := by
+  decide
+
+/-- `@Q` escapes a surrogate byte by byte. -/
+theorem quoteBytes_surrogate :
+    quoteBytes [237, 160, 128] =
+      [36, 39, 92, 51, 53, 53, 92, 50, 52, 48, 92, 50, 48, 48, 39] := by
+  decide
+
+/-- A zero `\u`/`\U` value ends the value, like every other
+NUL-producing escape. -/
+theorem decodeEscapes_unicode_zero :
+    decodeEscapes [97, 92, 117, 48, 48, 48, 48, 98] = [97] ∧
+    decodeEscapes [97, 92, 85, 48, 48, 48, 48, 48, 48, 48, 48, 98] = [97] := by
+  constructor
+  · have h1 : digitValueOf.go 16 4 [48, 48, 48, 48, 98] 0 = 0 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+  · have h1 : digitValueOf.go 16 8 [48, 48, 48, 48, 48, 48, 48, 48, 98] 0 = 0 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
 
 /-- Named escapes decode byte-wise, including the control escapes. -/
 theorem decodeEscapes_named :
