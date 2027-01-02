@@ -457,3 +457,53 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "{ : > ./grp; }; : < ./grp" == some 0
 #guard statusOf ": > ./out; : > ./out < /nonexistent" == some 1
 #guard statusOf ": > ./out; : > ./out < /nonexistent; : < ./out" == some 0
+
+-- Numeric comparisons: an arithmetic error is false (status 1),
+-- not zero, in either operand position; a left error skips the
+-- right operand. Unset and non-numeric operands still read as 0.
+#guard statusOf "[[ 1/0 -eq 0 ]]" == some 1
+#guard statusOf "[[ 0 -eq 1/0 ]]" == some 1
+#guard statusOf "[[ 08 -eq 0 ]]" == some 1
+#guard statusOf "[[ 0 -eq 08 ]]" == some 1
+#guard statusOf "[[ hello -eq 0 ]]" == some 0
+#guard statusOf "[[ UNSET -eq 0 ]]" == some 0
+#guard statusOf "[[ 5 -eq 5 ]]" == some 0
+#guard statusOf "[[ 5 -ne 5 ]]" == some 1
+#guard statusOf "[[ 1/0 -ne 0 ]]" == some 1
+#guard statusOf "[[ 1/0 -lt 1 ]]" == some 1
+-- Operand effects persist into the next comparison and command.
+#guard statusOf "X=0; [[ ++X -eq 1 ]]" == some 0
+#guard (runSrc "X=0; [[ ++X -eq 1 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=0; [[ ++X -eq 1 ]] && [[ $X -eq 1 ]]" == some 0
+#guard (runSrc "X=0; [[ ++X -eq 1 ]] && [[ $X -eq 1 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=0; [[ ++X -eq 1 && ++X -eq 2 ]]" == some 0
+#guard (runSrc "X=0; [[ ++X -eq 1 && ++X -eq 2 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "2")
+#guard statusOf "X=0; [[ ++X -eq 9 && ++X -eq 2 ]]" == some 1
+#guard (runSrc "X=0; [[ ++X -eq 9 && ++X -eq 2 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=0; [[ 1 -eq 1 || ++X -eq 3 ]]" == some 0
+#guard (runSrc "X=0; [[ 1 -eq 1 || ++X -eq 3 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "0")
+#guard statusOf "X=0; [[ 1 -eq 2 && ++X -eq 3 ]]" == some 1
+#guard (runSrc "X=0; [[ 1 -eq 2 && ++X -eq 3 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "0")
+#guard statusOf "X=0; [[ ! ++X -eq 1 ]]" == some 1
+#guard (runSrc "X=0; [[ ! ++X -eq 1 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=0; [[ ( ++X -eq 1 ) ]]" == some 0
+#guard (runSrc "X=0; [[ ( ++X -eq 1 ) ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=0; [[ 1/0 -eq ++X ]]" == some 1
+#guard (runSrc "X=0; [[ 1/0 -eq ++X ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "0")
+#guard statusOf "X=0; [[ ++X -eq 1/0 ]]" == some 1
+#guard (runSrc "X=0; [[ ++X -eq 1/0 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard statusOf "X=0; [[ 08 -eq ++X ]]" == some 1
+#guard (runSrc "X=0; [[ 08 -eq ++X ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "0")
+#guard statusOf "X=0; [[ X++ -eq 0 ]]" == some 0
+#guard (runSrc "X=0; [[ X++ -eq 0 ]]").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "1")

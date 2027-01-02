@@ -424,6 +424,123 @@ theorem matchArith_nonNumeric_eq {env : Env}
   simp only [matchArith, hh, h1]
   rfl
 
+/-- `evalArithText` on a fully evaluated parse: unfold once so the
+parse fact can rewrite the `parseArith` call. -/
+theorem evalArithText_of_parse {env : Env} {src : String} {e : Arith}
+    (h : parseArith src = some e) :
+    evalArithText env src = evalArithDefault env e := by
+  unfold evalArithText
+  rw [h]
+
+/-- `1/0` errors with the environment unchanged. -/
+theorem evalArithText_one_div_zero {env : Env} :
+    evalArithText env "1/0" = .err env := by
+  rw [evalArithText_of_parse parseArith_one_div_zero]
+  unfold evalArithDefault defaultFuel
+  have h1 : evalArith 999 env (.lit 1) = .ok (wrap64 1) env := evalArith_lit 999 env 1
+  have h0 : evalArith 999 env (.lit 0) = .ok (wrap64 0) env := evalArith_lit 999 env 0
+  rw [evalArith_div_zero h1 h0]
+
+/-- `++X` with `X = "0"` increments to `1`, persisting the write. -/
+theorem evalArithText_preInc_X {env : Env} (hx : Env.lookup env "X" = some "0") :
+    evalArithText env "++X" = .ok 1 (Env.set env "X" "1") := by
+  rw [evalArithText_of_parse parseArith_preInc_X]
+  unfold evalArithDefault defaultFuel evalArith
+  show (match lookupArith 999 env "X" with
+    | ArithResult.ok v env2 => ArithResult.ok (wrap64 (v + 1)) (Env.set env2 "X" (toString (wrap64 (v + 1))))
+    | ArithResult.err e2 => ArithResult.err e2) = .ok 1 (Env.set env "X" "1")
+  have hlk : lookupArith 999 env "X" = (match Env.lookup env "X" with
+      | none => ArithResult.ok 0 env
+      | some text => evalVarText 999 env text) := by
+    unfold lookupArith
+    rfl
+  rw [hlk]
+  show (match (match Env.lookup env "X" with
+      | none => ArithResult.ok 0 env
+      | some text => evalVarText 999 env text) with
+    | ArithResult.ok v env2 => ArithResult.ok (wrap64 (v + 1)) (Env.set env2 "X" (toString (wrap64 (v + 1))))
+    | ArithResult.err e2 => ArithResult.err e2) = .ok 1 (Env.set env "X" "1")
+  rw [hx]
+  show (match evalVarText 999 env "0" with
+    | ArithResult.ok v env2 => ArithResult.ok (wrap64 (v + 1)) (Env.set env2 "X" (toString (wrap64 (v + 1))))
+    | ArithResult.err e2 => ArithResult.err e2) = .ok 1 (Env.set env "X" "1")
+  have h0 : evalVarText 999 env "0" = .ok 0 env := by
+    unfold evalVarText
+    show (match parseArith "0" with
+      | none => ArithResult.err env
+      | some e => evalArith 998 env e) = .ok 0 env
+    rw [parseArith_zero]
+    show evalArith 998 env (Arith.lit 0) = .ok 0 env
+    rw [evalArith_lit]
+    simp [wrap64]
+  rw [h0]
+  show ArithResult.ok (wrap64 (0 + 1)) (Env.set env "X" (toString (wrap64 (0 + 1)))) = .ok 1 (Env.set env "X" "1")
+  have hw : wrap64 (0 + 1) = (1 : Int) := by simp [wrap64]
+  rw [hw]
+  rfl
+
+/-- A division by zero in the left operand is `false` with the
+environment unchanged, and the right operand is not evaluated. -/
+theorem matchArith_div_zero_left {env : Env} :
+    matchArith env .eq ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩
+      ⟨⟨0, 0⟩, [.literal "0".toUTF8]⟩ = some (false, env) := by
+  have h : arithOperand env ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩ = some (none, env) := by
+    have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩ = some "1/0" := by
+      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+        fromUTF8?_toByteArray_toList]
+    rw [arithOperand, h1]
+    show (match evalArithText env "1/0" with
+      | .err env2 => some (none, env2)
+      | .ok v env2 => some (some v, env2)) = some (none, env)
+    rw [evalArithText_one_div_zero]
+  simp only [matchArith, h]
+
+/-- A division by zero in the right operand is `false`, keeping the
+left operand's effects: `++X` on the left still increments `X`. -/
+theorem matchArith_div_zero_right_preInc {env : Env}
+    (hx : Env.lookup env "X" = some "0") :
+    matchArith env .eq ⟨⟨0, 0⟩, [.literal "++X".toUTF8]⟩
+      ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩ =
+      some (false, Env.set env "X" "1") := by
+  have hL : arithOperand env ⟨⟨0, 0⟩, [.literal "++X".toUTF8]⟩ =
+      some (some 1, Env.set env "X" "1") := by
+    have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "++X".toUTF8]⟩ = some "++X" := by
+      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+        fromUTF8?_toByteArray_toList]
+    rw [arithOperand, h1]
+    show (match evalArithText env "++X" with
+      | .err env2 => some (none, env2)
+      | .ok v env2 => some (some v, env2)) = some (some 1, Env.set env "X" "1")
+    rw [evalArithText_preInc_X hx]
+  have hR : arithOperand (Env.set env "X" "1") ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩ =
+      some (none, Env.set env "X" "1") := by
+    have h1 : staticString? (Env.set env "X" "1") ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩ =
+        some "1/0" := by
+      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+        fromUTF8?_toByteArray_toList]
+    rw [arithOperand, h1]
+    show (match evalArithText (Env.set env "X" "1") "1/0" with
+      | .err env2 => some (none, env2)
+      | .ok v env2 => some (some v, env2)) = some (none, Env.set env "X" "1")
+    rw [evalArithText_one_div_zero]
+  simp only [matchArith, hL, hR]
+
+/-- A left error skips the right operand entirely: `++X` on the
+right is not evaluated when the left operand divides by zero. -/
+theorem matchArith_left_error_skips_right {env : Env}
+    (hx : Env.lookup env "X" = some "0") :
+    matchArith env .eq ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩
+      ⟨⟨0, 0⟩, [.literal "++X".toUTF8]⟩ = some (false, env) := by
+  have h : arithOperand env ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩ = some (none, env) := by
+    have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "1/0".toUTF8]⟩ = some "1/0" := by
+      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+        fromUTF8?_toByteArray_toList]
+    rw [arithOperand, h1]
+    show (match evalArithText env "1/0" with
+      | .err env2 => some (none, env2)
+      | .ok v env2 => some (some v, env2)) = some (none, env)
+    rw [evalArithText_one_div_zero]
+  simp only [matchArith, h]
 
 /-- The empty arm leaves the subject unchanged, at any fuel. -/
 theorem armRemsFuel_nil (f : Nat) (bs : List UInt8) :

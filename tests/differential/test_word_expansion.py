@@ -1125,6 +1125,21 @@ CONDITIONAL_CASES = [
     ("X=5; [[ $X -ge 6 ]]", 1),
     ('X=hello; [[ $X < "i" ]]', 0),
     ('X=hello; [[ $X > "i" ]]', 1),
+    # An arithmetic error is false, not zero, in either operand
+    # position; a left error skips the right operand.
+    ("[[ 1/0 -eq 0 ]]", 1),
+    ("[[ 0 -eq 1/0 ]]", 1),
+    ("[[ 08 -eq 0 ]]", 1),
+    ("[[ 0 -eq 08 ]]", 1),
+    ("[[ 1/0 -ne 0 ]]", 1),
+    ("[[ 1/0 -lt 1 ]]", 1),
+    ("X=0; [[ ++X -eq 1 ]] && [[ $X -eq 1 ]]", 0),
+    ("X=0; [[ ++X -eq 1 && ++X -eq 2 ]]", 0),
+    ("X=0; [[ ++X -eq 9 && ++X -eq 2 ]]", 1),
+    ("X=0; [[ 1 -eq 1 || ++X -eq 3 ]]", 0),
+    ("X=0; [[ 1/0 -eq ++X ]]", 1),
+    ("X=0; [[ ++X -eq 1/0 ]]", 1),
+    ("X=0; [[ 08 -eq ++X ]]", 1),
 ]
 
 
