@@ -1,4 +1,5 @@
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithReplay
 
 /-! Differential checks for verified 64-bit shell arithmetic expansion
 (`$(( ... ))`), against the values Bash 5.2 produces for the same
@@ -482,3 +483,38 @@ end ArithmeticTests
 #guard evalArithText [("B", "2")] "0 && (--B ** -1)" = .err [("B", "2")]
 #guard evalArithText [("B", "9")] "1 || (B=5) ** -1" = .err [("B", "9")]
 #guard evalArithText [("B", "9")] "0 ? (B=5) : 2 ** -1" = .err [("B", "9")]
+
+-- Syntax errors keep the environment Bash reaches while reading:
+-- a complete comma segment before the error commits, the
+-- interrupted segment's top-level assignment does not, but a
+-- complete parenthesized group inside it does.
+#guard evalArithText [("B", "2")] "B=5, " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 1 + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 08" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5 +" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=5, C=7, " = .err [("B", "5"), ("C", "7")]
+#guard evalArithText [("B", "2")] "B++, " = .err [("B", "3")]
+#guard evalArithText [("B", "2")] "B=5 + * 2" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=5 + 1 * " = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=5, C=7 + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5 + (C=7) * " = .err [("B", "2"), ("C", "7")]
+#guard evalArithText [("B", "2")] "(B=5) + (C=7) * " = .err [("B", "5"), ("C", "7")]
+#guard evalArithText [("B", "2")] "B=5, C=7, D=9 + " = .err [("B", "5"), ("C", "7")]
+#guard evalArithText [("B", "2")] "B=5 ? 1 : 2 + " = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=5 ? (C=7) : 2 + " = .err [("B", "2"), ("C", "7")]
+#guard evalArithText [("B", "2")] "(B=5) ? 1 : 2 + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5 ? 1 : (C=7) + " = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "1 ? B=5 : 2 + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) ? 1 : 2 + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "1 ? (B=5) : 2 + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "1 || (B=5) + " = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "0 && (B=5) + " = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "1 + (B=5) * " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, (C=7) + " = .err [("B", "5"), ("C", "7")]
+#guard evalArithText [("B", "2")] "((B=5) + )" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "1 + B=5" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=5; " = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=08" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=5 + 1, C=7" = .ok 7 [("B", "6"), ("C", "7")]
+#guard evalArithTextOk [("B", "2")] "B=5, " = none

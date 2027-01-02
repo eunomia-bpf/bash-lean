@@ -118,7 +118,7 @@ theorem parseArith_cr_between_signs : parseArith "1++\r2" = none := by
 theorem evalArithText_cr_1_plus_2 :
     evalArithText [] "1\r+ 2" = .err [] := by
   unfold evalArithText
-  rw [parseArith_cr_1_plus_2]
+  rw [parseArith_cr_1_plus_2, tokenize_cr_1_plus_2]
 
 theorem parseNumber_five : parseNumber "5" = some 5 := by
   have hsplit : "5".splitOn "#" = ["5"] := by
