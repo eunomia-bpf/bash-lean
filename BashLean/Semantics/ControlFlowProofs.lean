@@ -429,7 +429,7 @@ theorem evalLoopLast_body_prev {fuel : Nat} {state state' bodyState : ShellState
 
 /-- `exit` itself reports the `exit` flow with its status. -/
 theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
-    {st : UInt8} (h : exitStatus prev ["3"] = some st) :
+    {st : UInt8} (h : exitFlow prev ["3"] = some (.exit st)) :
     evalSimple (fuel + 1) state prev
         ⟨.word ⟨⟨0, 0⟩, [.literal "exit".toUTF8]⟩,
           [.word ⟨⟨0, 0⟩, [.literal "3".toUTF8]⟩]⟩ =
@@ -475,5 +475,45 @@ theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "a") (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some ["a"] := by
   simp [expandArgs, h, hrest]
+
+/-! ## `exit` argument parsing -/
+
+/-- A negative argument wraps modulo 256. -/
+theorem exitIntValue?_neg_one : exitIntValue? "-1" = some 255 := by
+  decide
+
+/-- Leading whitespace and a sign are accepted. -/
+theorem exitIntValue?_space_sign : exitIntValue? " +3 " = some 3 := by
+  decide
+
+/-- The signed 64-bit bounds are inclusive. -/
+theorem exitIntValue?_max : exitIntValue? "9223372036854775807" = some 255 := by
+  decide
+
+theorem exitIntValue?_min : exitIntValue? "-9223372036854775808" = some 0 := by
+  decide
+
+/-- Past the signed 64-bit bounds is not a number. -/
+theorem exitIntValue?_above_max : exitIntValue? "9223372036854775808" = none := by
+  decide
+
+theorem exitIntValue?_below_min : exitIntValue? "-9223372036854775809" = none := by
+  decide
+
+/-- Extra arguments end with `1` when the first is valid and `2`
+when it is not. -/
+theorem exitFlow_extra_valid : exitFlow 0 ["1", "2"] = some (.exit 1) := by
+  decide
+
+theorem exitFlow_extra_invalid : exitFlow 0 ["abc", "1"] = some (.exit 2) := by
+  decide
+
+/-- A bad single argument ends the shell with `2`. -/
+theorem exitFlow_bad : exitFlow 0 ["abc"] = some (.exit 2) := by
+  decide
+
+/-- A bare `--` takes the previous status. -/
+theorem exitFlow_bare_dashdash : exitFlow 7 ["--"] = some (.exit 7) := by
+  decide
 
 end BashLean.Semantics

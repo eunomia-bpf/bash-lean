@@ -24,6 +24,57 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "false; exit" == some 1
 #guard statusOf "exit 258" == some 2
 #guard statusOf "exit abc" == some 2
+-- `exit` argument handling, as in Bash 5.2: a signed decimal
+-- (not an arithmetic constant) modulo 256, leading whitespace and
+-- a sign accepted, trailing space or tab only, signed 64-bit
+-- bounds, a leading `--` terminator, and `2` for a bad argument
+-- or `1` for extra arguments after a valid first argument.
+#guard statusOf "exit -1" == some 255
+#guard statusOf "exit -2" == some 254
+#guard statusOf "exit -256" == some 0
+#guard statusOf "exit -257" == some 255
+#guard statusOf "exit 256" == some 0
+#guard statusOf "exit 257" == some 1
+#guard statusOf "exit 010" == some 10
+#guard statusOf "exit 0x10" == some 2
+#guard statusOf "exit +3" == some 3
+#guard statusOf "exit -" == some 2
+#guard statusOf "exit +" == some 2
+#guard statusOf "exit \"\"" == some 2
+#guard statusOf "exit \" 3\"" == some 3
+#guard statusOf "exit \"3 \"" == some 3
+#guard statusOf "exit \" +3 \"" == some 3
+#guard statusOf "exit --" == some 0
+#guard statusOf "false; exit --" == some 1
+#guard statusOf "exit -- 3" == some 3
+#guard statusOf "exit -- -1" == some 255
+#guard statusOf "exit -- abc" == some 2
+#guard statusOf "exit -- --" == some 2
+#guard statusOf "exit -- -- 3" == some 2
+#guard statusOf "exit -- 1 2" == some 1
+#guard statusOf "exit 1 2" == some 1
+#guard statusOf "exit 1 abc" == some 1
+#guard statusOf "exit abc 1" == some 2
+#guard statusOf "exit 3 --" == some 1
+#guard statusOf "exit 0 0" == some 1
+#guard statusOf "exit 9223372036854775807" == some 255
+#guard statusOf "exit -9223372036854775808" == some 0
+#guard statusOf "exit 9223372036854775808" == some 2
+#guard statusOf "exit -9223372036854775809" == some 2
+#guard statusOf "exit 18446744073709551615" == some 2
+#guard statusOf "exit -18446744073709551616" == some 2
+#guard statusOf "exit 99999999999999999999" == some 2
+#guard statusOf "exit 4294967296" == some 0
+#guard statusOf "exit 4294967297" == some 1
+#guard statusOf "X=42; exit $X" == some 42
+-- A bad or extra-argument `exit` still ends the shell in Bash 5.2:
+-- following commands do not run. These pin the flow itself, so they
+-- are not replayed against newer Bashes whose error handling differs.
+#guard (runSrc "exit abc; true").map Prod.fst == some (.exit 2)
+#guard (runSrc "exit 1 2; true").map Prod.fst == some (.exit 1)
+#guard (runSrc "exit 9223372036854775808; true").map Prod.fst == some (.exit 2)
+#guard (runSrc "(exit abc)").map Prod.fst == some (.normal 2)
+#guard (runSrc "(exit 1 2)").map Prod.fst == some (.normal 1)
 #guard statusOf "true && false" == some 1
 #guard statusOf "false && true" == some 1
 #guard statusOf "true || false" == some 0

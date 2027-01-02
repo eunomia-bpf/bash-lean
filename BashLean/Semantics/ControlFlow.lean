@@ -1,4 +1,5 @@
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.ExitArgs
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
@@ -145,19 +146,6 @@ def isLiteralWord (w : Word) (s : String) : Bool :=
   | [.literal b] => b == s.toUTF8
   | _ => false
 
-/-- The status `exit` reports: the argument as a decimal integer
-modulo 256 when it is a plain integer, the previous status when no
-argument is given, and `2` when the argument is not an integer, as
-Bash 5.2 does. -/
-def exitStatus (prev : UInt8) (args : List String) : Option UInt8 :=
-  match args with
-  | [] => some prev
-  | [s] =>
-    match digitsValue? s with
-    | some n => some (n % 256).toUInt8
-    | none => some 2
-  | _ :: _ => none
-
 /-- Run an external command through the OS model: PATH lookup, then
 `execve` in the loaded world. A lookup failure reports `127` and a
 load failure reports `126`, with the world unchanged, matching
@@ -223,8 +211,8 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
               | "true" | ":" => some (.normal 0, (restoreShellWorld w wSetup, env))
               | "false" => some (.normal 1, (restoreShellWorld w wSetup, env))
               | "exit" =>
-                match exitStatus prev argStrings with
-                | some st => some (.exit st, (restoreShellWorld w wSetup, env))
+                match exitFlow prev argStrings with
+                | some flow => some (flow, (restoreShellWorld w wSetup, env))
                 | none => none
               | "return" | "break" | "continue" => none
               | _ =>
