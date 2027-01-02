@@ -332,12 +332,45 @@ theorem tilde?_before_glob {m : Mode} {s t : Cursor} {op : GlobOp} (stops : Stri
     tildeStem?_before_glob prefixBytes start]
   rfl
 
+/-- Whether a brace-sequence endpoint or step is a decimal integer
+spelling: an optional single `+` or `-` followed by one or more
+ASCII digits. `String.toInt?` rejects a leading `+`, which Bash
+accepts (`{+1..3..+2}` expands to `1 3`), so the sign is checked
+here while the original spelling is retained for rendering. -/
+def signedInt (s : String) : Bool :=
+  let ds := match s.toList with
+    | '+' :: rest => rest
+    | '-' :: rest => rest
+    | _ => s.toList
+  !ds.isEmpty && ds.all (fun c => '0' ≤ c && c ≤ '9')
+
+/-- A leading `+` is accepted, as in Bash. -/
+theorem signedInt_plus_one : signedInt "+1" = true := rfl
+
+/-- A leading `-` is accepted, as in Bash. -/
+theorem signedInt_minus_one : signedInt "-1" = true := rfl
+
+/-- A padded signed spelling is accepted. -/
+theorem signedInt_plus_03 : signedInt "+03" = true := rfl
+
+/-- A bare digit spelling is accepted. -/
+theorem signedInt_one : signedInt "1" = true := rfl
+
+/-- Two signs are rejected: `{++1..3}` stays literal in Bash. -/
+theorem signedInt_double_plus : signedInt "++1" = false := rfl
+
+/-- A lone sign is rejected: `{+..3}` stays literal in Bash. -/
+theorem signedInt_lone_plus : signedInt "+" = false := rfl
+
+/-- Trailing non-digits are rejected: `{1..3x}` stays literal. -/
+theorem signedInt_trailing_letter : signedInt "3x" = false := rfl
+
 private def sequence? (raw : ByteArray) : Option WordPart := do
   let str ← String.fromUTF8? raw
   let a :: b :: tail := str.splitOn ".." | none
-  let valid := (a.toInt?.isSome && b.toInt?.isSome) ||
+  let valid := (signedInt a && signedInt b) ||
     (a.length == 1 && b.length == 1 && a.toList.all Char.isAlpha && b.toList.all Char.isAlpha)
-  guard (valid && tail.length ≤ 1 && tail.all (·.toInt?.isSome))
+  guard (valid && tail.length ≤ 1 && tail.all signedInt)
   return .sequence a.toUTF8 b.toUTF8 (tail.head?.map String.toUTF8)
 
 /-- Keep already-scanned inner words when the braces turn out to be literal.

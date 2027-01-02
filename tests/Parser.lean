@@ -555,6 +555,47 @@ def issue (src : String) : Option Problem :=
   let [.literal literal] := b.parts | return false
   return pwd == "+".toUTF8 && home.isEmpty && literal == "~+}".toUTF8
 
+-- A leading `+` is a decimal sign in brace sequences: `{+1..3..+2}`
+-- parses as a sequence retaining the original spellings.
+#guard parses "echo {+1..3..+2}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.sequence a b (some c)] := w.parts | return false
+  return a == "+1".toUTF8 && b == "3".toUTF8 && c == "+2".toUTF8
+
+#guard parses "echo {1..+03..4}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.sequence a b (some c)] := w.parts | return false
+  return a == "1".toUTF8 && b == "+03".toUTF8 && c == "4".toUTF8
+
+#guard parses "echo {+01..03}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.sequence a b none] := w.parts | return false
+  return a == "+01".toUTF8 && b == "03".toUTF8
+
+-- Two signs stay literal, as in Bash: `{++1..3}` is one literal word.
+#guard parses "echo {++1..3}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.literal ob, .literal inner, .literal cb] := w.parts | return false
+  return ob == "{".toUTF8 && inner == "++1..3".toUTF8 && cb == "}".toUTF8
+
+-- A lone sign stays literal: `{+..3}` falls back to literal braces.
+#guard parses "echo {+..3}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.literal ob, .literal inner, .literal cb] := w.parts | return false
+  return ob == "{".toUTF8 && inner == "+..3".toUTF8 && cb == "}".toUTF8
+
+-- A trailing non-digit stays literal: `{1..3x}` falls back to literal braces.
+#guard parses "echo {1..3x}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.literal ob, .literal inner, .literal cb] := w.parts | return false
+  return ob == "{".toUTF8 && inner == "1..3x".toUTF8 && cb == "}".toUTF8
+
+-- Quoted braces never form a sequence: `"{+1..3}"` stays literal.
+#guard parses "echo \"{+1..3}\"\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.doubleQuoted [.literal bytes]] := w.parts | return false
+  return bytes == "{+1..3}".toUTF8
+
 -- The regex parenthesis is neither a word boundary nor an extended pattern.
 #guard parses "[[ '~q' =~ ~+\\\n(q) ]]\n" (ctx := { extglob := true }) fun s => Id.run do
   let [⟨_, .compound (.conditional (.binary .regex _ rhs)) []⟩] := s.body.commands
