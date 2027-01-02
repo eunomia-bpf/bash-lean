@@ -78,6 +78,16 @@ def bracketWord (parts : List WordPart) : Word := ⟨⟨0, 0⟩, [.arithmetic .b
   .literal "+1".toUTF8]) == some "1".toUTF8.toList
 #guard staticWord? [("x", "1+2")] (arithWord [.parameter (.bare (.variable "x".toUTF8 none))])
   == some "3".toUTF8.toList
+-- Subscripted scalar names in static words: index `0` reads the
+-- scalar, other indices read as `0`; writes and increments reject.
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[0]".toUTF8]) == some "5".toUTF8.toList
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[1]".toUTF8]) == some "0".toUTF8.toList
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[1+1]".toUTF8]) == some "0".toUTF8.toList
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[0]+1".toUTF8]) == some "6".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "unset[3]".toUTF8]) == some "0".toUTF8.toList
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[0]=9".toUTF8]) == none
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[0]++".toUTF8]) == none
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[i++]".toUTF8]) == none
 #guard staticWord? [("x", "5")] (arithWord [.parameter (.braced false (.variable "x".toUTF8 none)
   (.defaulting .useDefault true [.literal "9".toUTF8])), .literal "+1".toUTF8])
   == some "6".toUTF8.toList

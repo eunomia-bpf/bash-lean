@@ -291,6 +291,221 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
         some (v, Env.set env3 name (toString v))
       | none => none
     | none => none
+  -- Subscripted reads: evaluate the index first; a subscript of `0`
+  -- reads the scalar value of `name`, every other index reads as `0`
+  -- (the element is an array element, which the scalar `Env` does not
+  -- hold). A read whose index mutates leaves the mutated `Env`.
+  | fuel + 1, env, .subscript name idx =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      if k = 0 then lookupArith fuel env2 name else some (0, env2)
+    | none => none
+  | fuel + 1, env, .preIncSub name idx =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      if k = 0 then
+        match lookupArith fuel env2 name with
+        | some (v, env3) =>
+          let v2 := wrap64 (v + 1)
+          some (v2, Env.set env3 name (toString v2))
+        | none => none
+      else some (1, env2)
+    | none => none
+  | fuel + 1, env, .preDecSub name idx =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      if k = 0 then
+        match lookupArith fuel env2 name with
+        | some (v, env3) =>
+          let v2 := wrap64 (v - 1)
+          some (v2, Env.set env3 name (toString v2))
+        | none => none
+      else some (-1, env2)
+    | none => none
+  | fuel + 1, env, .postIncSub name idx =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      if k = 0 then
+        match lookupArith fuel env2 name with
+        | some (v, env3) =>
+          let v2 := wrap64 (v + 1)
+          some (v, Env.set env3 name (toString v2))
+        | none => none
+      else some (0, env2)
+    | none => none
+  | fuel + 1, env, .postDecSub name idx =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      if k = 0 then
+        match lookupArith fuel env2 name with
+        | some (v, env3) =>
+          let v2 := wrap64 (v - 1)
+          some (v, Env.set env3 name (toString v2))
+        | none => none
+      else some (0, env2)
+    | none => none
+  -- Plain `name[idx] = rhs`: Bash evaluates the right-hand side
+  -- first, then the index, so `x[i++]=i` leaves `i=1` and `x=0`
+  -- while `x[i]=i++` leaves `x=5` and `i=1`. A write at index `0`
+  -- updates the scalar; any other index is a distinct element the
+  -- scalar `Env` cannot hold, so the value is yielded and `Env` is
+  -- left as the evaluations produced it.
+  | fuel + 1, env, .assignSub name idx e =>
+    match evalArith fuel env e with
+    | some (v, env2) =>
+      match evalArith fuel env2 idx with
+      | some (k, env3) =>
+        if k = 0 then some (wrap64 v, Env.set env3 name (toString (wrap64 v)))
+        else some (wrap64 v, env3)
+      | none => none
+    | none => none
+  -- Compound `name[idx] op= rhs`: Bash reads the current element
+  -- (evaluating the index) before the right-hand side, so
+  -- `x[i++]+=i` adds the old `i`, while `x[i]+=i++` adds the
+  -- incremented `i`. A nonzero index reads as `0` and the write
+  -- leaves `Env` as the evaluations produced it.
+  | fuel + 1, env, .addAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := wrap64 (a + b)
+            some (v, Env.set env4 name (toString v))
+          else some (wrap64 (0 + b), env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .subAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := wrap64 (a - b)
+            some (v, Env.set env4 name (toString v))
+          else some (wrap64 (0 - b), env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .mulAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := wrap64 (a * b)
+            some (v, Env.set env4 name (toString v))
+          else some (wrap64 (0 * b), env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .divAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+        if b = 0 then none
+        else if k = 0 then
+            let v := wrap64 (tdiv a b)
+            some (v, Env.set env4 name (toString v))
+          else some (wrap64 (tdiv 0 b), env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .modAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+        if b = 0 then none
+        else if k = 0 then
+            let v := wrap64 (tmod a b)
+            some (v, Env.set env4 name (toString v))
+          else some (wrap64 (tmod 0 b), env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .shlAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := shl a b
+            some (v, Env.set env4 name (toString v))
+          else some (shl 0 b, env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .shrAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := shr a b
+            some (v, Env.set env4 name (toString v))
+          else some (shr 0 b, env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .bitAndAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := bitAnd a b
+            some (v, Env.set env4 name (toString v))
+          else some (bitAnd 0 b, env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .bitXorAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := bitXor a b
+            some (v, Env.set env4 name (toString v))
+          else some (bitXor 0 b, env4)
+        | none => none
+      | none => none
+    | none => none
+  | fuel + 1, env, .bitOrAssignSub name idx e =>
+    match evalArith fuel env idx with
+    | some (k, env2) =>
+      match if k = 0 then lookupArith fuel env2 name else some (0, env2) with
+      | some (a, env3) =>
+        match evalArith fuel env3 e with
+        | some (b, env4) =>
+          if k = 0 then
+            let v := bitOr a b
+            some (v, Env.set env4 name (toString v))
+          else some (bitOr 0 b, env4)
+        | none => none
+      | none => none
+    | none => none
   | fuel + 1, env, .ternary cond thenE elseE =>
     match evalArith fuel env cond with
     | some (c, env2) =>
@@ -415,6 +630,55 @@ theorem evalArith_pow_neg_exp {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {
     evalArith (fuel + 1) env (.pow l r) = none := by
   simp only [evalArith, hl, hr]
   simp [powOpt, hb]
+
+/-- A subscript of `0` reads the scalar value of the name. -/
+theorem evalArith_subscript_zero {fuel : Nat} {env env2 : Env} {name : String} {idx : Arith}
+    (h : evalArith fuel env idx = some (0, env2)) :
+    evalArith (fuel + 1) env (.subscript name idx) = lookupArith fuel env2 name := by
+  simp only [evalArith, h]
+  simp
+
+/-- A nonzero subscript reads as `0`: the element is an array element,
+which the scalar `Env` does not hold. -/
+theorem evalArith_subscript_nonzero {fuel : Nat} {env env2 : Env} {name : String}
+    {idx : Arith} {k : Int} (hk : k ≠ 0)
+    (h : evalArith fuel env idx = some (k, env2)) :
+    evalArith (fuel + 1) env (.subscript name idx) = some (0, env2) := by
+  simp only [evalArith, h]
+  simp [hk]
+
+/-- A subscripted plain assignment evaluates the right-hand side first,
+then the index; at index `0` it writes the scalar. -/
+theorem evalArith_assignSub_zero {fuel : Nat} {env env2 env3 : Env} {name : String}
+    {idx e : Arith} {v : Int}
+    (he : evalArith fuel env e = some (v, env2))
+    (h : evalArith fuel env2 idx = some (0, env3)) :
+    evalArith (fuel + 1) env (.assignSub name idx e) =
+      some (wrap64 v, Env.set env3 name (toString (wrap64 v))) := by
+  simp only [evalArith, he, h]
+  simp
+
+/-- A subscripted plain assignment at a nonzero index yields the value
+and leaves the scalar `Env` as the evaluations produced it. -/
+theorem evalArith_assignSub_nonzero {fuel : Nat} {env env2 env3 : Env} {name : String}
+    {idx e : Arith} {v : Int} {k : Int} (hk : k ≠ 0)
+    (he : evalArith fuel env e = some (v, env2))
+    (h : evalArith fuel env2 idx = some (k, env3)) :
+    evalArith (fuel + 1) env (.assignSub name idx e) = some (wrap64 v, env3) := by
+  simp only [evalArith, he, h]
+  simp [hk]
+
+/-- A subscripted compound assignment evaluates the index, reads the
+current element, then evaluates the right-hand side; at index `0` it
+writes the scalar. -/
+theorem evalArith_addAssignSub_zero {fuel : Nat} {env env2 env3 env4 : Env} {name : String}
+    {idx e : Arith} {b a : Int}
+    (h : evalArith fuel env idx = some (0, env2))
+    (hl : lookupArith fuel env2 name = some (a, env3))
+    (he : evalArith fuel env3 e = some (b, env4)) :
+    evalArith (fuel + 1) env (.addAssignSub name idx e) =
+      some (wrap64 (a + b), Env.set env4 name (toString (wrap64 (a + b)))) := by
+  simp [evalArith, h, hl, he]
 
 end BashLean.Semantics
 

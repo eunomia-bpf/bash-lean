@@ -6,6 +6,26 @@ namespace BashLean.Semantics
 inductive Arith where
   | lit (n : Int)
   | var (name : String)
+  /-- A subscripted name `name[idx]`, where `idx` is itself an
+  arithmetic expression. A subscript of `0` selects the scalar value
+  of `name`; any other index is a distinct array element, which the
+  scalar `Env` does not hold. -/
+  | subscript (name : String) (idx : Arith)
+  | preIncSub (name : String) (idx : Arith)
+  | preDecSub (name : String) (idx : Arith)
+  | postIncSub (name : String) (idx : Arith)
+  | postDecSub (name : String) (idx : Arith)
+  | assignSub (name : String) (idx : Arith) (e : Arith)
+  | addAssignSub (name : String) (idx : Arith) (e : Arith)
+  | subAssignSub (name : String) (idx : Arith) (e : Arith)
+  | mulAssignSub (name : String) (idx : Arith) (e : Arith)
+  | divAssignSub (name : String) (idx : Arith) (e : Arith)
+  | modAssignSub (name : String) (idx : Arith) (e : Arith)
+  | shlAssignSub (name : String) (idx : Arith) (e : Arith)
+  | shrAssignSub (name : String) (idx : Arith) (e : Arith)
+  | bitAndAssignSub (name : String) (idx : Arith) (e : Arith)
+  | bitXorAssignSub (name : String) (idx : Arith) (e : Arith)
+  | bitOrAssignSub (name : String) (idx : Arith) (e : Arith)
   | neg (e : Arith)
   | pos (e : Arith)
   | not (e : Arith)
@@ -65,7 +85,7 @@ def twoOps : List String :=
    "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="]
 
 def oneOps : List String :=
-  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ","]
+  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ",", "[", "]"]
 
 /-- Skip spaces; `true` when the first non-space character is a digit. -/
 def startsWithDigit : List Char → Bool
@@ -307,6 +327,20 @@ def parsePrimary : Nat → PState → Option (Arith × PState)
       match peekAt st 1 with
       | some (.op "++") => some (.postInc n, advance (advance st))
       | some (.op "--") => some (.postDec n, advance (advance st))
+      | some (.op "[") =>
+        match parseComma fuel (advance (advance st)) with
+        | some (idx, st2) =>
+          match eatOp st2 "]" with
+          | none => none
+          | some st3 =>
+            -- A trailing `++`/`--` is a postfix only when the
+            -- subscript parse consumed the whole index: the parse
+            -- above already stopped at `]`, so this is the postfix.
+            match peek st3 with
+            | some (.op "++") => some (.postIncSub n idx, advance st3)
+            | some (.op "--") => some (.postDecSub n idx, advance st3)
+            | _ => some (.subscript n idx, st3)
+        | none => none
       | _ => some (.var n, advance st)
     | some (.op "(") =>
       match parseComma fuel (advance st) with
@@ -342,14 +376,30 @@ def parseUnary : Nat → PState → Option (Arith × PState)
       | none => none
     | some (.op "++") =>
       match peekAt st 1 with
-      | some (.name n) => some (.preInc n, advance (advance st))
+      | some (.name n) =>
+        if peekAt st 2 == some (.op "[") then
+          match parseComma fuel (advance (advance (advance st))) with
+          | some (idx, st2) =>
+            match eatOp st2 "]" with
+            | some st3 => some (.preIncSub n idx, st3)
+            | none => none
+          | none => none
+        else some (.preInc n, advance (advance st))
       | _ =>
         match parseUnary fuel (advance st) with
         | some (e, st2) => some (.pos e, st2)
         | none => none
     | some (.op "--") =>
       match peekAt st 1 with
-      | some (.name n) => some (.preDec n, advance (advance st))
+      | some (.name n) =>
+        if peekAt st 2 == some (.op "[") then
+          match parseComma fuel (advance (advance (advance st))) with
+          | some (idx, st2) =>
+            match eatOp st2 "]" with
+            | some st3 => some (.preDecSub n idx, st3)
+            | none => none
+          | none => none
+        else some (.preDec n, advance (advance st))
       | _ =>
         match parseUnary fuel (advance st) with
         | some (e, st2) => some (.neg (.neg e), st2)
@@ -422,6 +472,8 @@ where
           -- A `++`/`--` directly after an operand is not an operator:
           -- Bash splits it into two signs (`x++ ++ 1` is `x++ + +1`),
           -- so a `++` token here is a lexing artifact, not a postfix.
+          -- A subscripted operand already consumed its postfix in
+          -- `parsePrimary`, so a leftover pair here is an artifact.
           none
         else some (lhs, st)
       | _ => some (lhs, st)
@@ -629,6 +681,37 @@ def parseAssign : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
     match peek st, peekAt st 1 with
+    | some (.name n), some (.op "[") =>
+      -- `name[idx] op rhs`: parse the subscript and the assignment
+      -- operator, then the right-hand side.
+      match parseComma fuel (advance (advance st)) with
+      | some (idx, st2) =>
+        match eatOp st2 "]" with
+        | none => none
+        | some st3 =>
+          match peek st3 with
+          | some (.op op) =>
+            let mk : String → Option (String → Arith → Arith → Arith) := fun op => match op with
+              | "=" => some Arith.assignSub
+              | "+=" => some Arith.addAssignSub
+              | "-=" => some Arith.subAssignSub
+              | "*=" => some Arith.mulAssignSub
+              | "/=" => some Arith.divAssignSub
+              | "%=" => some Arith.modAssignSub
+              | "<<=" => some Arith.shlAssignSub
+              | ">>=" => some Arith.shrAssignSub
+              | "&=" => some Arith.bitAndAssignSub
+              | "^=" => some Arith.bitXorAssignSub
+              | "|=" => some Arith.bitOrAssignSub
+              | _ => none
+            match mk op with
+            | some f =>
+              match parseAssign fuel (advance st3) with
+              | some (rhs, st4) => some (f n idx rhs, st4)
+              | none => none
+            | none => parseTernary fuel st
+          | _ => parseTernary fuel st
+      | none => none
     | some (.name n), some (.op op) =>
       let mk : String → Option (String → Arith → Arith) := fun op => match op with
         | "=" => some Arith.assign

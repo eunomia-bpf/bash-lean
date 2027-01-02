@@ -29,9 +29,14 @@ Semantics, all generic (no per-command cases):
 The parser and evaluator report `none` on any input outside the
 grammar rather than approximating it.
 
-Intentionally unsupported, and reported as `none`: array elements
-such as `x[0]` (the grammar has plain names only), and the `let`
-builtin forms. Everything else in the operator grammar above is
+Intentionally unsupported, and reported as `none`: array-valued
+variables (an indexed or associative array stores elements the scalar
+`Env` does not hold, so a read or write at a nonzero subscript
+returns `0` / yields the value without writing), `name[@]` and
+`name[*]`, and the `let` builtin forms. Subscripted scalar names
+`name[idx]` are covered: `idx` is itself an arithmetic expression, a
+subscript of `0` selects the scalar value, and every other index
+reads as `0`. Everything else in the operator grammar above is
 covered.
 -/
 

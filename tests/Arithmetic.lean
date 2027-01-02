@@ -1,4 +1,5 @@
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithExpand
 
 /-! Differential checks for verified 64-bit shell arithmetic expansion
 (`$(( ... ))`), against the values Bash 5.2 produces for the same
@@ -227,6 +228,86 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard evalArithText [] "2 ** 63" = some (-9223372036854775808, [])
 #guard evalArithText [] "3 ** 41" = some (-420491770248316829, [])
 #guard evalArithText [] "2 ** 9223372036854775807" = some (0, [])
+
+-- Subscripted scalar names: a subscript of `0` selects the scalar
+-- value, any other index reads as `0`; the index is itself an
+-- arithmetic expression, evaluated before a read or increment.
+#guard inEnv [("x", "5")] "x[0]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[00]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1+1]" = some (0, [("x", "5")])
+#guard inEnv [("x", "5"), ("i", "1")] "x[i]" = some (0, [("x", "5"), ("i", "1")])
+#guard inEnv [] "unset[3]" = some (0, [])
+#guard inEnv [("x", "5")] "x[0] + 1" = some (6, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] + x[1]" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0] ? 1 : 2" = some (1, [("x", "5")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i++]" = some (5, [("x", "5"), ("i", "1")])
+#guard inEnv [("x", "5"), ("i", "1")] "x[i++]" = some (0, [("x", "5"), ("i", "2")])
+#guard inEnv [("x", "5")] "x[1/0]" = none
+#guard inEnv [("x", "5")] "x[08]" = none
+#guard inEnv [("x", "5")] "x[]" = none
+#guard inEnv [("x", "5")] "x[@]" = none
+#guard inEnv [("x", "5")] "x[0][0]" = none
+#guard inEnv [("x", "1+2")] "x[0]" = some (3, [("x", "1+2")])
+#guard inEnv [("x", "08")] "x[0]" = none
+
+-- Subscripted increments write only at index `0`.
+#guard inEnv [("x", "5")] "x[0]++" = some (5, [("x", "6")])
+#guard inEnv [("x", "5")] "++x[0]" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x[0]--" = some (5, [("x", "4")])
+#guard inEnv [("x", "5")] "--x[0]" = some (4, [("x", "4")])
+#guard inEnv [("x", "5")] "x[1]++" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "++x[1]" = some (1, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]++" = some (0, [("x", "5")])
+#guard inEnv [] "x[0]++" = some (0, [("x", "1")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i++]++" = some (5, [("x", "6"), ("i", "1")])
+#guard inEnv [("x", "5"), ("i", "0")] "++x[i++]" = some (6, [("x", "6"), ("i", "1")])
+
+-- Plain subscripted assignment evaluates the right-hand side first,
+-- then the index; only index `0` writes the scalar.
+#guard inEnv [("x", "5")] "x[0]=9" = some (9, [("x", "9")])
+#guard inEnv [("x", "5")] "x[1]=9" = some (9, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]=9" = some (9, [("x", "5")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i++]=i" = some (0, [("x", "0"), ("i", "1")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i]=i++" = some (0, [("x", "5"), ("i", "1")])
+#guard inEnv [("x", "5")] "x[0]=x[0]+1" = some (6, [("x", "6")])
+#guard inEnv [("x", "5")] "x[0]=2, x[0]" = some (2, [("x", "2")])
+
+-- Compound subscripted assignment reads the current element, then
+-- the right-hand side; nonzero indices read as `0` and do not write.
+#guard inEnv [("x", "5")] "x[0]+=2" = some (7, [("x", "7")])
+#guard inEnv [("x", "5")] "x[0]-=2" = some (3, [("x", "3")])
+#guard inEnv [("x", "5")] "x[0]*=3" = some (15, [("x", "15")])
+#guard inEnv [("x", "5")] "x[0]/=2" = some (2, [("x", "2")])
+#guard inEnv [("x", "5")] "x[0]%=3" = some (2, [("x", "2")])
+#guard inEnv [("x", "5")] "x[0]<<=1" = some (10, [("x", "10")])
+#guard inEnv [("x", "5")] "x[0]>>=1" = some (2, [("x", "2")])
+#guard inEnv [("x", "5")] "x[0]&=6" = some (4, [("x", "4")])
+#guard inEnv [("x", "5")] "x[0]^=6" = some (3, [("x", "3")])
+#guard inEnv [("x", "5")] "x[0]|=4" = some (5, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1]+=3" = some (3, [("x", "5")])
+#guard inEnv [("x", "5")] "x[-1]+=3" = some (3, [("x", "5")])
+#guard inEnv [("x", "5")] "x[1]/=2" = some (0, [("x", "5")])
+#guard inEnv [("x", "5")] "x[0]/=0" = none
+#guard inEnv [("x", "5")] "x[1]/=0" = none
+#guard inEnv [("x", "5"), ("i", "0")] "x[i++]+=i" = some (6, [("x", "6"), ("i", "1")])
+#guard inEnv [("x", "5"), ("i", "0")] "x[i]+=i++" = some (5, [("x", "5"), ("i", "1")])
+#guard inEnv [("x", "5")] "x[0]+=x[0]++" = some (10, [("x", "10")])
+
+-- Purity of subscripted forms: reads with a pure index stay pure,
+-- increments and assignments never do.
+#guard (parseArith "x[0]").map isPureArith = some true
+#guard (parseArith "x[1+1]").map isPureArith = some true
+#guard (parseArith "x[i++]").map isPureArith = some false
+#guard (parseArith "x[0]++").map isPureArith = some false
+#guard (parseArith "x[0]=9").map isPureArith = some false
+#guard parseArith "x[0]" = some (.subscript "x" (.lit 0))
+#guard parseArith "x[1+1]" = some (.subscript "x" (.add (.lit 1) (.lit 1)))
+#guard parseArith "x[0]++" = some (.postIncSub "x" (.lit 0))
+#guard parseArith "++x[0]" = some (.preIncSub "x" (.lit 0))
+#guard parseArith "x[0]=9" = some (.assignSub "x" (.lit 0) (.lit 9))
+#guard parseArith "x[0]+=9" = some (.addAssignSub "x" (.lit 0) (.lit 9))
 
 -- Direct number and parse checks.
 #guard parseNumber "0x10" = some 16

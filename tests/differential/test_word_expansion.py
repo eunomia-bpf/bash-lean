@@ -588,6 +588,18 @@ ARITH_CASES = [
     ([], "1 +", None),
     ([("x", "y"), ("y", "z=1")], "x", None),
     ([("x", "1/0")], "x", None),
+    # Subscripted scalar names: index 0 reads the scalar, any other
+    # index reads as 0. Writes and increments mutate, so they reject.
+    ([("x", "5")], "x[0]", "5"),
+    ([("x", "5")], "x[1]", "0"),
+    ([("x", "5")], "x[-1]", "0"),
+    ([("x", "5")], "x[1+1]", "0"),
+    ([("x", "5"), ("i", "1")], "x[i]", "0"),
+    ([], "unset[3]", "0"),
+    ([("x", "5")], "x[0]+1", "6"),
+    ([("x", "5")], "x[0]=9", None),
+    ([("x", "5")], "x[0]++", None),
+    ([("x", "5")], "x[0]+=2", None),
 ]
 
 
