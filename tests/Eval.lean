@@ -55,7 +55,11 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "true | true" == none
 #guard evalStatus "break" == none
 #guard evalStatus "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard evalStatus "echo a || false" == none
+#guard evalStatus "echo a || false" == some 0
+#guard evalStatus "echo -n" == some 0
+#guard evalStatus "echo -e 'x'" == some 0
+#guard evalStatus "echo -n hi > out" == some 0
+#guard evalStatus "echo -e 'a\\tb' > out" == some 0
 #guard evalStatus "X=1" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
 
@@ -92,5 +96,6 @@ def inspectLines (src : String) : Option (List String) :=
 #guard evalStatus "B=2; (( 0 && (--B ** -1) ))" == some 1
 #guard (runEval "B=2; (( 0 && (--B ** -1) ))").map (fun p => Env.lookup p.2.2 "B") ==
   some (some "2")
-#guard (runEval "B=2; (( --B ** -1 ))").map (fun p => p.2.1) == some {}
+#guard (runEval "B=2; (( --B ** -1 ))").map (fun p => (p.2.1.fs.procs.get 1).map ProcState.fds) ==
+  some (some [(2, { ofd := 2 }), (1, { ofd := 1 }), (0, { ofd := 0 })])
 #guard (runEval "B=2; (( --B ** -1 )); true").map (fun p => flowStatus p.1) == some 0

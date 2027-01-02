@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.Echo
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -46,7 +47,8 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, `let` evaluates its
+  `false`, `:` and `exit` are modelled directly, `echo` writes its
+  bytes on descriptor 1 through the OS `write` syscall, `let` evaluates its
   arguments as arithmetic expressions and `return` reports `2` outside a
   function (this layer defines no functions), and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
@@ -256,6 +258,18 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- continues in every case.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "echo" =>
+            -- `echo` writes its bytes on descriptor 1 of the
+            -- redirection setup world through the OS `write`
+            -- syscall, then the descriptor changes are restored
+            -- like any other command's, keeping the filesystem
+            -- effects of the write. A failed write reports `1`.
+            match writeAll wSetup 1 (echoBytes args) with
+            | (.ok (), wAfter) =>
+              some (.normal 0, (restoreShellWorld w wAfter, env))
+            | (.error _, wAfter) =>
+              some (.normal 1, (restoreShellWorld w wAfter, env))
+            | _ => none
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with
@@ -791,6 +805,6 @@ end
 is `0`. -/
 def evalScript (fuel : Nat) (state : ShellState) (script : Script) :
     Option FlowResult :=
-  evalList fuel state 0 script.body
+  evalList fuel (seedStandardFds state.1, state.2) 0 script.body
 
 end BashLean.Semantics

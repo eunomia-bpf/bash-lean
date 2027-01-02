@@ -280,9 +280,40 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
 -- A builtin that is not modelled rejects: 127 would select a wrong branch.
 #guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard statusOf "echo a || false" == none
-#guard statusOf "X=new echo $X" == none
+#guard statusOf "echo a || false" == some 0
+#guard statusOf "X=new echo $X" == some 0
 #guard unmodelledBuiltins.all fun name => statusOf name == none
+
+-- `echo` writes on descriptor 1: `evalScript` seeds `0`, `1` and
+-- `2`, so a bare `echo` succeeds into the seed sink; redirected
+-- to a file, the bytes land in the file.
+#guard statusOf "echo" == some 0
+#guard statusOf "echo hello world" == some 0
+#guard (runSrc "echo hello > out").map (fun p => (p.2.1.fs.inodes.get 2).map Inode.data) ==
+  some (some (.file "hello\n".toUTF8.toList))
+#guard (runSrc "echo hello > out").map (fun p => flowStatus p.1) == some 0
+#guard (runSrc "echo -n hello > out").map (fun p => (p.2.1.fs.inodes.get 2).map Inode.data) ==
+  some (some (.file "hello".toUTF8.toList))
+#guard (runSrc "echo -e 'a\tb' > out").map (fun p => (p.2.1.fs.inodes.get 2).map Inode.data) ==
+  some (some (.file "a\tb\n".toUTF8.toList))
+#guard (runSrc "echo -e 'a\\cb' > out").map (fun p => (p.2.1.fs.inodes.get 2).map Inode.data) ==
+  some (some (.file "a".toUTF8.toList))
+#guard echoBytes [] == [10]
+#guard echoBytes ["-n"] == []
+#guard echoBytes ["hello", "world"] == "hello world\n".toUTF8.toList
+#guard echoBytes ["-e", "a\\tb"] == [97, 9, 98, 10]
+#guard echoBytes ["-e", "-n", "a\\tb"] == [97, 9, 98]
+#guard echoBytes ["-E", "-e", "a\\tb"] == [97, 9, 98, 10]
+#guard echoBytes ["-e", "-E", "a\\tb"] == "a\\tb\n".toUTF8.toList
+#guard echoBytes ["-e", "\\x41\\101\\0"] == [65, 65, 0, 10]
+#guard echoBytes ["-e", "\\u00e9"] == [195, 169, 10]
+#guard echoBytes ["-e", "\\U0001F600"] == [240, 159, 152, 128, 10]
+#guard echoBytes ["-e", "\\q"] == "\\q\n".toUTF8.toList
+#guard echoBytes ["-e", "a\\cb", "ignored"] == [97]
+#guard echoBytes ["--", "-n"] == "-- -n\n".toUTF8.toList
+#guard echoBytes ["-x", "hi"] == "-x hi\n".toUTF8.toList
+#guard echoBytes ["a", "-n"] == "a -n\n".toUTF8.toList
+#guard echoBytes ["-e", "\\c"] == []
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
@@ -345,9 +376,10 @@ def parsedButUnsupported (src : String) : Bool :=
 -- The words expand before the prefix assignments.
 #guard statusOf "X=true; X=false $X" == some 0
 #guard statusOf "X=3; X=4 exit $X" == some 3
--- A quoted builtin name, and a name from an expansion, reject too.
-#guard statusOf "\"echo\" a" == none
-#guard statusOf "C=echo; $C a" == none
+-- A quoted builtin name and a name from an expansion still run the
+-- builtin once the word expands to `echo`.
+#guard statusOf "\"echo\" a" == some 0
+#guard statusOf "C=echo; $C a" == some 0
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
@@ -521,15 +553,15 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf ": > ./out; false" == some 1
 #guard statusOf "(X=2; : > ./subout); : < ./subout" == some 0
 #guard (runSrc "(X=2; : > ./subout); : < ./subout").map (fun p => Env.lookup p.2.2 "X") == some none
-#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.procs.get 1) ==
-  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
-#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.inodes.length) == some 2
-#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.nextIno) == some 2
-#guard (runSrc ": > ./out; : > ./out").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard (runSrc ": > ./out").map (fun p => (p.2.1.fs.procs.get 1).map ProcState.fds) ==
+  some (some [(2, { ofd := 2 }), (1, { ofd := 1 }), (0, { ofd := 0 })])
+#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.inodes.length) == some 3
+#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.nextIno) == some 3
+#guard (runSrc ": > ./out; : > ./out").map (fun p => p.2.1.fs.inodes.length) == some 3
 #guard (runSrc "(X=2; : > ./subout)").map (fun p => p.2.1.fs.procs.length) == some 1
-#guard (runSrc "(X=2; : > ./subout)").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard (runSrc "(X=2; : > ./subout)").map (fun p => p.2.1.fs.inodes.length) == some 3
 #guard (runSrc ": > ./out; X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
-#guard (runSrc ": > ./out; X=1").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard (runSrc ": > ./out; X=1").map (fun p => p.2.1.fs.inodes.length) == some 3
 #guard statusOf "{ : > ./grp; }; : < ./grp" == some 0
 #guard statusOf ": > ./out; : > ./out < /nonexistent" == some 1
 #guard statusOf ": > ./out; : > ./out < /nonexistent; : < ./out" == some 0
