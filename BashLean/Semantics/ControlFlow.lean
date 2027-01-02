@@ -29,13 +29,15 @@ What is modelled:
 
 * A `CommandList` runs its chains in order, threading the world and
   the environment; a chain's status is its last executed pipeline's.
-  A background separator (`&`) is the same sequencing here: this
-  layer runs the chain synchronously, so it has the same status and
-  environment effect as `;` (concurrent execution needs the `OS`
-  fork/switch machinery, which pipelines will use next).
+  A background separator (`&`) rejects: Bash runs the chain in a
+  subshell concurrently, so its status is `0` and its effects race
+  with the rest of the list. Failing closed is safer than pretending
+  the chain runs synchronously.
 * `&&` / `||` are left-associative and short-circuit on the current
-  status. `!` negates a normal status but passes an `exit` through
-  unnegated, as in Bash. `time` is transparent.
+  status. Each `!` negates a normal status, so an odd number of `!`
+  prefixes inverts it and an even number leaves it unchanged;
+  `exit` passes through unnegated, as in Bash. `time` is
+  transparent.
 * A simple command expands its leading assignments and its words with
   the statically determined fragment (`staticString?`). A command
   made only of assignments updates the environment and returns `0`.
@@ -319,7 +321,9 @@ def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-- Evaluate an `if` / `elif` / `else` chain. A branch runs only
 when its condition's status is `0`; a condition that never succeeds
-runs `otherwise`, or returns `0` when there is none, as in Bash. -/
+runs `otherwise`, or returns `0` when there is none, as in Bash.
+The selected body and the next `elif` condition see the status of
+the condition that selected them, as in Bash. -/
 def evalIf (fuel : Nat) (state : ShellState) (prev : UInt8)
     (branches : OneOrMore (BranchF Command))
     (otherwise : Option CommandList) : Option FlowResult :=
@@ -330,15 +334,15 @@ def evalIf (fuel : Nat) (state : ShellState) (prev : UInt8)
     | none => none
     | some (flow, state') =>
       if flowIsExit flow then some (flow, state')
-      else if flowStatus flow == 0 then evalList fuel state' prev branches.first.body
+      else if flowStatus flow == 0 then evalList fuel state' (flowStatus flow) branches.first.body
       else
         match branches.rest with
         | [] =>
           match otherwise with
           | none => some (.normal 0, state')
-          | some body => evalList fuel state' prev body
+          | some body => evalList fuel state' (flowStatus flow) body
         | b :: rest =>
-          evalIf fuel state' prev ⟨b, rest⟩ otherwise
+          evalIf fuel state' (flowStatus flow) ⟨b, rest⟩ otherwise
 
 /-- Run a `while` / `until` loop, one condition-and-body round per
 unit of fuel. The status is the body's last status, or `0` when the
@@ -366,7 +370,7 @@ def evalLoopLast (fuel : Nat) (state : ShellState) (prev : UInt8)
           | .whileTrue => flowStatus flow == 0
           | .untilTrue => flowStatus flow != 0
         if shouldRun then
-          match evalList fuel state' prev body with
+          match evalList fuel state' (flowStatus flow) body with
           | none => none
           | some (bodyFlow, bodyState) =>
             if flowIsExit bodyFlow then some (bodyFlow, bodyState)
@@ -398,19 +402,20 @@ def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
         | .explicitWords words =>
           match expandArgs state.2 words with
           | none => none
-          | some values => evalIterateValues fuel state prev varName values body
+          | some values => evalIterateValues fuel state prev varName values body 0
 
 /-- Iterate over already-expanded values, one body run per unit of
 fuel, threading the environment so assignments inside the body see
-the current loop variable. -/
+the current loop variable. The status is the last body status, or
+`0` when there is no iteration, as in Bash. -/
 def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (varName : String) (values : List String) (body : CommandList) :
+    (varName : String) (values : List String) (body : CommandList) (last : UInt8) :
     Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
     match values with
-    | [] => some (.normal prev, state)
+    | [] => some (.normal last, state)
     | v :: rest =>
       let nextState := (state.1, Env.set state.2 varName v)
       match evalList fuel nextState prev body with
@@ -418,7 +423,8 @@ def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
       | some (flow, state') =>
         if flowIsExit flow then some (flow, state')
         else
-          match evalIterateValues fuel state' (flowStatus flow) varName rest body with
+          match evalIterateValues fuel state' (flowStatus flow) varName rest body
+              (flowStatus flow) with
           | none => none
           | some (restFlow, finalState) => some (restFlow, finalState)
 
@@ -685,15 +691,20 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
 
 /-- Run one pipeline. Only a single stage is modelled: a multi-stage
 pipeline needs the fork/pipe wiring that `planStageWire` plans but
-no layer yet executes, so it rejects. `!` negates the stage's
-status; `time` prefixes are transparent. -/
+no layer yet executes, so it rejects. Each `!` prefix negates the
+stage's status, so an odd number inverts it and an even number
+leaves it unchanged; `time` prefixes are transparent. -/
 def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
     (pipe : Pipeline) : Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
     match pipe with
-    | .prefixOnly _ => some (.normal prev, state)
+    | .prefixOnly prefixes =>
+      -- A pipeline with only prefixes behaves as if its command
+      -- succeeded: an odd number of `!` gives `1`, an even number `0`,
+      -- whatever the previous status was.
+      some (.normal (if prefixes.toList.countP (· == .negate) % 2 == 1 then 1 else 0), state)
     | .commands prefixes first rest =>
       if !rest.isEmpty then none
       else
@@ -703,7 +714,7 @@ def evalPipeline (fuel : Nat) (state : ShellState) (prev : UInt8)
           -- `!` negates a normal status but passes `exit` through
           -- unnegated, as in Bash.
           if flowIsExit flow then some (flow, state')
-          else some (.normal (if prefixes.any (fun p => p == .negate) then
+          else some (.normal (if prefixes.countP (· == .negate) % 2 == 1 then
               (if flowStatus flow == 0 then 1 else 0) else flowStatus flow), state')
 
 /-- Run one `&&` / `||` chain. Each connector tests the current
@@ -743,9 +754,10 @@ def evalAndOrRest (fuel : Nat) (state : ShellState) (cur : UInt8)
           else evalAndOrRest fuel state' (flowStatus flow) more
 
 /-- Run a command list: its terminated chains in order, then the
-final chain if present. A separator (`;`, newline or `&`) does not
-change the sequencing in this layer; the status is the last chain's.
-The empty list preserves the previous status and state. -/
+final chain if present. A `;` or newline separator sequences the
+chains; a background separator (`&`) rejects the list, since the
+chain would run concurrently in a subshell. The status is the last
+chain's. The empty list preserves the previous status and state. -/
 def evalList (fuel : Nat) (state : ShellState) (prev : UInt8)
     (body : CommandList) : Option FlowResult :=
   match fuel with
@@ -753,7 +765,9 @@ def evalList (fuel : Nat) (state : ShellState) (prev : UInt8)
   | fuel + 1 =>
     evalListChains fuel state prev body.terminated body.final
 
-/-- Run the terminated chains, then the final chain. -/
+/-- Run the terminated chains, then the final chain. A background
+separator rejects: the chain runs in a subshell concurrently, so its
+status is `0` and its effects race with the rest of the list. -/
 def evalListChains (fuel : Nat) (state : ShellState) (prev : UInt8)
     (terminated : List (AndOr × Separator)) (final : Option AndOr) :
     Option FlowResult :=
@@ -765,6 +779,7 @@ def evalListChains (fuel : Nat) (state : ShellState) (prev : UInt8)
       match final with
       | none => some (.normal prev, state)
       | some chain => evalAndOr fuel state prev chain
+    | (chain, .background) :: _ => none
     | (chain, _) :: rest =>
       match evalAndOr fuel state prev chain with
       | none => none
