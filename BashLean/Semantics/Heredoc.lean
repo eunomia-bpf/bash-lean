@@ -119,9 +119,11 @@ theorem hereBodyBytes_glob_none (env : Env) :
   simp [hereBodyBytes, whenQuotedOk, expandParts, expandPart]
 
 /-- The ordinary static expansion, when available, is sufficient.
-In particular there is no extra premise about unquoted parameters. -/
+In particular there is no extra premise about unquoted parameters.
+The premise is stated on `expandParts`: brace parts are literal
+data in a here-string, so they never reach the word-list layer. -/
 theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
-    (h : staticWord? env w = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
+    (h : expandParts env w.parts = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
   suffices ∀ ps : List WordPart, ∀ v, expandParts env ps = some v →
       expandParts env (ps.flatMap (hereStringPart env)) = some v by
     rw [hereStringBytes, this w.parts bs h, Option.map_some]
@@ -215,7 +217,7 @@ theorem hereStringBytes_literal (env : Env) (s : String) :
     hereStringBytes env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ =
       some (s.toUTF8.toList ++ [10]) := by
   apply hereStringBytes_of_static
-  exact staticWord?_literal env s.toUTF8
+  simp [expandParts, expandPart]
 
 /-- An unquoted scalar contributes its entire value. A missing variable
 contributes no bytes, so the final newline is still present. -/
@@ -227,7 +229,7 @@ theorem hereStringBytes_bare (env : Env) (name : String) (s : Span) :
     rw [String.fromUTF8?, dite_eq_left name.isValidUTF8]
     rfl
   cases h : Env.lookup env name <;>
-    simp [staticWord?, expandParts, expandPart, expandParam, decode, h]
+    simp [expandParts, expandPart, expandParam, decode, h]
 
 theorem hereStringBytes_quotedParam (val : String) :
     hereStringBytes [("X", val)]

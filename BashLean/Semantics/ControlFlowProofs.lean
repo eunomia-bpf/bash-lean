@@ -1,4 +1,5 @@
 import BashLean.Semantics.ControlFlow
+import BashLean.Semantics.BraceProofs
 
 namespace BashLean.Semantics
 
@@ -141,7 +142,9 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, []⟩ =
       some (.normal 0, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
-    expandPrefix, staticString?, staticWord?, expandParts, expandPart, expandArgs,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList]
 
@@ -150,7 +153,9 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "false".toUTF8]⟩, []⟩ =
       some (.normal 1, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
-    expandPrefix, staticString?, staticWord?, expandParts, expandPart, expandArgs,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList]
 
@@ -227,7 +232,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
       some (.normal 127, (w, env)) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
-    expandPrefix, staticString?, staticWord?, expandParts, expandPart, expandArgs,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs,
     runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
@@ -485,8 +492,8 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
           [.word ⟨⟨0, 0⟩, [.literal "3".toUTF8]⟩]⟩ =
       some (.exit st, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
-    splitAssignmentPrefix, expandPrefix, staticString?, staticWord?,
-    expandParts, expandPart, expandArgs, h,
+    splitAssignmentPrefix, expandPrefix, staticString?, staticWord?, staticWords?,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords, expandParts, expandPart, expandArgs, h,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap]
 

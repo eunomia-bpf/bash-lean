@@ -31,22 +31,6 @@ theorem expandParts_cons {env : Env} {p : WordPart} {rest : List WordPart}
     expandParts env (p :: rest) = some (v ++ r) := by
   simp only [expandParts, hp, hr]
 
-theorem staticWord?_cons {env : Env} {p : WordPart} {rest : List WordPart}
-    {v : List UInt8} {r : List UInt8}
-    (hp : expandPart env p = some v) (hr : expandParts env rest = some r) :
-    staticWord? env ⟨⟨0, 0⟩, p :: rest⟩ = some (v ++ r) := by
-  simp only [staticWord?, expandParts_cons hp hr]
-
-theorem staticWord?_nil (env : Env) :
-    staticWord? env ⟨⟨0, 0⟩, []⟩ = some [] := by
-  simp only [staticWord?, expandParts_nil]
-
-/-- An unquoted literal expands to its own bytes, including when the
-literal is the only part of the word. -/
-theorem staticWord?_literal (env : Env) (b : ByteArray) :
-    staticWord? env ⟨⟨0, 0⟩, [.literal b]⟩ = some b.toList := by
-  simp [staticWord?, expandParts, expandPart]
-
 /-- An unset variable takes the default operand, colon or not. -/
 theorem expandDefaulting_useDefault_unset {env : Env} {n : String}
     {testNull : Bool} {operand : List WordPart}
@@ -119,26 +103,6 @@ theorem expandDefaulting_error_none (env : Env) (p : Parameter (List WordPart))
     (testNull : Bool) (operand : List WordPart) :
     expandDefaulting env p .errorIfUnset testNull operand = none := by
   cases h : lookupVar p env <;> simp [expandDefaulting, h]
-
-/-- Top level: an unset variable takes the `${V:-word}` default. -/
-theorem staticWord?_useDefault_unset (env : Env) (operand : List WordPart)
-    (h : Env.lookup env "V" = none) :
-    staticWord? env ⟨⟨0, 0⟩, [.parameter (.braced false
-      (.variable "V".toUTF8 none) (.defaulting .useDefault true operand))]⟩ =
-      expandParts env operand := by
-  simp only [staticWord?, expandParts, expandPart, expandBraced,
-    expandDefaulting_useDefault_unset h]
-  cases expandParts env operand <;> simp
-
-/-- Top level: a set, nonempty variable selects the `${V:+word}` alternate. -/
-theorem staticWord?_useAlternate_set (env : Env) (operand : List WordPart)
-    (h : Env.lookup env "V" = some "x") :
-    staticWord? env ⟨⟨0, 0⟩, [.parameter (.braced false
-      (.variable "V".toUTF8 none) (.defaulting .useAlternate true operand))]⟩ =
-      expandParts env operand := by
-  simp only [staticWord?, expandParts, expandPart, expandBraced,
-    expandDefaulting_useAlternate_set h (by decide)]
-  cases expandParts env operand <;> simp
 
 /-- A matching literal prefix is removed by `${NAME#pat}`. -/
 theorem removePrefix_of_hasPrefix {pat value : List UInt8}
