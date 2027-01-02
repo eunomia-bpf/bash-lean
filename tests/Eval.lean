@@ -61,3 +61,21 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
   some (some "2")
 #guard (runEval "B=2; (( --B ** -1 ))").map (fun p => p.2.1) == some {}
 #guard (runEval "B=2; (( --B ** -1 )); true").map (fun p => flowStatus p.1) == some 0
+
+-- A syntax error in `(( ... ))` keeps the effects reached before
+-- it and reports status 1, with the world unchanged. A comma
+-- segment, a parenthesized assignment, a variable re-parse, an
+-- invalid octal and a postfix increment all keep their updates;
+-- a text after the error never runs.
+#guard evalStatus "B=2; (( B=5, )); [[ $B == 5 ]]" == some 0
+#guard evalStatus "B=2; (( B=5, )); [[ $B == 2 ]]" == some 1
+#guard evalStatus "B=2; (( (B=5) + )); [[ $B == 5 ]]" == some 0
+#guard evalStatus "B=2; A=; (( B=5, 1 + $A )); [[ $B == 5 ]]" == some 0
+#guard evalStatus "B=2; (( B=5, 08 )); [[ $B == 5 ]]" == some 0
+#guard evalStatus "B=2; (( B=5, C=1 )); [[ $B == 5 ]]" == some 0
+#guard evalStatus "B=2; (( B=5 + 08 )); [[ $B == 2 ]]" == some 0
+#guard evalStatus "B=2; (( B++ + 08 )); [[ $B == 3 ]]" == some 0
+#guard evalStatus "B=2; (( B=5, 08 ))" == some 1
+#guard (runEval "B=2; (( B=5, 08 ))").map (fun p => Env.lookup p.2.2 "B") ==
+  some (some "5")
+#guard (runEval "B=2; (( B=5, 08 ))").map (fun p => p.2.1) == some {}

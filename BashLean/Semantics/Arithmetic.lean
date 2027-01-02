@@ -526,12 +526,26 @@ def evalArithDefault (env : Env) (e : Arith) : ArithResult :=
   evalArith defaultFuel env e
 
 /-- Parse and evaluate an arithmetic expansion body in one step.
-Unparseable source is `err` with the input environment; other
-failures carry the environment reached at the failure. -/
+A source that parses wholly evaluates through `evalArith`, whose
+errors carry the environment reached at the failure. A source
+that does not parse wholly may still have completed a closed
+leading prefix before the syntax error: Bash evaluates while it
+reads, so `B=5, 08` and `(B=5) + 08` keep `B=5`, while `B=5 + 08`
+keeps nothing, because the assignment's right-hand side was
+still open when the error hit. `parseArithPrefix` recovers
+exactly that prefix; it is evaluated and its error, runtime or
+parse, reports the environment reached. When no closed prefix
+exists, the result is `err` with the input environment. -/
 def evalArithText (env : Env) (src : String) : ArithResult :=
   match parseArith src with
   | some e => evalArithDefault env e
-  | none => .err env
+  | none =>
+    match parseArithPrefix src with
+    | some e =>
+      match evalArithDefault env e with
+      | .ok _ env' => .err env'
+      | .err env' => .err env' -- runtime error in the prefix: same reached environment
+    | none => .err env
 
 /-- The success case of `evalArithText` as a pair, or `none` on
 any failure. The stateful entry points use `evalArithText` itself

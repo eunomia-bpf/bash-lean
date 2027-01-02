@@ -482,3 +482,27 @@ end ArithmeticTests
 #guard evalArithText [("B", "2")] "0 && (--B ** -1)" = .err [("B", "2")]
 #guard evalArithText [("B", "9")] "1 || (B=5) ** -1" = .err [("B", "9")]
 #guard evalArithText [("B", "9")] "0 ? (B=5) : 2 ** -1" = .err [("B", "9")]
+
+-- A syntax error keeps the effects Bash reached before it: the
+-- closed leading prefix runs, the rest does not. An assignment
+-- whose right-hand side was still open when the error hit is
+-- never committed, and no text after the error runs.
+#guard evalArithText [("B", "2")] "B=5, " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) + " = .err [("B", "5")]
+#guard evalArithText [("B", "2"), ("A", "")] "B=5, 1 + $A, " = .err [("B", "5"), ("A", "")]
+#guard evalArithText [("B", "2")] "B=5, 08" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, C=1, " = .err [("B", "5"), ("C", "1")]
+#guard evalArithText [("B", "2"), ("C", "9")] "B=5, C=1, " = .err [("B", "5"), ("C", "1")]
+#guard evalArithText [("B", "2")] "B=5 + 08" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "B=5 + " = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "1 + (B=5) 08" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B++ + 08" = .err [("B", "3")]
+#guard evalArithText [("B", "2")] "B=5 08" = .err [("B", "5")]
+#guard evalArithText [] "08" = .err []
+#guard evalArithText [("A", "")] "A=08" = .err [("A", "")]
+#guard evalArithText [("B", "2")] "B=5, 1/0" = .err [("B", "5")]
+#guard parseArithPrefix "B=5, 08" = some (.assign "B" (.lit 5))
+#guard parseArithPrefix "B=5 + 08" = none
+#guard parseArithPrefix "B=5, C=1, " = some (.comma (.assign "B" (.lit 5)) (.assign "C" (.lit 1)))
+#guard parseArith "B=5, C=1" = some (.comma (.assign "B" (.lit 5)) (.assign "C" (.lit 1)))
+#guard parseArithPrefix "B=5 +" = none

@@ -324,14 +324,6 @@ theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-! ## Status threading laws -/
 
-/-- An omitted `in` iterates over the positional parameters, which
-the environment model does not carry, so the loop rejects instead
-of reporting success with the body unrun. -/
-theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (name : ByteArray) (body : CommandList) :
-    evalIterate fuel state prev .forEach name .positional body = none := by
-  cases hname : String.fromUTF8? name <;> simp [evalIterate, hname]
-
 /-- An empty `for` list succeeds without running the body, whatever
 the incoming status is. -/
 theorem evalIterateValues_nil (fuel : Nat) (state : ShellState) (prev : UInt8)
@@ -496,5 +488,19 @@ theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : S
     (he : evalArithText env src = .err env') :
     evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
   simp only [evalArithCommand, hs, he]
+
+/-- A parse error keeps the environment reached by the closed
+leading prefix: when `parseArith` rejects the whole source but
+`parseArithPrefix` recovers an expression, the command reports
+status `1`, the world is unchanged, and the environment is the
+one the recovered expression reached. -/
+theorem evalArithCommand_parse_err_prefix {w : World} {env env' : Env}
+    {word : Word} {src : String} {e : Arith}
+    (hs : staticString? env word = some src)
+    (hp : parseArith src = none)
+    (hr : parseArithPrefix src = some e)
+    (he : evalArithDefault env e = .err env') :
+    evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
+  simp only [evalArithCommand, hs, evalArithText, hp, hr, he]
 
 end BashLean.Semantics

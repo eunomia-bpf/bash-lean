@@ -502,4 +502,63 @@ def parseArith (src : String) : Option Arith :=
     | some (e, st) => if st.pos = toks.length then some e else none
     | none => none
 
+-- A character that continues a number or name token (`08`, `x1`,
+-- `16#ff`): a candidate ending in one and followed by one has cut
+-- a token, so it is not a complete expression.
+def isTokenCont (c : Char) : Bool :=
+  isDigitC c || isAlphaC c || c == '#' || c == '@'
+
+-- A character that may start a binary or assignment operator,
+-- which binds into the expression to its left.
+def isBinaryStart (c : Char) : Bool :=
+  c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+  c == '<' || c == '>' || c == '=' || c == '&' || c == '^' ||
+  c == '|' || c == '?' || c == ':'
+
+-- Whether the expression ending at `cand` is complete before
+-- the next significant character `nxt` of the dropped suffix.
+-- A dropped operator binds into the expression, so only a
+-- prefix closed by `)`, `]`, `++` or `--` counts (`(B=5) + 08`
+-- keeps `B=5`, `B=5 + 08` keeps nothing); a prefix ending in an
+-- operator (`B=5 +`) or in the middle of a token (`B=5, 0` from
+-- `08`) is not complete.
+def prefixClosed (cand : List Char) (nxt : Char) : Bool :=
+  match cand.getLast? with
+  | none => false
+  | some last =>
+    if isBinaryStart nxt then
+      if isTokenCont last then false
+      else match tokenizeChars cand with
+        | some ts => match ts.reverse.head? with
+          | some (.op o) => o = ")" || o = "]" || o = "++" || o = "--"
+          | _ => false
+        | none => false
+    else if isTokenCont last && isTokenCont nxt then false
+    else !isBinaryStart last
+
+/-- The longest character prefix of `cs` of length at most `k`
+that parses wholly and is closed before the next significant
+character of the dropped suffix, or `none`. -/
+def recoverByDrop : List Char → Nat → Option Arith
+  | _, 0 => none
+  | cs, k + 1 =>
+    let cand := cs.take k
+    match parseArith (String.ofList cand) with
+    | some e =>
+      match (cs.drop k).dropWhile isSpaceC with
+      | [] => some e
+      | nxt :: _ =>
+        if prefixClosed cand nxt then some e
+        else recoverByDrop cs k
+    | none => recoverByDrop cs k
+
+/-- Recover the effects Bash reached before a syntax error in an
+arithmetic source. The whole source does not parse, but the
+longest closed character prefix does: `B=5, 08` and
+`(B=5) + 08` keep `B=5`, while `B=5 + 08` keeps nothing, because
+the assignment's right-hand side was still open. A `none`
+means no effect may be claimed. -/
+def parseArithPrefix (src : String) : Option Arith :=
+  recoverByDrop src.toList src.toList.length
+
 end BashLean.Semantics
