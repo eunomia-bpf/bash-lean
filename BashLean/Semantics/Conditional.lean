@@ -414,6 +414,23 @@ def arithOperand (env : Env) (w : Word) : Option ArithResult :=
   | none => none
   | some src => some (evalArithText env src)
 
+/-- The `[[ -v name ]]` test: whether `name` is a plain variable
+name and the environment binds it. `Env` has no arrays, so a
+subscripted or otherwise non-plain name is not a variable this
+layer can bind and answers `false`, as a subscripted name that is
+not set does in Bash. -/
+def variableSet? (env : Env) (name : String) : Bool :=
+  isVarName name && (Env.lookup env name).isSome
+
+/-- The `[[ -o name ]]` test for the shell options whose state
+this evaluator tracks: `braceexpand` starts on and stays on, as
+no modelled construct turns it off. Any other option name —
+including unknown ones — answers `false` rather than rejecting,
+matching Bash, which reports `1` for an option that is off or
+unknown instead of failing. -/
+def shellOption? (name : String) : Bool :=
+  name == "braceexpand"
+
 /-- The numeric comparison of two `[[ … ]]` operands, evaluated as
 arithmetic. The operands evaluate left to right, threading the
 environment into the right-hand operand. An arithmetic error in

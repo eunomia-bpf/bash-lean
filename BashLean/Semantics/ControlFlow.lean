@@ -654,7 +654,8 @@ def evalConditionalBool (fuel : Nat) (world : World) (env : Env)
         match op, staticString? env w with
         | .emptyString, some s => some (s == "", env)
         | .nonemptyString, some s => some (s != "", env)
-        | .variableSet, some n => some ((Env.lookup env n).isSome, env)
+        | .variableSet, some n => some (variableSet? env n, env)
+        | .option, some n => some (shellOption? n, env)
         | _, _ => none
     | .binary .matchSingle lhs rhs =>
       match matchPattern env lhs rhs with
