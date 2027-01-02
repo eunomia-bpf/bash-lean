@@ -551,12 +551,25 @@ def namesWord (stem : String) (mode : AllElements) : Word :=
     == some "FOOFOO_BAR".toUTF8.toList
 #guard staticWord? [("IFS", " x"), ("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .star)
     == some "FOO FOO_BAR".toUTF8.toList
--- Empty or non-name stems are bad substitutions; `indices` stays rejected.
+-- Empty or non-name stems are bad substitutions.
 #guard staticWord? [("FOO", "1")] (namesWord "" .at) == none
 #guard staticWord? [("FOO", "1")] (namesWord "" .star) == none
 #guard staticWord? [("FOO", "1")] (namesWord "1F" .at) == none
-#guard staticWord? [("FOO", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "FOO".toUTF8 .at)]⟩ == none
-#guard staticWord? [("FOO", "1")] ⟨⟨0, 0⟩, [.parameter (.indices "FOO".toUTF8 .star)]⟩ == none
+/-- A `${!name[@]}` / `${!name[*]}` word. -/
+def indicesWord (name : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.indices name.toUTF8 mode)]⟩
+-- Scalar indices: a set variable has the single index `0`, set-but-empty
+-- included; an unset variable has none; a digit-leading name is bad.
+#guard staticWord? [("FOO", "1")] (indicesWord "FOO" .at) == some "0".toUTF8.toList
+#guard staticWord? [("FOO", "1")] (indicesWord "FOO" .star) == some "0".toUTF8.toList
+#guard staticWord? [("FOO", "")] (indicesWord "FOO" .at) == some "0".toUTF8.toList
+#guard staticWord? [] (indicesWord "FOO" .at) == some []
+#guard staticWord? [] (indicesWord "FOO" .star) == some []
+#guard staticWord? [("FOO", "1")] (indicesWord "1F" .at) == none
+#guard patExpand "cmd ${!FOO[@]}" [("FOO", "hello")] == some "0".toUTF8.toList
+#guard patExpand "cmd ${!FOO[*]}" [("FOO", "hello")] == some "0".toUTF8.toList
+#guard patExpand "cmd ${!FOO[@]}" [] == some []
+#guard patExpand "cmd ${!1FOO[@]}" [("FOO", "hello")] == none
 -- Parsed prefix name lists agree with the hand-built words.
 #guard patExpand "cmd ${!F@}" [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3")] ==
     some "FOO FOO_BAR".toUTF8.toList
