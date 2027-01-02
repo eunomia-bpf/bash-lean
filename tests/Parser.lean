@@ -298,6 +298,23 @@ private def pairedHeaders :=
     doc.delimiterWord.span.read? s.source == some "$'E\\x4e\\104'".toUTF8 &&
     (doc.terminator.bind (·.read? s.source)) == some "\tEND\n".toUTF8
 
+-- A `$'\u00e9'` heredoc delimiter binds under the effective locale:
+-- `C` keeps the ASCII spelling (so the UTF-8 line is body), `C.UTF-8`
+-- decodes it (so the UTF-8 line terminates). The byte escape `\xe9`
+-- is a locale-independent control: one byte in both locales,
+-- pinned by `decodeAnsiC_locale_independent`.
+#guard parses "cat <<$'\\u00e9'\nfirst\né\nexit 0\n\\u00E9\n" (ctx := { locale := .ascii }) fun s => Id.run do
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal b := doc.body | return false
+  return doc.delimiter == "\\u00E9".toUTF8 && b == "first\né\nexit 0\n".toUTF8
+
+#guard parses "cat <<$'\\u00e9'\nfirst\né\nexit 0\n" fun s => Id.run do
+  let [cmd, _] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  let .literal b := doc.body | return false
+  return doc.delimiter == "é".toUTF8 && b == "first\n".toUTF8
+
 #guard parses "cat <<$\"EOF\"\n$v\nEOF\n" fun s => Id.run do
   let [cmd] := s.body.commands | return false
   let [doc] := hereDocs cmd.value.immediateRedirections | return false
@@ -305,7 +322,7 @@ private def pairedHeaders :=
   return body == "$v\n".toUTF8 && doc.delimiter == "EOF".toUTF8
 
 #guard Id.run do
-  let .ok b := decodeAnsiC "\\u03bb\\cA\\t\\q\\xFF\\000more".toUTF8 | return false
+  let .ok b := decodeAnsiC .utf8 "\\u03bb\\cA\\t\\q\\xFF\\000more".toUTF8 | return false
   return b == ("λ".toUTF8.push 1 ++ "\t\\q".toUTF8).push 255
 
 #guard parses "x >-" fun s => Id.run do

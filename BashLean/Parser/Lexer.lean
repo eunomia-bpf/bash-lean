@@ -1,4 +1,5 @@
 import BashLean.Syntax.Ast
+import BashLean.Parser.AnsiC
 
 /-! Byte-oriented shell token boundaries. Words are scanned in their grammar
 context, since a nested substitution can itself contain a full command list. -/
@@ -11,6 +12,9 @@ structure ParseCtx where
   posix : Bool := false
   extglob : Bool := false
   maxDepth : Nat := 128
+  /-- The effective locale class, used when decoding ANSI-C `\u`/`\U`
+  escapes: UTF-8 by default, `ascii` for a single-byte locale. -/
+  locale : LocaleKind := .utf8
 
 inductive Problem where
   | error | incomplete | unsupported
