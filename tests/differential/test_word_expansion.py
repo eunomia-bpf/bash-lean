@@ -500,6 +500,11 @@ NAMES_CASES = [
     ([("IFS", "ab"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOOaFOO_BAR"),
     ([("IFS", ""), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOOFOO_BAR"),
     ([("IFS", " x"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOO FOO_BAR"),
+    # Multibyte first IFS character joins with its full UTF-8 bytes
+    # (U+0100 is two bytes, U+20AC is three); ASCII controls above.
+    ([("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")], "ZZ", "*", "ZZ_AĀZZ_B"),
+    ([("IFS", "€"), ("ZZ_A", "1"), ("ZZ_B", "2")], "ZZ", "*", "ZZ_A€ZZ_B"),
+    ([("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")], "ZZ", "@", "ZZ_A ZZ_B"),
 ]
 
 
