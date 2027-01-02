@@ -692,6 +692,47 @@ theorem decodeEscapes_literal_and_nul :
   · have h1 : digitValueOf.go 8 3 [48, 98] 0 = 0 := by decide
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
 
+/-- A `\cX` whose control byte is zero truncates: `\c@` and `\c\0`
+both end the value, while a nonzero control byte (`\cA`) decodes
+and decoding continues. -/
+theorem decodeEscapes_control_nul_truncates :
+    decodeEscapes [97, 92, 99, 64, 98] = [97] ∧
+    decodeEscapes [97, 92, 99, 0, 98] = [97] ∧
+    decodeEscapes [97, 92, 99, 65, 98] = [97, 1, 98] := by
+  simp [decodeEscapes, escapeByteE]
+  decide
+
+/-- An octal escape that narrows to zero truncates, not just an
+explicit zero: `\400` (256) ends the value, while `\401` (257)
+decodes to byte `1` and `\777` (511) to byte `255`. -/
+theorem decodeEscapes_octal_wrap_truncates :
+    decodeEscapes [97, 92, 52, 48, 48, 98] = [97] ∧
+    decodeEscapes [97, 92, 52, 48, 49, 98] = [97, 1, 98] ∧
+    decodeEscapes [97, 92, 55, 55, 55, 98] = [97, 255, 98] := by
+  constructor
+  · have h1 : digitValueOf.go 8 3 [52, 48, 48, 98] 0 = 256 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+  constructor
+  · have h1 : digitValueOf.go 8 3 [52, 48, 49, 98] 0 = 257 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+  · have h1 : digitValueOf.go 8 3 [55, 55, 55, 98] 0 = 511 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+
+/-- A `\u` or `\U` escape of zero truncates, while a nonzero code
+point decodes as UTF-8. -/
+theorem decodeEscapes_unicode_zero_truncates :
+    decodeEscapes [97, 92, 117, 48, 48, 48, 48, 98] = [97] ∧
+    decodeEscapes [97, 92, 85, 48, 48, 48, 48, 48, 48, 48, 48, 98] = [97] ∧
+    decodeEscapes [97, 92, 85, 48, 48, 48, 48, 48, 48, 48, 49, 98] = [97, 1, 98] := by
+  constructor
+  · have h1 : digitValueOf.go 16 4 [48, 48, 48, 48, 98] 0 = 0 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+  constructor
+  · have h1 : digitValueOf.go 16 8 [48, 48, 48, 48, 48, 48, 48, 48, 98] 0 = 0 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+  · have h1 : digitValueOf.go 16 8 [48, 48, 48, 48, 48, 48, 48, 49, 98] 0 = 1 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, utf8OfCode, h1]
+
 /-- A variable whose text parses as a literal evaluates to that
 literal, wrapped to 64 bits, without changing the environment. -/
 theorem evalArith_var_lit {fuel : Nat} {env : Env} {name text : String} {k : Int}

@@ -285,6 +285,17 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "abc")] (trWord .escaped) == some "abc".toUTF8.toList
 #guard staticWord? [] (trWord .escaped) == some []
 #guard staticWord? [("V", "\\n\u00e9")] (trWord .escaped) == some "\n\u00e9".toUTF8.toList
+-- A decoded zero truncates the @E value, including control bytes
+-- that narrow to zero and escapes whose value wraps to zero.
+#guard staticWord? [("V", "a\\c@b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\cAb")] (trWord .escaped) == some "a\x01b".toUTF8.toList
+#guard staticWord? [("V", "a\\400b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\401b")] (trWord .escaped) == some "a\x01b".toUTF8.toList
+#guard staticWord? [("V", "a\\777b")] (trWord .escaped) == some [97, 255, 98]
+#guard staticWord? [("V", "a\\u0000b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\U00000000b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\U00000001b")] (trWord .escaped) == some "a\x01b".toUTF8.toList
+#guard staticWord? [("V", "a\\c")] (trWord .escaped) == some "a\\c".toUTF8.toList
 -- @A reports the export attribute, which Env does not record, so a set
 -- variable rejects; an unset variable expands to empty, as Bash does.
 #guard staticWord? [("V", "abc")] (trWord .assignment) == none
