@@ -539,6 +539,70 @@ class WordExpansionNames(unittest.TestCase):
                 self.assertEqual(bash_names(env, stem, mode), expected)
 
 
+# (assignments, redirection, expected exit status) for a quoted
+# `${!prefix@}` redirect operand: ambiguous (exit 1, nothing opened)
+# unless exactly one name matches; a quoted `${!prefix*}` is one joined
+# field and opens that name. The Lean side is the `quotedNamesWord` /
+# parsed guards in tests/Redirection.lean.
+AMBIGUOUS_REDIRECT_CASES = [
+    ([("F_a", "1"), ("F_b", "2")], '<"${!F_@}"', 1),
+    ([], '<"${!F_@}"', 1),
+    ([("F_a", "1")], '<"${!F_@}"', 1),
+    ([("F_a", "1")], '>"${!F_@}"', 1),
+    ([("F_a", "1"), ("F_b", "2")], '>"${!F_@}"', 1),
+    ([("F_a", "1")], '>"${!F_@}"', 1),
+    ([("F_a", "1"), ("F_b", "2")], '>"${!F_*}"', 1),
+    ([("F_a", "1"), ("F_b", "2")], '<"${!F_*}"', 1),
+    ([("F_a", "1")], '>&"${!F_@}"', 1),
+]
+
+
+def bash_ambiguous_redirect(env, redirect):
+    # Run in a fresh directory holding a sentinel file under the joined
+    # name: an ambiguous redirect must leave it untouched, while an
+    # output redirect to the joined name truncates it.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        joined = os.path.join(d, "F_a F_b")
+        with open(joined, "w") as f:
+            f.write("keep")
+        assignments = "".join(f"{k}={v!r}\n" for k, v in env)
+        script = (
+            assignments
+            + f"cd {d!r}\n"
+            + f': {redirect} 2>/dev/null; echo "status=$?"\n')
+        proc = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-c", script],
+            capture_output=True, text=True,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+        with open(joined) as f:
+            unchanged = f.read() == "keep"
+        return proc.stdout.strip(), unchanged
+
+
+class WordExpansionAmbiguousRedirect(unittest.TestCase):
+    def test_ambiguous_redirect_status_and_no_open(self):
+        for env, redirect, _expected in AMBIGUOUS_REDIRECT_CASES:
+            with self.subTest(env=env, redirect=redirect):
+                out, unchanged = bash_ambiguous_redirect(env, redirect)
+                # Ambiguous iff the @ form does not match exactly one
+                # name; the `*` form is always a single field.
+                ambiguous = ("@" in redirect
+                             and sum(1 for k, _ in env if k.startswith("F_")) != 1)
+                if ambiguous:
+                    self.assertEqual(out, "status=1")
+                    self.assertTrue(unchanged)
+                else:
+                    self.assertIn(out, ("status=0", "status=1"))
+                    # One match: opens the single name; `*`: opens the
+                    # joined name, so the sentinel is created/truncated.
+                    if redirect == '>"${!F_@}"':
+                        self.assertEqual(out, "status=0")
+                    if redirect == '>"${!F_*}"':
+                        self.assertEqual(out, "status=0")
+                        self.assertFalse(unchanged)
+
+
 # (env, name, mode, expected) for ${!name[@]} / ${!name[*]}: a set scalar
 # has the single index `0`, set-but-empty included; an unset variable has
 # no indices. The Lean side is the ``indicesWord`` guards in

@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Brace
 import BashLean.Semantics.Heredoc
 import BashLean.OS.Refinement
 
@@ -21,6 +22,13 @@ file redirection ends with the opened file installed on its target
 descriptors; a successful `dup` step ends with the source description
 installed on the target, which is exactly `OS.dup2_replace` and
 `OS.dup2_self` (with `OS.dup2_bad_source` covering the failure case).
+
+A quoted `${!prefix@}` yields one field per matching name, so as a
+redirection operand it is ambiguous unless exactly one name matches:
+Bash reports `ambiguous redirect` and opens nothing for zero or two
+matching names, while the quoted `${!prefix*}` always joins to a single
+field. `operandPath?` and `dupWord?` reject an ambiguous operand before
+any `open` step is planned, so no plan ever opens the joined name.
 
 Pipelines are set up by forking a child per stage and wiring adjacent
 stages with `pipe`, then `dup2`-ing each stage's read end onto `0` and
@@ -75,9 +83,99 @@ def unquotedParam : WordPart → Bool
   | .parameter _ => true
   | _ => false
 
-/-- The path named by a statically determined redirect operand. -/
+mutual
+/-- Whether a part list contains a quoted `${!prefix@}` that does not
+match exactly one name, with fuel. Unquoted such parts are already
+rejected by `unquotedParam`; a quoted one inside any nested part list
+(a defaulting operand, a substring bound, a pattern, an arithmetic
+body) makes the whole word ambiguous, as does a quoted one joined to
+surrounding text. A `${!prefix*}` always yields one joined field, and
+`${!name[@]}` one index field, so neither is ambiguous. Fuel bounds
+the recursion; callers pass `sizeOf` of the word. -/
+def ambiguousNames?Fuel (env : Env) : Nat → List WordPart → Bool
+  | 0, _ => false
+  | fuel + 1, parts => parts.any (partAmbiguousFuel env fuel)
+termination_by fuel => fuel
+
+def partAmbiguousFuel (env : Env) : Nat → WordPart → Bool
+  | 0, _ => false
+  | fuel + 1, p => match p with
+    | .doubleQuoted parts => ambiguousNames?Fuel env fuel parts
+    | .localized parts => ambiguousNames?Fuel env fuel parts
+    | .parameter e => expansionAmbiguousFuel env fuel e
+    | .arithmetic _ parts => ambiguousNames?Fuel env fuel parts
+    | .alternatives first second rest =>
+        ambiguousNames?Fuel env fuel first || ambiguousNames?Fuel env fuel second ||
+          rest.any (ambiguousNames?Fuel env fuel)
+    | .bracket parts => ambiguousNames?Fuel env fuel parts
+    | .extglob _ patterns => OneOrMore.toList patterns |>.any (ambiguousNames?Fuel env fuel)
+    | .unclosedExtglob _ patterns => OneOrMore.toList patterns |>.any (ambiguousNames?Fuel env fuel)
+    | _ => false
+termination_by fuel => fuel
+
+def expansionAmbiguousFuel (env : Env) : Nat → Expansion (List WordPart) → Bool
+  | 0, _ => false
+  | fuel + 1, e => match e with
+    | .names stem .at =>
+      match String.fromUTF8? stem with
+      | some stemStr =>
+        if stemStr.isEmpty || !isVarName stemStr then false
+        else match (matchingNames env stemStr).length with
+          | 1 => false
+          | _ => true
+      | none => false
+    | .names _ .star => false
+    | .indices _ _ => false
+    | .bare p => match p with
+        | .variable _ sub => subscriptAmbiguousFuel env fuel sub
+        | _ => false
+    | .braced _ p op => (match p with
+        | .variable _ sub => subscriptAmbiguousFuel env fuel sub
+        | _ => false) || paramOpAmbiguousFuel env fuel op
+    | _ => false
+termination_by fuel => fuel
+
+def paramOpAmbiguousFuel (env : Env) : Nat → ParamOp (List WordPart) → Bool
+  | 0, _ => false
+  | fuel + 1, op => match op with
+    | .defaulting _ _ operand => ambiguousNames?Fuel env fuel operand
+    | .substring offset length => ambiguousNames?Fuel env fuel offset ||
+        (length.map (ambiguousNames?Fuel env fuel)).getD false
+    | .remove _ _ pattern => ambiguousNames?Fuel env fuel pattern
+    | .replace _ pattern replacement => ambiguousNames?Fuel env fuel pattern ||
+        (replacement.map (ambiguousNames?Fuel env fuel)).getD false
+    | .changeCase _ _ pattern => (pattern.map (ambiguousNames?Fuel env fuel)).getD false
+    | .toggleCase _ pattern => (pattern.map (ambiguousNames?Fuel env fuel)).getD false
+    | _ => false
+termination_by fuel => fuel
+
+def subscriptAmbiguousFuel (env : Env) : Nat → Option (Subscript (List WordPart)) → Bool
+  | 0, _ => false
+  | fuel + 1, sub => match sub with
+    | some (.index expr) => ambiguousNames?Fuel env fuel expr
+    | _ => false
+termination_by fuel => fuel
+end
+
+/-- A depth bound for the ambiguity scan: one more than the number of
+nested part lists. `partMeasure`/`listMeasure` from
+`BashLean.Semantics.Brace` count exactly the nesting the scan descends
+into, so fuel `listMeasure parts + 3` always reaches every quoted
+`${!prefix@}`. -/
+def ambiguousFuel (parts : List WordPart) : Nat := listMeasure parts + 3
+
+/-- Whether a word contains an ambiguous quoted `${!prefix@}`. -/
+def ambiguousNames? (env : Env) (parts : List WordPart) : Bool :=
+  ambiguousNames?Fuel env (ambiguousFuel parts) parts
+
+/-- The path named by a statically determined redirect operand. An
+ambiguous quoted `${!prefix@}` (zero or several matching names) is
+rejected here, before any step is planned, so an ambiguous redirect
+never opens the joined name. -/
 def operandPath? (env : Env) (w : Word) : Option String :=
-  if w.parts.any unquotedParam then none else staticString? env w
+  if w.parts.any unquotedParam then none
+  else if ambiguousNames? env w.parts then none
+  else staticString? env w
 
 /-- Plan a file redirection onto its target descriptor. -/
 def planFile (env : Env) (dir : Direction) (source : FdSource)
@@ -117,6 +215,7 @@ Unquoted parameters stay rejected: their expansion may split or vanish. -/
 def dupWord? (env : Env) (dir : Direction) (source : FdSource)
     (w : Word) : Option (List RedirStep) := do
   if w.parts.any unquotedParam then none
+  else if ambiguousNames? env w.parts then none
   else
     let dst ← targetFd? dir source
     let s ← staticString? env w
@@ -148,41 +247,45 @@ def planDup (env : Env) (dir : Direction) (source : FdSource)
 theorem dupWord?_close {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousNames? env w.parts = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some "-") :
     dupWord? env dir source w = some [.close dst] := by
-  simp [dupWord?, hparts, ht, hs]
+  simp [dupWord?, hparts, hamb, ht, hs]
 
 theorem dupWord?_move {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousNames? env w.parts = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .bare)
     (hmove : digitsValue? (String.ofList s.toList.dropLast) = some src) (hne : src ≠ dst) :
     dupWord? env dir source w = some [.dup2 src dst, .close src] := by
-  simp [dupWord?, hparts, ht, hs, hclose, hdash, hmove, hne]
+  simp [dupWord?, hparts, hamb, ht, hs, hclose, hdash, hmove, hne]
 
 theorem dupWord?_number {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousNames? env w.parts = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .absent)
     (hnum : digitsValue? s = some src) (hne : src ≠ dst) :
     dupWord? env dir source w = some [.dup2 src dst] := by
-  simp [dupWord?, hparts, ht, hs, hclose, hdash, hnum, hne]
+  simp [dupWord?, hparts, hamb, ht, hs, hclose, hdash, hnum, hne]
 
 /-- Every other word is a file, and only for output to descriptor `1`. -/
 theorem dupWord?_file {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
+    (hamb : ambiguousNames? env w.parts = false)
     (ht : targetFd? dir source = some dst)
     (hs : staticString? env w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .absent) (hnum : digitsValue? s = none) :
     dupWord? env dir source w =
       if dir = .output ∧ dst = 1 then some [.open s (fileFlags .write) [1, 2]] else none := by
-  simp [dupWord?, hparts, ht, hs, hclose, hdash, hnum]
+  simp [dupWord?, hparts, hamb, ht, hs, hclose, hdash, hnum]
 
 /-- Plan a `&>` / `&>>` redirection: install the file on both `1` and `2`,
 so the two descriptors share one open file description and one offset. -/
@@ -218,6 +321,88 @@ theorem planRedirs_cons {env : Env} {r : Redirection} {rs : List Redirection}
     (hp : planRedir env r = some steps) (hr : planRedirs env rs = some rest) :
     planRedirs env (r :: rs) = some (steps ++ rest) := by
   simp only [planRedirs, hp, hr, Option.bind_some, Option.map_some]
+
+/-- An ambiguous quoted `${!prefix@}` never yields a redirect operand,
+so it never reaches an `open` step. -/
+theorem operandPath?_none_of_ambiguous {env : Env} {w : Word}
+    (h : ambiguousNames? env w.parts = true) :
+    operandPath? env w = none := by
+  simp [operandPath?, h]
+
+/-- A file redirection with an ambiguous operand plans nothing. -/
+theorem planFile_ambiguous_none {env : Env} {dir : Direction} {source : FdSource}
+    {op : FileOp} {w : Word} (h : ambiguousNames? env w.parts = true) :
+    planFile env dir source op w = none := by
+  simp [planFile, operandPath?_none_of_ambiguous h]
+
+/-- A `&>` / `&>>` redirection with an ambiguous operand plans nothing. -/
+theorem planBoth_ambiguous_none {env : Env} {append : Bool} {w : Word}
+    (h : ambiguousNames? env w.parts = true) :
+    planBoth env append w = none := by
+  simp [planBoth, operandPath?_none_of_ambiguous h]
+
+/-- A `dup` word operand with an ambiguous quoted `${!prefix@}` plans
+nothing, for any direction. -/
+theorem dupWord?_ambiguous_none {env : Env} {dir : Direction} {source : FdSource}
+    {w : Word} (hparts : w.parts.any unquotedParam = false)
+    (h : ambiguousNames? env w.parts = true) :
+    dupWord? env dir source w = none := by
+  simp [dupWord?, hparts, h]
+
+/-- Two matching names make a quoted `${!prefix@}` ambiguous. -/
+theorem ambiguousNames?_names_at_two :
+    ambiguousNames? [("F_a", "1"), ("F_b", "2")]
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = true := by
+  unfold ambiguousNames? ambiguousFuel
+  show ambiguousNames?Fuel [("F_a", "1"), ("F_b", "2")]
+      (listMeasure [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] + 3)
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = true
+  simp only [partMeasure, listMeasure]
+  show ambiguousNames?Fuel [("F_a", "1"), ("F_b", "2")] 5
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = true
+  simp [ambiguousNames?Fuel, partAmbiguousFuel, expansionAmbiguousFuel,
+    matchingNames, dedupNames, dedupNamesAux, hasNamePrefix, isVarName]
+  decide
+/-- Exactly one matching name keeps a quoted `${!prefix@}` unambiguous. -/
+theorem ambiguousNames?_names_at_one :
+    ambiguousNames? [("F_a", "1")]
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = false := by
+  unfold ambiguousNames? ambiguousFuel
+  show ambiguousNames?Fuel [("F_a", "1")]
+      (listMeasure [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] + 3)
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = false
+  simp only [partMeasure, listMeasure]
+  show ambiguousNames?Fuel [("F_a", "1")] 5
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = false
+  simp [ambiguousNames?Fuel, partAmbiguousFuel, expansionAmbiguousFuel,
+    matchingNames, dedupNames, dedupNamesAux, hasNamePrefix, isVarName]
+  decide
+/-- Zero matching names make a quoted `${!prefix@}` ambiguous. -/
+theorem ambiguousNames?_names_at_zero :
+    ambiguousNames? []
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = true := by
+  unfold ambiguousNames? ambiguousFuel
+  show ambiguousNames?Fuel []
+      (listMeasure [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] + 3)
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = true
+  simp only [partMeasure, listMeasure]
+  show ambiguousNames?Fuel [] 5
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .at)]] = true
+  simp [ambiguousNames?Fuel, partAmbiguousFuel, expansionAmbiguousFuel,
+    matchingNames, dedupNames, dedupNamesAux, hasNamePrefix, isVarName]
+  decide
+/-- A quoted `${!prefix*}` is one joined field however many names match. -/
+theorem ambiguousNames?_names_star :
+    ambiguousNames? [("F_a", "1"), ("F_b", "2")]
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .star)]] = false := by
+  unfold ambiguousNames? ambiguousFuel
+  show ambiguousNames?Fuel [("F_a", "1"), ("F_b", "2")]
+      (listMeasure [.doubleQuoted [.parameter (.names "F_".toUTF8 .star)]] + 3)
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .star)]] = false
+  simp only [partMeasure, listMeasure]
+  show ambiguousNames?Fuel [("F_a", "1"), ("F_b", "2")] 5
+      [.doubleQuoted [.parameter (.names "F_".toUTF8 .star)]] = false
+  simp [ambiguousNames?Fuel, partAmbiguousFuel, expansionAmbiguousFuel]
 
 /-- A file redirection plans to a single open onto its target. -/
 theorem planFile_shape {env : Env} {dir : Direction} {source : FdSource}
@@ -543,3 +728,5 @@ theorem forkStage_shares {w w' : World} {child : Pid} {events : List Event}
   OS.fork_shares hp hs
 
 end BashLean.Semantics
+
+
