@@ -34,6 +34,12 @@ def isPureArith : Arith → Bool
   | .assign _ _ | .addAssign _ _ | .subAssign _ _ | .mulAssign _ _
   | .divAssign _ _ | .modAssign _ _ | .shlAssign _ _ | .shrAssign _ _
   | .bitAndAssign _ _ | .bitXorAssign _ _ | .bitOrAssign _ _ => false
+  | .subscript _ idx => isPureArith idx
+  | .preIncSub _ _ | .preDecSub _ _ | .postIncSub _ _ | .postDecSub _ _ => false
+  | .assignSub _ _ _ | .addAssignSub _ _ _ | .subAssignSub _ _ _
+  | .mulAssignSub _ _ _ | .divAssignSub _ _ _ | .modAssignSub _ _ _
+  | .shlAssignSub _ _ _ | .shrAssignSub _ _ _ | .bitAndAssignSub _ _ _
+  | .bitXorAssignSub _ _ _ | .bitOrAssignSub _ _ _ => false
   | .ternary c t e => isPureArith c && isPureArith t && isPureArith e
 
 /-- Parse and evaluate an arithmetic expansion source, returning the
@@ -63,6 +69,18 @@ theorem isPureArith_assign (name : String) (e : Arith) :
 /-- An increment mutates the environment. -/
 theorem isPureArith_preInc (name : String) :
     isPureArith (.preInc name) = false := rfl
+
+/-- A subscript read is pure exactly when its index is. -/
+theorem isPureArith_subscript (name : String) (idx : Arith) :
+    isPureArith (.subscript name idx) = isPureArith idx := rfl
+
+/-- A subscripted increment mutates the environment. -/
+theorem isPureArith_postIncSub (name : String) (idx : Arith) :
+    isPureArith (.postIncSub name idx) = false := rfl
+
+/-- A subscripted assignment mutates the environment. -/
+theorem isPureArith_assignSub (name : String) (idx e : Arith) :
+    isPureArith (.assignSub name idx e) = false := rfl
 
 /-- An unparseable source rejects. -/
 theorem expandArithWord_parse_none {env : Env} {src : String}
