@@ -72,11 +72,11 @@ def inspectLines (src : String) : Option (List String) :=
   some ["env\tX\t1", "env\tY\thello"]
 #guard inspectLines "X=1 > out" ==
   some ["env\tX\t1", "file\t/out\t"]
-#guard inspectLines "echo hi there > out" == some ["file\t/out\thi there\n"]
+#guard inspectLines "echo hi there > out" == some ["file\t/out\thi there\\n"]
 #guard inspectLines "echo -n hi > out" == some ["file\t/out\thi"]
-#guard inspectLines "echo -e \"a\\tb\" > out" == some ["file\t/out\ta\tb\n"]
-#guard inspectLines "echo -E \"a\\tb\" > out" == some ["file\t/out\ta\\tb\n"]
-#guard inspectLines "echo -- -n > out" == some ["file\t/out\t-n\n"]
+#guard inspectLines "echo -e \"a\\tb\" > out" == some ["file\t/out\ta\\tb\\n"]
+#guard inspectLines "echo -E \"a\\tb\" > out" == some ["file\t/out\ta\\\\tb\\n"]
+#guard inspectLines "echo -- -n > out" == some ["file\t/out\t-n\\n"]
 #guard inspectLines "echo -e \"a\\cb\" rest > out" == some ["file\t/out\ta"]
 #guard inspectLines "true" == some []
 #guard inspectLines "true | true" == none
