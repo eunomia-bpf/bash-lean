@@ -103,7 +103,7 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, wordHasQuotedAt_literal,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -114,7 +114,7 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, wordHasQuotedAt_literal,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -194,7 +194,7 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, wordHasQuotedAt_literal,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
@@ -215,7 +215,7 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, wordHasQuotedAt_literal,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   simp [h1, h2, h3, h4, h5, h6, hb]
@@ -522,7 +522,7 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
       some (.exit st, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     leadingAssignments, expandPrefix, staticString?, staticWord?, staticWords?,
-    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, h,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, wordHasQuotedAt_literal, h,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap, restoreShellWorld_self]
 
@@ -545,28 +545,31 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
 /-- An unquoted word whose expansion is empty yields no field. -/
 theorem expandArgs_unquoted_empty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
-    (ho : operandMayQuote w = false) (hrest : expandArgs env ws = some []) :
+    (ho : operandMayQuote w = false) (hrest : expandArgs env ws = some [])
+    (hqa : wordHasQuotedAt w = false) :
     expandArgs env (w :: ws) = some [] := by
-  simp [expandArgs, h, hq, ho, hrest]
+  simp [expandArgs, h, hq, ho, hrest, hqa]
 
 /-- An empty expansion that an operand can quote rejects. -/
 theorem expandArgs_operand_may_quote (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
-    (ho : operandMayQuote w = true) : expandArgs env (w :: ws) = none := by
-  cases hr : expandArgs env ws <;> simp [expandArgs, h, hq, ho, hr]
+    (ho : operandMayQuote w = true) (hqa : wordHasQuotedAt w = false) :
+    expandArgs env (w :: ws) = none := by
+  cases hr : expandArgs env ws <;> simp [expandArgs, h, hq, ho, hr, hqa]
 
 /-- A quoted word whose expansion is empty yields one empty field. -/
 theorem expandArgs_quoted_empty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = true)
-    (hrest : expandArgs env ws = some []) :
+    (hrest : expandArgs env ws = some []) (hqa : wordHasQuotedAt w = false) :
     expandArgs env (w :: ws) = some [""] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, h, hq, hrest, hqa]
 
 /-- A nonempty word yields one field with its expansion. -/
 theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
-    (h : staticString? env w = some "a") (hrest : expandArgs env ws = some []) :
+    (h : staticString? env w = some "a") (hrest : expandArgs env ws = some [])
+    (hqa : wordHasQuotedAt w = false) :
     expandArgs env (w :: ws) = some ["a"] := by
-  simp [expandArgs, h, hrest]
+  simp [expandArgs, h, hrest, hqa]
 
 /-! ## Arithmetic commands and the reached environment -/
 
