@@ -9,7 +9,7 @@ open BashLean.Semantics BashLean.Parser BashLean.OS BashLean.PosixFS
 evaluates outside the modelled fragment. -/
 def runSrc (src : String) : Option FlowResult :=
   match parseScript {} src.toByteArray with
-  | .parsed script _ => evalScript 64 ({}, []) script
+  | .parsed script _ => evalScript 64 ({}, ([], [])) script
   | .failed _ => none
 
 def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowStatus p.1)
@@ -61,7 +61,7 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "false; if true; then (exit); fi" == some 0
 #guard statusOf "if (exit 4); then :; elif (exit); then X=a; else X=b; fi" == some 0
 #guard (runSrc "if (exit 4); then :; elif (exit); then X=a; else X=b; fi").map
-  (fun p => Env.lookup p.2.2 "X") == some (some "b")
+  (fun p => Env.lookup p.2.2.1 "X") == some (some "b")
 #guard statusOf "if true; then (exit 3); else (exit); fi" == some 3
 #guard statusOf "if false; then (exit); else (exit 3); fi" == some 3
 #guard statusOf "false; X=0; until [[ $X = 1 ]]; do X=1; false; done" == some 1
@@ -72,7 +72,7 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "X=0; while [[ $X -eq 0 ]]; do X=1; done" == some 0
 #guard statusOf "X=0; while [[ $X -eq 0 ]]; do X=1; [[ $X -eq 1 ]]; done" == some 0
 #guard (runSrc "X=0; while [[ $X -eq 0 ]]; do X=1; [[ $X -eq 1 ]]; done").map
-  (fun p => Env.lookup p.2.2 "X") == some (some "1")
+  (fun p => Env.lookup p.2.2.1 "X") == some (some "1")
 
 -- An empty `for` list succeeds without running the body.
 #guard statusOf "false; for i in; do :; done" == some 0
@@ -116,7 +116,7 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 -- reject a pattern that cannot be compiled.
 def parsedButUnsupported (src : String) : Bool :=
   match parseScript {} src.toByteArray with
-  | .parsed script rest => rest.isEmpty && (evalScript 64 ({}, []) script).isNone
+  | .parsed script rest => rest.isEmpty && (evalScript 64 ({}, ([], [])) script).isNone
   | .failed _ => false
 
 #guard statusOf "case x in x) false ;& $P) (exit 7); esac" == some 7
@@ -126,7 +126,7 @@ def parsedButUnsupported (src : String) : Bool :=
 -- The first body changes X. Retesting uses the original subject and
 -- keeps the assignments. The last result controls both connectors.
 #guard (runSrc "X=x; case $X in x) X=y; false ;;& y) X=wrong ;; esac && X=bad || X+=z").map
-  (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "yz")
+  (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "X")) == some (0, some "yz")
 
 #guard statusOf "case x in x) true ;; esac" == some 0
 #guard statusOf "case x in y) true ;; esac" == some 0
@@ -188,25 +188,25 @@ def parsedButUnsupported (src : String) : Bool :=
 -- `(( ... ))` errors keep the environment reached at the failure
 -- and report status 1; the next command sees both. A bare `exit`
 -- observes the previous status.
-#guard (runSrc "B=9; (( B=2, 1 / 0 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
-#guard (runSrc "B=9; (( B=2, 2 ** -1 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
-#guard (runSrc "B=9; C=9; (( B=2, C /= (D=0) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C", Env.lookup p.2.2 "D")) == some (1, some "2", some "9", some "0")
-#guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "9")
-#guard (runSrc "B=9; (( B=2, 1 / 0, C=3 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C")) == some (1, some "2", none)
+#guard (runSrc "B=9; (( B=2, 1 / 0 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "2")
+#guard (runSrc "B=9; (( B=2, 2 ** -1 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "2")
+#guard (runSrc "B=9; C=9; (( B=2, C /= (D=0) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B", Env.lookup p.2.2.1 "C", Env.lookup p.2.2.1 "D")) == some (1, some "2", some "9", some "0")
+#guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "9")
+#guard (runSrc "B=9; (( B=2, 1 / 0, C=3 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B", Env.lookup p.2.2.1 "C")) == some (1, some "2", none)
 #guard statusOf "B=9; (( B=2, 1 / 0 )); exit" == some 1
 #guard statusOf "B=9; (( B=2, 1 / 0 )); (( B=5 ))" == some 0
-#guard (runSrc "B=9; (( B=2, 1 / 0 )); (( B=5 ))").map (fun p => Env.lookup p.2.2 "B") == some (some "5")
+#guard (runSrc "B=9; (( B=2, 1 / 0 )); (( B=5 ))").map (fun p => Env.lookup p.2.2.1 "B") == some (some "5")
 #guard statusOf "B=0; (( 0 && 2 ** (B[2 ** -1]) ))" == some 1
 #guard statusOf "B=0; (( 2 ** (B[2 ** -1]) ))" == some 1
 #guard statusOf "B=0; (( 0 && B[2 ** -1] ))" == some 1
 #guard statusOf "B=0; (( 2 ** (B[0-1]) ))" == some 0
 -- Subscript indices are checked only when reached: a skipped index
 -- succeeds, a reached bad index errors with status 1.
-#guard (runSrc "B=0; (( 0 && 2 ** (B[2 ** -1]) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "0")
-#guard (runSrc "B=0; (( 0 && B[2 ** -1] ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "0")
-#guard (runSrc "B=0; (( 2 ** (B[2 ** -1]) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "0")
-#guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "9")
-#guard (runSrc "B=9; (( (B=2, 0) && 2 ** -1 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
+#guard (runSrc "B=0; (( 0 && 2 ** (B[2 ** -1]) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "0")
+#guard (runSrc "B=0; (( 0 && B[2 ** -1] ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "0")
+#guard (runSrc "B=0; (( 2 ** (B[2 ** -1]) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "0")
+#guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "9")
+#guard (runSrc "B=9; (( (B=2, 0) && 2 ** -1 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2.1 "B")) == some (1, some "2")
 
 
 #guard statusOf "for (( i = 0; i < 3; i++ )); do false; done" == some 1
@@ -222,7 +222,7 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "exit 3; true").map Prod.fst == some (.exit 3)
 #guard statusOf "exit 3; true" == some 3
 #guard statusOf "exit 3; X=2" == some 3
-#guard (runSrc "X=1; exit 3; X=2").map (fun p => p.2.2) == some [("X", "1")]
+#guard (runSrc "X=1; exit 3; X=2").map (fun p => p.2.2.1) == some [("X", "1")]
 #guard statusOf "true && exit 3 && true" == some 3
 #guard statusOf "exit 3 && true" == some 3
 #guard statusOf "false || exit 3 || true" == some 3
@@ -246,14 +246,29 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "(( 1 )); exit 2" == some 2
 
 -- Assignments persist; prefix assignments do not.
-#guard (runSrc "X=1").map (fun p => p.2.2) == some [("X", "1")]
-#guard (runSrc "X=1; X=2").map (fun p => p.2.2) == some [("X", "2")]
+#guard (runSrc "X=1").map (fun p => p.2.2.1) == some [("X", "1")]
+#guard (runSrc "X=1; X=2").map (fun p => p.2.2.1) == some [("X", "2")]
 #guard (runSrc "X=new echo $X").map (fun p => flowStatus p.1) == some 127
 #guard (runSrc "X=new echo").map (fun p => flowStatus p.1) == some 127
-#guard (runSrc "X=new echo $X").map (fun p => p.2.2) == some []
-#guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
-#guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
-#guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
+#guard (runSrc "X=new echo $X").map (fun p => p.2.2.1) == some []
+#guard (runSrc "X=1 true").map (fun p => p.2.2.1) == some []
+#guard (runSrc "X=1; (X=2)").map (fun p => p.2.2.1) == some [("X", "1")]
+#guard (runSrc "while false; do false; done").map (fun p => p.2.2.1) == some []
+
+-- `declare` / `export` record the export attribute; `unset` drops
+-- the binding and its attributes.
+#guard (runSrc "export V=abc").map (fun p => (flowStatus p.1, p.2.2.1, p.2.2.2)) ==
+  some (0, [("V", "abc")], [("V", [VarAttr.export])])
+#guard (runSrc "V=abc; export V").map (fun p => p.2.2.2) == some [("V", [VarAttr.export])]
+#guard (runSrc "V=abc; declare -x V").map (fun p => (p.2.2.1, p.2.2.2)) ==
+  some ([("V", "abc")], [("V", [VarAttr.export])])
+#guard (runSrc "declare -x F=5").map (fun p => (p.2.2.1, p.2.2.2)) ==
+  some ([("F", "5")], [("F", [VarAttr.export])])
+#guard (runSrc "declare -x F=5; declare F").map (fun p => p.2.2.2) == some [("F", [VarAttr.export])]
+#guard (runSrc "export V=abc; unset V").map (fun p => (p.2.2.1, p.2.2.2)) == some ([], [])
+#guard (runSrc "V=abc; unset V").map (fun p => flowStatus p.1) == some 0
+#guard (runSrc "export V").map (fun p => (flowStatus p.1, p.2.2.2)) == some (0, [("V", [VarAttr.export])])
+#guard (runSrc "declare -x").map (fun p => flowStatus p.1) == some 0
 
 -- `[[ ]]` pattern comparisons: the right operand is a glob pattern.
 -- Unquoted `*` / `?` / `[...]` are operators, quoted parts are
@@ -326,7 +341,7 @@ def parsedButUnsupported (src : String) : Bool :=
 -- below were probed against GNU Bash 5.3.0; they match Bash 5.2.
 def runExtSrc (src : String) : Option FlowResult :=
   match parseScript { extglob := true } src.toByteArray with
-  | .parsed script _ => evalScript 64 ({}, []) script
+  | .parsed script _ => evalScript 64 ({}, ([], [])) script
   | .failed _ => none
 
 def extStatusOf (src : String) : Option UInt8 :=

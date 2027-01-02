@@ -111,7 +111,7 @@ theorem patMatches_toks_all (subject : List UInt8) :
   exact matchPartsFuel_toks_all (by omega)
 
 theorem matchPattern_star {env : Env} {subject : String}
-    (hs : staticString? env
+    (hs : staticString? env []
         ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩ = some subject) :
     matchPattern env
         ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩
@@ -121,7 +121,7 @@ theorem matchPattern_star {env : Env} {subject : String}
 /-- A literal `5` operand evaluates to `5` without changing `Env`. -/
 theorem arithOperand_lit (env : Env) :
     arithOperand env ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some (5, env) := by
-  have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some "5" := by
+  have h1 : staticString? env [] ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some "5" := by
     simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
       fromUTF8?_toByteArray_toList]
   rw [arithOperand, h1]
@@ -133,7 +133,7 @@ theorem arithOperand_unset {env : Env} {n : String}
     (h : Env.lookup env n = none) :
     arithOperand env ⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ =
       some (0, env) := by
-  have h1 : staticString? env
+  have h1 : staticString? env []
       ⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ = some "" := by
     simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart, expandParam,
       varName?, fromUTF8?_toByteArray, h, show String.fromUTF8? (ByteArray.empty : ByteArray) = some "" from rfl]
@@ -148,7 +148,7 @@ theorem matchArith_eq_of_lit {env : Env} :
   have h5 : arithOperand env ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some (5, env) :=
     arithOperand_lit env
   have h05 : arithOperand env ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some (5, env) := by
-    have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some "05" := by
+    have h1 : staticString? env [] ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some "05" := by
       simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
         fromUTF8?_toByteArray_toList]
     rw [arithOperand, h1]
@@ -163,7 +163,7 @@ theorem matchArith_nonNumeric_eq {env : Env}
     matchArith env .eq ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩
       ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some false := by
   have hh : arithOperand env ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some (0, env) := by
-    have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some "hello" := by
+    have h1 : staticString? env [] ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some "hello" := by
       simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
         fromUTF8?_toByteArray_toList]
     rw [arithOperand, h1]
@@ -173,7 +173,7 @@ theorem matchArith_nonNumeric_eq {env : Env}
       simp [evalArith, lookupArith, henv]
     simp [evalArithText, hp, he]
   have h1 : arithOperand env ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some (1, env) := by
-    have hs : staticString? env ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some "1" := by
+    have hs : staticString? env [] ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some "1" := by
       simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
         fromUTF8?_toByteArray_toList]
     rw [arithOperand, hs]

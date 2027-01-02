@@ -73,14 +73,14 @@ def compileCondPattern (env : Env) : List WordPart → Option (List GlobTok)
       | none => none
       | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .doubleQuoted parts :: ps =>
-    match expandParts env parts with
+    match expandParts env [] parts with
     | none => none
     | some bs =>
       match compileCondPattern env ps with
       | none => none
       | some rest => some (bs.map GlobTok.lit ++ rest)
   | .localized parts :: ps =>
-    match expandParts env parts with
+    match expandParts env [] parts with
     | none => none
     | some bs =>
       match compileCondPattern env ps with
@@ -97,7 +97,7 @@ def compileCondPattern (env : Env) : List WordPart → Option (List GlobTok)
         | none => none
         | some rest => some (toks ++ rest)
   | .parameter (.braced false p op) :: ps =>
-    match expandBraced env false p op with
+    match expandBraced env [] false p op with
     | none => none
     | some bs =>
       match compileBytes bs with
@@ -107,7 +107,7 @@ def compileCondPattern (env : Env) : List WordPart → Option (List GlobTok)
         | none => none
         | some rest => some (toks ++ rest)
   | .arithmetic _ parts :: ps =>
-    match expandArith env parts with
+    match expandArith env [] parts with
     | none => none
     | some bs =>
       match compileBytes bs with
@@ -200,14 +200,14 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
       | none => none
       | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
   | .doubleQuoted parts :: ps =>
-    match expandParts env parts with
+    match expandParts env [] parts with
     | none => none
     | some bs =>
       match compilePatSeg env expand ps with
       | none => none
       | some (toks, rest) => some (bs.map GlobTok.lit ++ toks, rest)
   | .localized parts :: ps =>
-    match expandParts env parts with
+    match expandParts env [] parts with
     | none => none
     | some bs =>
       match compilePatSeg env expand ps with
@@ -226,7 +226,7 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
         | some (toks, rest) => some (toks' ++ toks, rest)
   | .parameter (.braced false p op) :: ps =>
     if !expand then none else
-    match expandBraced env false p op with
+    match expandBraced env [] false p op with
     | none => none
     | some bs =>
       match compileBytes bs with
@@ -237,7 +237,7 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
         | some (toks, rest) => some (toks' ++ toks, rest)
   | .arithmetic _ parts :: ps =>
     if !expand then none else
-    match expandArith env parts with
+    match expandArith env [] parts with
     | none => none
     | some bs =>
       match compileBytes bs with
@@ -413,7 +413,7 @@ a pattern. The left operand expands as a plain static word; the
 right operand compiles through `compilePatParts`, so quoting and
 expansions keep their pattern meaning. -/
 def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
-  match staticString? env lhs with
+  match staticString? env [] lhs with
   | none => none
   | some subject =>
     match compilePatParts env rhs.parts with
@@ -424,7 +424,7 @@ def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
 the expanded text evaluates with `evalArithText`, and an unparseable
 or erroneous operand reads as `0`, as in Bash. -/
 def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
-  match staticString? env w with
+  match staticString? env [] w with
   | none => none
   | some src =>
     match evalArithText env src with

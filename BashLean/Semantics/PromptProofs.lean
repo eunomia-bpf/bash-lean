@@ -24,7 +24,7 @@ theorem fromUTF8?_toByteArray (n : String) :
 in the value's bytes. -/
 theorem expandTransform_promptString {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .promptString =
+    expandTransform env [] (.variable n.toUTF8 none) .promptString =
       decodePrompt v.toUTF8.toList := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 

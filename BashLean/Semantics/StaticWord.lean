@@ -5,6 +5,7 @@ import BashLean.Semantics.LiteralMatch
 import BashLean.Semantics.BracketRun
 import BashLean.Semantics.Substring
 import BashLean.Semantics.TransformQuoting
+import BashLean.Semantics.VarAttrs
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.Brace
 
@@ -40,7 +41,8 @@ pure arithmetic expansions `$(( ... ))` and `$[...]` (see
 substitution, mutating arithmetic, globs, tilde, the
 assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
 `${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
-expansion exists), the other transforms (`@A`, `@a`), positional and
+expansion exists), `${NAME@A}` / `${NAME@a}` read attributes from `VarAttrs` (see
+`expandAttrTransform`), positional and
 special parameters,
 subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
@@ -186,7 +188,7 @@ def expandIndices (env : Env) (name : ByteArray) (_mode : AllElements) : Option 
 
 /-- Expand one statically determined word part. Dynamic parts return
 `none`. -/
-def expandPart (env : Env) : WordPart → Option (List UInt8)
+def expandPart (env : Env) (attrs : VarAttrs) : WordPart → Option (List UInt8)
   | .literal b => some b.toList
   | .escaped b => some [b]
   | .continuation => some []
@@ -195,26 +197,26 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
     match decodeAnsiC spelling with
     | .ok b => some b.toList
     | .error _ => none
-  | .doubleQuoted parts => whenQuotedOk parts (expandParts env parts)
-  | .localized parts => whenQuotedOk parts (expandParts env parts)
+  | .doubleQuoted parts => whenQuotedOk parts (expandParts env attrs parts)
+  | .localized parts => whenQuotedOk parts (expandParts env attrs parts)
   | .parameter (.bare p) => expandParam env p
-  | .parameter (.braced indirect p op) => expandBraced env indirect p op
+  | .parameter (.braced indirect p op) => expandBraced env attrs indirect p op
   | .parameter (.names stem mode) => expandNames env stem mode
   | .parameter (.indices name mode) => expandIndices env name mode
-  | .arithmetic _ parts => expandArith env parts
+  | .arithmetic _ parts => expandArith env attrs parts
   -- Brace parts are handled by the word-list layer (`expandPartsWords`)
   -- through `staticWord?`; as single words they never expand here.
   | _ => none
 termination_by p  => (sizeOf p, 0)
 
 /-- Expand a sequence of statically determined word parts. -/
-def expandParts (env : Env) : List WordPart → Option (List UInt8)
+def expandParts (env : Env) (attrs : VarAttrs) : List WordPart → Option (List UInt8)
   | [] => some []
   | p :: ps =>
-    match expandPart env p with
+    match expandPart env attrs p with
     | none => none
     | some v =>
-      match expandParts env ps with
+      match expandParts env attrs ps with
       | none => none
       | some rest => some (v ++ rest)
 termination_by ps  => (sizeOf ps, 0)
@@ -226,9 +228,9 @@ evaluation error, or a variable whose text mutates `Env` when
 evaluated rejects with `none`. Bash expands the body as if it were in
 double quotes, so single quotes and most backslashes stay in the source
 and make it invalid. -/
-def expandArith (env : Env) : List WordPart → Option (List UInt8)
+def expandArith (env : Env) (attrs : VarAttrs) : List WordPart → Option (List UInt8)
   | parts =>
-    match whenQuotedOk parts (expandParts env parts) with
+    match whenQuotedOk parts (expandParts env attrs parts) with
     | none => none
     | some bs =>
       match String.fromUTF8? bs.toByteArray with
@@ -247,25 +249,25 @@ operand containing dynamic parts does not reject the word. The assigning
 operators `=` / `:=` mutate the environment and the error operators `?` /
 `:?` abort the shell, so neither has a pure expansion and both return
 `none`. -/
-def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool →
+def expandDefaulting : Env → VarAttrs → Parameter (List WordPart) → DefaultOp → Bool →
     List WordPart → Option (List UInt8)
-  | env, p, op, testNull, operand =>
+  | env, attrs, p, op, testNull, operand =>
     match lookupVar p env with
     | none => none
     | some val =>
       match op with
       | .useDefault =>
         match val with
-        | some v => if testNull && v.isEmpty then expandParts env operand
+        | some v => if testNull && v.isEmpty then expandParts env attrs operand
                     else some v.toUTF8.toList
-        | none => expandParts env operand
+        | none => expandParts env attrs operand
       | .useAlternate =>
         match val with
         | some v => if testNull && v.isEmpty then some []
-                    else expandParts env operand
+                    else expandParts env attrs operand
         | none => some []
       | .assignDefault | .errorIfUnset => none
-termination_by _ _ _ _ operand  => (sizeOf operand + 1, 0)
+termination_by _ _ _ _ _ operand  => (sizeOf operand + 1, 0)
 
 /-- Whether a pattern or replacement byte string is a plain literal: no
 glob metacharacters, quoting characters, backslashes or substitution
@@ -294,49 +296,49 @@ def literalPartsOk : List WordPart → Bool
 
 /-- Expand pattern removal `${NAME#pat}` / `${NAME##pat}` / `${NAME%pat}` /
 `${NAME%%pat}` for a named variable. -/
-def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
+def expandRemove : Env → VarAttrs → Parameter (List WordPart) → Side → Bool → List WordPart →
     Option (List UInt8)
-  | env, p, side, _, pattern =>
+  | env, attrs, p, side, _, pattern =>
     match lookupVar p env with
     | none => none
     | some val =>
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
+        match expandParts env attrs pattern with
         | some bs => if !bs.isEmpty && literalBytesOk bs && literalPartsOk pattern
                      then some (match side with
                       | .start => removePrefix bs v.toUTF8.toList
                       | .finish => removeSuffix bs v.toUTF8.toList)
                      else none
         | none => none
-termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
+termination_by _ _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand replacement `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` for a named variable. An
 absent replacement deletes the matched bytes. -/
-def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List WordPart →
+def expandReplace : Env → VarAttrs → Parameter (List WordPart) → ReplaceMode → List WordPart →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, mode, pattern, replacement =>
+  | env, attrs, p, mode, pattern, replacement =>
     match lookupVar p env with
     | none => none
     | some val =>
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
+        match expandParts env attrs pattern with
         | some pat => if !pat.isEmpty && literalBytesOk pat && literalPartsOk pattern
                       then match replacement with
                       | none => some (replaceMode mode pat [] v.toUTF8.toList)
                       | some replParts =>
-                        match expandParts env replParts with
+                        match expandParts env attrs replParts with
                         | some repl => if replacementBytesOk repl && literalPartsOk replParts
                                        then some (replaceMode mode pat repl v.toUTF8.toList)
                                        else none
                         | none => none
                       else none
         | none => none
-termination_by _ _ _ pattern replacement  => (sizeOf pattern + sizeOf replacement + 1, 0)
+termination_by _ _ _ _ pattern replacement  => (sizeOf pattern + sizeOf replacement + 1, 0)
 
 /-- Parts for `bracketTok` from a literal trailing or between `.bracket`
 parts, with a trailing `]` (a class's close) dropped. -/
@@ -351,40 +353,40 @@ def bracketMidParts (b : ByteArray) : List WordPart :=
 Literals, escapes and quoted pieces are literal bytes; `star`,
 `question` and `bracket` parts are glob operators. Unquoted
 expansions are re-read as glob syntax; quoted ones are literal. -/
-def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
+def compilePattern (env : Env) (attrs : VarAttrs) : List WordPart → Option (List GlobTok)
   | [] => some []
   | .literal b :: ps =>
-    match compilePattern env ps with
+    match compilePattern env attrs ps with
     | none => none
     | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .escaped b :: ps =>
-    match compilePattern env ps with
+    match compilePattern env attrs ps with
     | none => none
     | some rest => some (.lit b :: rest)
-  | .continuation :: ps => compilePattern env ps
+  | .continuation :: ps => compilePattern env attrs ps
   | .singleQuoted b :: ps =>
-    match compilePattern env ps with
+    match compilePattern env attrs ps with
     | none => none
     | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .ansiCQuoted spelling :: ps =>
     match decodeAnsiC spelling with
     | .error _ => none
     | .ok b =>
-      match compilePattern env ps with
+      match compilePattern env attrs ps with
       | none => none
       | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .doubleQuoted parts :: ps =>
-    match expandParts env parts with
+    match expandParts env attrs parts with
     | none => none
     | some bs =>
-      match compilePattern env ps with
+      match compilePattern env attrs ps with
       | none => none
       | some rest => some (bs.map GlobTok.lit ++ rest)
   | .localized parts :: ps =>
-    match expandParts env parts with
+    match expandParts env attrs parts with
     | none => none
     | some bs =>
-      match compilePattern env ps with
+      match compilePattern env attrs ps with
       | none => none
       | some rest => some (bs.map GlobTok.lit ++ rest)
   | .parameter (.bare p) :: ps =>
@@ -394,25 +396,25 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
       match compileBytes bs with
       | none => none
       | some toks =>
-        match compilePattern env ps with
+        match compilePattern env attrs ps with
         | none => none
         | some rest => some (toks ++ rest)
   | .parameter (.braced false p op) :: ps =>
-    match expandBraced env false p op with
+    match expandBraced env attrs false p op with
     | none => none
     | some bs =>
       match compileBytes bs with
       | none => none
       | some toks =>
-        match compilePattern env ps with
+        match compilePattern env attrs ps with
         | none => none
         | some rest => some (toks ++ rest)
   | .star :: ps =>
-    match compilePattern env ps with
+    match compilePattern env attrs ps with
     | none => none
     | some rest => some (.all :: rest)
   | .question :: ps =>
-    match compilePattern env ps with
+    match compilePattern env attrs ps with
     | none => none
     | some rest => some (.any :: rest)
   | .bracket parts :: .literal b :: .bracket inner :: .literal close :: rest =>
@@ -422,18 +424,18 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     -- the first bracket and the second `.bracket` is separate.
     if bracketStillOpen parts && b.toList.getLast? != some 93 then
       if close.toList.getLast? == some 93 then
-        match compilePattern env rest with
+        match compilePattern env attrs rest with
         | none => none
         | some restToks =>
           (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
             ++ bracketTailParts close)).map (· :: restToks)
       else
-        match compilePattern env (.literal close :: rest) with
+        match compilePattern env attrs (.literal close :: rest) with
         | none => none
         | some restToks =>
           (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
     else
-      match compilePattern env (.literal b :: .bracket inner :: .literal close :: rest) with
+      match compilePattern env attrs (.literal b :: .bracket inner :: .literal close :: rest) with
       | none => none
       | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .literal b :: .bracket inner :: rest =>
@@ -443,12 +445,12 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     -- second `.bracket` is a separate class that must match a
     -- second character.
     if bracketStillOpen parts && b.toList.getLast? != some 93 then
-      match compilePattern env rest with
+      match compilePattern env attrs rest with
       | none => none
       | some restToks =>
         (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
     else
-      match compilePattern env (.literal b :: .bracket inner :: rest) with
+      match compilePattern env attrs (.literal b :: .bracket inner :: rest) with
       | none => none
       | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .literal b :: rest =>
@@ -459,11 +461,11 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
         | .literal c => c.toList.getLast? == some 91 | _ => false) then
       none
     else if b.toList.getLast? == some 93 then
-      match compilePattern env rest with
+      match compilePattern env attrs rest with
       | none => none
       | some restToks => (bracketTok (parts ++ bracketTailParts b)).map (· :: restToks)
     else
-      match compilePattern env (.literal b :: rest) with
+      match compilePattern env attrs (.literal b :: rest) with
       | none => none
       | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .bracket inner :: .literal close :: rest =>
@@ -474,17 +476,17 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     -- second class to match a second character.
     if bracketStillOpen parts then
       if close.toList.getLast? == some 93 then
-        match compilePattern env rest with
+        match compilePattern env attrs rest with
         | none => none
         | some restToks =>
           (bracketTok (parts ++ [.bracket inner] ++ bracketTailParts close)).map (· :: restToks)
       else
-        match compilePattern env (.literal close :: rest) with
+        match compilePattern env attrs (.literal close :: rest) with
         | none => none
         | some restToks =>
           (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
     else
-      match compilePattern env (.bracket inner :: .literal close :: rest) with
+      match compilePattern env attrs (.bracket inner :: .literal close :: rest) with
       | none => none
       | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .bracket inner :: .bracket inner2 :: rest =>
@@ -495,9 +497,9 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     -- then compile the rest. A closed first bracket (`[a][b][c]`)
     -- is separate from the rest.
     if bracketStillOpen parts then
-      bracketRunCase env parts inner (.bracket inner2 :: rest)
+      bracketRunCase env attrs parts inner (.bracket inner2 :: rest)
     else
-      match compilePattern env (.bracket inner :: .bracket inner2 :: rest) with
+      match compilePattern env attrs (.bracket inner :: .bracket inner2 :: rest) with
       | none => none
       | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: .bracket inner :: rest =>
@@ -509,11 +511,11 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     -- that must match a second character, so it compiles on its
     -- own; merging the two would match one character.
     if bracketStillOpen parts then
-      match compilePattern env rest with
+      match compilePattern env attrs rest with
       | none => none
       | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
     else
-      match compilePattern env (.bracket inner :: rest) with
+      match compilePattern env attrs (.bracket inner :: rest) with
       | none => none
       | some restToks => (bracketTok parts).map (· :: restToks)
   | .bracket parts :: ps =>
@@ -528,7 +530,7 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
             | .literal b => b.toList.getLast? == some 93 | _ => false) then
       none
     else
-      match compilePattern env ps with
+      match compilePattern env attrs ps with
       | none => none
       | some rest => (bracketTok parts).map (· :: rest)
   | _ :: _ => none
@@ -539,13 +541,13 @@ trailing literal ending in `]` (the shared closing bracket) form
 one bracket token; the parts after it compile recursively. The
 recursive call is on a strict suffix of the input, since the run
 consumes at least two `.bracket` parts. -/
-def bracketRunCase (env : Env) (parts : List WordPart) (inner : List WordPart) :
+def bracketRunCase (env : Env) (attrs : VarAttrs) (parts : List WordPart) (inner : List WordPart) :
     List WordPart → Option (List GlobTok)
   | rest =>
     match hrun : bracketRun (.bracket inner :: rest) with
     | (run, .literal close :: rest') =>
       if close.toList.getLast? == some 93 then
-        match compilePattern env rest' with
+        match compilePattern env attrs rest' with
         | none => none
         | some restToks =>
           (bracketTok (parts ++ run ++ bracketTailParts close)).map (· :: restToks)
@@ -563,9 +565,9 @@ decreasing_by
 
 /-- Expand `${NAME^pat}` etc. for a named variable. Values and patterns
 outside `caseSupported` reject the word. -/
-def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
+def expandChangeCase : Env → VarAttrs → Parameter (List WordPart) → Bool → Bool →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, upper, all, pattern =>
+  | env, attrs, p, upper, all, pattern =>
     match lookupVar p env with
     | none => none
     | some val =>
@@ -576,16 +578,16 @@ def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
         | none => if caseSupported none v.toUTF8.toList
                   then some (applyCase upper all none v.toUTF8.toList) else none
         | some patParts =>
-          match compilePattern env patParts with
+          match compilePattern env attrs patParts with
           | some toks => if caseSupported (some toks) v.toUTF8.toList
                          then some (applyCase upper all (some toks) v.toUTF8.toList) else none
           | none => none
-termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
+termination_by _ _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand `${NAME~pat}` / `${NAME~~pat}` for a named variable. -/
-def expandToggleCase : Env → Parameter (List WordPart) → Bool →
+def expandToggleCase : Env → VarAttrs → Parameter (List WordPart) → Bool →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, all, pattern =>
+  | env, attrs, p, all, pattern =>
     match lookupVar p env with
     | none => none
     | some val =>
@@ -596,11 +598,11 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
         | none => if caseSupported none v.toUTF8.toList
                   then some (toggleApply all none v.toUTF8.toList) else none
         | some patParts =>
-          match compilePattern env patParts with
+          match compilePattern env attrs patParts with
           | some toks => if caseSupported (some toks) v.toUTF8.toList
                          then some (toggleApply all (some toks) v.toUTF8.toList) else none
           | none => none
-termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
+termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand a transform `${NAME@…}`. Only plain named variables are
 statically determined, with an unset variable treated as empty.
@@ -617,28 +619,28 @@ rejecting escapes that read shell state or run a substitution.
 The remaining transforms (`@A`, `@a`) read variable attributes, as
 do values outside the accepted fragments. An unset variable expands
 to empty for every transform, matching Bash, where only a set-but-empty
-value quotes as `''` under `@Q`, `@K` and `@k`. `@A` and `@a` report
-whether a variable is exported, and `Env` records no attributes, so a
-set variable rejects: an environment variable is exported in Bash and
-would report `declare -x` / `x`, which this model cannot show. -/
-def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
-    Option (List UInt8) :=
+value quotes as `''` under `@Q`, `@K` and `@k`. `@A` and `@a` read
+attributes from `attrs` through `expandAttrTransform`, rejecting
+flag sets outside the scalar fragment. -/
+def expandTransform (env : Env) (attrs : VarAttrs) (p : Parameter (List WordPart)) (t : Transform) : Option (List UInt8) :=
   match varName? p with
   | none => none
   | some n =>
     match Env.lookup env n with
     | none => some []
     | some v =>
-      let bs := v.toUTF8.toList
       match t with
-        | .upper => if transformCaseOk bs then some (applyCase true true none bs) else none
-        | .lower => if transformCaseOk bs then some (applyCase false true none bs) else none
-        | .upperFirst => if transformCaseOk bs then some (applyCase true false none bs) else none
-        | .quoted => some (quoteBytesUtf8 bs)
-        | .quotedPairs | .splitPairs => some (quoteBytesUtf8 bs)
-        | .escaped => some (decodeEscapes bs)
-        | .promptString => if asciiBytes bs then decodePrompt bs else none
-        | _ => none
+      | .assignment | .attributes => expandAttrTransform attrs env n t
+      | _ => let bs := v.toUTF8.toList
+        match t with
+          | .upper => if transformCaseOk bs then some (applyCase true true none bs) else none
+          | .lower => if transformCaseOk bs then some (applyCase false true none bs) else none
+          | .upperFirst => if transformCaseOk bs then some (applyCase true false none bs) else none
+          | .quoted => some (quoteBytesUtf8 bs)
+          | .quotedPairs | .splitPairs => some (quoteBytesUtf8 bs)
+          | .escaped => some (decodeEscapes bs)
+          | .promptString => if asciiBytes bs then decodePrompt bs else none
+          | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form
 `${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
@@ -646,23 +648,23 @@ default forms handled by `expandDefaulting`, the literal pattern
 removal and replacement forms handled by `expandRemove` and
 `expandReplace`, and the case-conversion forms handled by
 `expandChangeCase` and `expandToggleCase`. -/
-def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
+def expandBraced : Env → VarAttrs → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
-  | env, true, p, op => expandIndirect env p op
-  | env, false, p, .value => expandParam env p
-  | env, false, p, .length =>
+  | env, attrs, true, p, op => expandIndirect env attrs p op
+  | env, attrs, false, p, .value => expandParam env p
+  | env, attrs, false, p, .length =>
     match varName? p with
     | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
     | none => none
-  | env, false, p, .defaulting op testNull operand => expandDefaulting env p op testNull operand
-  | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
-  | env, false, p, .replace mode pattern replacement =>
-    expandReplace env p mode pattern replacement
-  | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
-  | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
-  | env, false, p, .substring offset length => expandSubstring env p offset length
-  | env, false, p, .transform t => expandTransform env p t
-termination_by _ _ _ op  => (sizeOf op + 2, 0)
+  | env, attrs, false, p, .defaulting op testNull operand => expandDefaulting env attrs p op testNull operand
+  | env, attrs, false, p, .remove side longest pattern => expandRemove env attrs p side longest pattern
+  | env, attrs, false, p, .replace mode pattern replacement =>
+    expandReplace env attrs p mode pattern replacement
+  | env, attrs, false, p, .changeCase upper all pattern => expandChangeCase env attrs p upper all pattern
+  | env, attrs, false, p, .toggleCase all pattern => expandToggleCase env attrs p all pattern
+  | env, attrs, false, p, .substring offset length => expandSubstring env attrs p offset length
+  | env, attrs, false, p, .transform t => expandTransform env attrs p t
+termination_by _ _ _ _ op  => (sizeOf op + 2, 0)
 
 /-- Resolve an indirect expansion `${!NAME…}` to the parameter the
 operator applies to. The referrer must be a plain named variable whose
@@ -687,48 +689,48 @@ once and apply the operator to the resolved variable through the same
 expanders as the direct form, so the semantics is the generic one and
 not a second copy. Every operator the direct form expands is handled
 here, including substring, case conversion and toggle. -/
-def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPart) →
+def expandIndirect : Env → VarAttrs → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
-  | env, p, .value =>
+  | env, attrs, p, .value =>
     match resolveIndirect env p with
     | some q => expandParam env q
     | none => none
-  | env, p, .length =>
+  | env, attrs, p, .length =>
     match resolveIndirect env p with
     | some q =>
       match varName? q with
       | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
       | none => none
     | none => none
-  | env, p, .defaulting op testNull operand =>
+  | env, attrs, p, .defaulting op testNull operand =>
     match resolveIndirect env p with
-    | some q => expandDefaulting env q op testNull operand
+    | some q => expandDefaulting env attrs q op testNull operand
     | none => none
-  | env, p, .remove side longest pattern =>
+  | env, attrs, p, .remove side longest pattern =>
     match resolveIndirect env p with
-    | some q => expandRemove env q side longest pattern
+    | some q => expandRemove env attrs q side longest pattern
     | none => none
-  | env, p, .replace mode pattern replacement =>
+  | env, attrs, p, .replace mode pattern replacement =>
     match resolveIndirect env p with
-    | some q => expandReplace env q mode pattern replacement
+    | some q => expandReplace env attrs q mode pattern replacement
     | none => none
-  | env, p, .transform t =>
+  | env, attrs, p, .transform t =>
     match resolveIndirect env p with
-    | some q => expandTransform env q t
+    | some q => expandTransform env attrs q t
     | none => none
-  | env, p, .substring offset length =>
+  | env, attrs, p, .substring offset length =>
     match resolveIndirect env p with
-    | some q => expandSubstring env q offset length
+    | some q => expandSubstring env attrs q offset length
     | none => none
-  | env, p, .changeCase upper all pattern =>
+  | env, attrs, p, .changeCase upper all pattern =>
     match resolveIndirect env p with
-    | some q => expandChangeCase env q upper all pattern
+    | some q => expandChangeCase env attrs q upper all pattern
     | none => none
-  | env, p, .toggleCase all pattern =>
+  | env, attrs, p, .toggleCase all pattern =>
     match resolveIndirect env p with
-    | some q => expandToggleCase env q all pattern
+    | some q => expandToggleCase env attrs q all pattern
     | none => none
-termination_by _ _ op  => (sizeOf op + 1, 0)
+termination_by _ _ _ op  => (sizeOf op + 1, 0)
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
 expand recursively and must read as statically determined integers
@@ -737,16 +739,16 @@ counts from the end, and a negative length drops that many characters
 from the end of the value. A start before the value, or an end before
 the start, rejects the word, matching Bash's error; an absent length
 runs to the end. An unset variable expands to empty. -/
-def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
+def expandSubstring : Env → VarAttrs → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, offset, length =>
+  | env, attrs, p, offset, length =>
     match if boundsOk offset length then lookupVar p env else none with
     | none => none
     | some val =>
       match val with
       | none => some []
       | some v =>
-        match expandParts env offset with
+        match expandParts env attrs offset with
         | none => none
         | some obs =>
           match intBound? obs with
@@ -755,19 +757,19 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
             match length with
             | none => substringOf off none v
             | some lenParts =>
-              match expandParts env lenParts with
+              match expandParts env attrs lenParts with
               | none => none
               | some lbs =>
                 match intBound? lbs with
                 | none => none
                 | some len => substringOf off (some len) v
-termination_by _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
+termination_by _ _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
 end
 
 /-- Expand a word to the list of byte strings it expands to through
 the word-list layer, or `none` when any part is dynamic. -/
-def staticWords? (env : Env) (w : Word) : Option (List (List UInt8)) :=
-  expandPartsWords (fun p => expandPart env p) (fun ps => expandParts env ps) w.parts
+def staticWords? (env : Env) (attrs : VarAttrs) (w : Word) : Option (List (List UInt8)) :=
+  expandPartsWords (fun p => expandPart env attrs p) (fun ps => expandParts env attrs ps) w.parts
 
 /-- Expand a statically determined word to bytes, or `none` when any part
 is dynamic or the word expands to zero or several words. Quote removal
@@ -776,15 +778,15 @@ keep the escaped byte, and `literal` payloads are already post-parse.
 Brace parts expand through the word-list layer (`expandPartsWords`),
 which combines parts by cartesian product; only a single resulting
 word is a static word. -/
-def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
-  match staticWords? env w with
+def staticWord? (env : Env) (attrs : VarAttrs) (w : Word) : Option (List UInt8) :=
+  match staticWords? env attrs w with
   | some [bs] => some bs
   | _ => none
 
 /-- The same expansion decoded as a UTF-8 string, or `none` when the word
 is dynamic or its expansion is not valid UTF-8. -/
-def staticString? (env : Env) (w : Word) : Option String :=
-  (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
+def staticString? (env : Env) (attrs : VarAttrs) (w : Word) : Option String :=
+  (staticWord? env attrs w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
 
 /-- Whether any part of the word is quoted. An unquoted word whose
 expansion is empty yields no field; a quoted word always yields

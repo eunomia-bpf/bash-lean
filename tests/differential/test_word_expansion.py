@@ -578,9 +578,10 @@ if __name__ == "__main__":
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
 # ${V@Q}, ${V@K}, ${V@k} and ${V@E}. ``None`` means V is unset. The expected values
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
-# same inputs. @A and @a report the export attribute, which the Lean model
-# does not record, so only the unset cases (which expand to empty) are
-# in this table. @E decodes ANSI-C escapes in the value (named, \cX,
+# same inputs. @A and @a report the export attribute: the prefix here
+# assigns a local ``V``, so @A prints the plain declaration and @a is
+# empty; the exported forms are pinned by the Lean guards with the
+# export flag recorded. @E decodes ANSI-C escapes in the value (named, \cX,
 # octal, hex, \u/\U); unknown or digit-less escapes stay literal and
 # a NUL truncates the value. Case conversion accepts ASCII and Latin-1
 # pairs (é, É) plus multibyte characters the bytewise maps leave
@@ -660,8 +661,13 @@ TRANSFORM_CASES = [
     ("é", "E", "é"),
     ("\\n\u00e9", "E", "\n\u00e9"),
     (None, "E", ""),
-    # @A and @a report the export attribute, which the Lean model does
-    # not record, so set values reject and only unset expands to empty.
+    # @A prints the declaration of the local ``V`` (the prefix assigns
+    # without exporting); @a is empty for a local variable.
+    ("abc", "A", "V='abc'"),
+    ("", "A", "V=''"),
+    ("a b", "A", "V='a b'"),
+    ("abc", "a", ""),
+    (None, "A", ""),
     (None, "a", ""),
     # @P decodes the state-free fragment of the prompt-string escapes:
     # named control escapes, octal, markers and backslash-newline.

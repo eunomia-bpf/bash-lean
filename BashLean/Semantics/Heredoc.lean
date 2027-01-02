@@ -27,7 +27,7 @@ open BashLean.Syntax BashLean.OS
 def hereBodyBytes (env : Env) (doc : HereDoc) : Option (List UInt8) :=
   match doc.body with
   | .literal b => some b.toList
-  | .expandable parts => whenQuotedOk parts (expandParts env parts)
+  | .expandable parts => whenQuotedOk parts (expandParts env [] parts)
 
 /-- A top-level parameter node. Here-strings do not need this check. -/
 def unquotedParamPart : WordPart → Bool
@@ -65,7 +65,7 @@ decreasing_by all_goals decreasing_tactic
 /-- A skipped default may itself contain a dynamic operand. Keep that
 successful expansion intact without inspecting its operand. -/
 private def prepareHerePart (env : Env) (p : WordPart) : WordPart :=
-  if (expandPart env p).isSome then p else resolveTildes env p
+  if (expandPart env [] p).isSome then p else resolveTildes env p
 
 /-- In a here-string the pattern and brace punctuation is data. Retain
 the enclosed word parts for parameter expansion and quote removal. -/
@@ -97,7 +97,7 @@ decreasing_by
 /-- Here-strings undergo neither word splitting nor filename expansion.
 Append one newline even if the result is empty or already ends in one. -/
 def hereStringBytes (env : Env) (w : Word) : Option (List UInt8) :=
-  (expandParts env (w.parts.flatMap (hereStringPart env))).map (· ++ [10])
+  (expandParts env [] (w.parts.flatMap (hereStringPart env))).map (· ++ [10])
 
 theorem hereBodyBytes_literal (env : Env) (b : ByteArray) :
     hereBodyBytes env
@@ -108,7 +108,7 @@ theorem hereBodyBytes_expandable (env : Env) (parts : List WordPart)
     (ok : quotedPartsOk parts = true) :
     hereBodyBytes env
       ⟨false, ⟨⟨0, 0⟩, []⟩, ByteArray.empty, ⟨0, 0⟩, .expandable parts, none⟩ =
-      expandParts env parts := by
+      expandParts env [] parts := by
   simp [hereBodyBytes, whenQuotedOk, ok]
 
 /-- A dynamic body part rejects the whole heredoc. -/
@@ -123,22 +123,22 @@ In particular there is no extra premise about unquoted parameters.
 The premise is stated on `expandParts`: brace parts are literal
 data in a here-string, so they never reach the word-list layer. -/
 theorem hereStringBytes_of_static {env : Env} {w : Word} {bs : List UInt8}
-    (h : expandParts env w.parts = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
-  suffices ∀ ps : List WordPart, ∀ v, expandParts env ps = some v →
-      expandParts env (ps.flatMap (hereStringPart env)) = some v by
+    (h : expandParts env [] w.parts = some bs) : hereStringBytes env w = some (bs ++ [10]) := by
+  suffices ∀ ps : List WordPart, ∀ v, expandParts env [] ps = some v →
+      expandParts env [] (ps.flatMap (hereStringPart env)) = some v by
     rw [hereStringBytes, this w.parts bs h, Option.map_some]
   intro ps
   induction ps with
   | nil => exact fun _ h => h
   | cons p ps ih =>
     intro v hv
-    cases hp : expandPart env p with
+    cases hp : expandPart env [] p with
     | none => simp [expandParts, hp] at hv
     | some b =>
       have keep : hereStringPart env p = [p] := by
         have same : prepareHerePart env p = p := by simp [prepareHerePart, hp]
         cases p <;> simp [expandPart, hereStringPart, same] at hp ⊢
-      cases hs : expandParts env ps with
+      cases hs : expandParts env [] ps with
       | none => simp [expandParts, hp, hs] at hv
       | some rest =>
         simp only [expandParts, hp, hs, Option.some.injEq] at hv
@@ -185,17 +185,17 @@ theorem hereStringBytes_quote_param (env : Env) (s t : Span)
     hereStringBytes env ⟨s, xs ++ .parameter e :: ys⟩ =
     hereStringBytes env ⟨t, xs ++ .doubleQuoted [.parameter e] :: ys⟩ := by
   have quoted (p : WordPart) (h : quotedPartOk p = true) :
-      expandPart env (.doubleQuoted [p]) = expandPart env p := by
+      expandPart env [] (.doubleQuoted [p]) = expandPart env [] p := by
     rw [expandPart, whenQuotedOk, ite_eq_left (by simp [quotedPartsOk, h]),
       expandParts, expandParts_nil]
-    cases expandPart env p <;> simp
+    cases expandPart env [] p <;> simp
   have prep (p : WordPart) (h : quotedPartOk p = true) :
       prepareHerePart env (.doubleQuoted [p]) = .doubleQuoted [prepareHerePart env p] := by
     simp only [prepareHerePart, quoted p h]
-    cases expandPart env p <;> simp [resolveTildes]
+    cases expandPart env [] p <;> simp [resolveTildes]
   have go (p : WordPart) (h : quotedPartOk p = true) (ps qs : List WordPart) :
-      expandParts env (ps ++ p :: qs) =
-      expandParts env (ps ++ .doubleQuoted [p] :: qs) := by
+      expandParts env [] (ps ++ p :: qs) =
+      expandParts env [] (ps ++ .doubleQuoted [p] :: qs) := by
     induction ps with
     | nil => simp only [List.nil_append, expandParts, quoted p h]
     | cons a ps ih => simp only [List.cons_append, expandParts, ih]

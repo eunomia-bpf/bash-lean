@@ -13,6 +13,7 @@ import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.TransformQuoting
+import BashLean.Semantics.VarAttrs
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.Brace
 import BashLean.Semantics.BraceProofs
@@ -41,8 +42,10 @@ import BashLean.Semantics.ArithParseChainProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ConditionalProofs
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.Builtins
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs
+import BashLean.Semantics.AttrProofs
 
 open Lean
 

@@ -18,7 +18,7 @@ namespace BashLean.Semantics
 /-- `@Q` quotes a set value with the shared `quoteBytesUtf8` helper. -/
 theorem expandTransform_quoted {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
-    expandTransform env (.variable n.toUTF8 none) .quoted =
+    expandTransform env [] (.variable n.toUTF8 none) .quoted =
       some (quoteBytesUtf8 v.toByteArray.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
@@ -26,7 +26,7 @@ theorem expandTransform_quoted {env : Env} {n v : String}
 shared `quoteBytesUtf8` helper. -/
 theorem expandTransform_quotedPairs {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
-    expandTransform env (.variable n.toUTF8 none) .quotedPairs =
+    expandTransform env [] (.variable n.toUTF8 none) .quotedPairs =
       some (quoteBytesUtf8 v.toByteArray.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
@@ -34,7 +34,7 @@ theorem expandTransform_quotedPairs {env : Env} {n v : String}
 shared `quoteBytesUtf8` helper. -/
 theorem expandTransform_splitPairs {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
-    expandTransform env (.variable n.toUTF8 none) .splitPairs =
+    expandTransform env [] (.variable n.toUTF8 none) .splitPairs =
       some (quoteBytesUtf8 v.toByteArray.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
@@ -42,16 +42,16 @@ theorem expandTransform_splitPairs {env : Env} {n v : String}
 since both dispatch to the same `quoteBytesUtf8` call. -/
 theorem expandTransform_quotedPairs_eq_quoted {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
-    expandTransform env (.variable n.toUTF8 none) .quotedPairs =
-      expandTransform env (.variable n.toUTF8 none) .quoted := by
+    expandTransform env [] (.variable n.toUTF8 none) .quotedPairs =
+      expandTransform env [] (.variable n.toUTF8 none) .quoted := by
   rw [expandTransform_quotedPairs hv, expandTransform_quoted hv]
 
 /-- The `@k` quoting agrees with the `@Q` quoting on set values,
 since both dispatch to the same `quoteBytesUtf8` call. -/
 theorem expandTransform_splitPairs_eq_quoted {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
-    expandTransform env (.variable n.toUTF8 none) .splitPairs =
-      expandTransform env (.variable n.toUTF8 none) .quoted := by
+    expandTransform env [] (.variable n.toUTF8 none) .splitPairs =
+      expandTransform env [] (.variable n.toUTF8 none) .quoted := by
   rw [expandTransform_splitPairs hv, expandTransform_quoted hv]
 
 /-- A multibyte value with no control bytes quotes as a single-quoted

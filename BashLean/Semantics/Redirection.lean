@@ -77,7 +77,7 @@ def unquotedParam : WordPart → Bool
 
 /-- The path named by a statically determined redirect operand. -/
 def operandPath? (env : Env) (w : Word) : Option String :=
-  if w.parts.any unquotedParam then none else staticString? env w
+  if w.parts.any unquotedParam then none else staticString? env [] w
 
 /-- Plan a file redirection onto its target descriptor. -/
 def planFile (env : Env) (dir : Direction) (source : FdSource)
@@ -119,7 +119,7 @@ def dupWord? (env : Env) (dir : Direction) (source : FdSource)
   if w.parts.any unquotedParam then none
   else
     let dst ← targetFd? dir source
-    let s ← staticString? env w
+    let s ← staticString? env [] w
     if s = "-" then pure [.close dst]
     else match finalDash w with
       | .escaped => none
@@ -149,7 +149,7 @@ theorem dupWord?_close {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
     (ht : targetFd? dir source = some dst)
-    (hs : staticString? env w = some "-") :
+    (hs : staticString? env [] w = some "-") :
     dupWord? env dir source w = some [.close dst] := by
   simp [dupWord?, hparts, ht, hs]
 
@@ -157,7 +157,7 @@ theorem dupWord?_move {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
     (ht : targetFd? dir source = some dst)
-    (hs : staticString? env w = some s) (hclose : s ≠ "-")
+    (hs : staticString? env [] w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .bare)
     (hmove : digitsValue? (String.ofList s.toList.dropLast) = some src) (hne : src ≠ dst) :
     dupWord? env dir source w = some [.dup2 src dst, .close src] := by
@@ -167,7 +167,7 @@ theorem dupWord?_number {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {src dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
     (ht : targetFd? dir source = some dst)
-    (hs : staticString? env w = some s) (hclose : s ≠ "-")
+    (hs : staticString? env [] w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .absent)
     (hnum : digitsValue? s = some src) (hne : src ≠ dst) :
     dupWord? env dir source w = some [.dup2 src dst] := by
@@ -178,7 +178,7 @@ theorem dupWord?_file {env : Env} {dir : Direction} {source : FdSource}
     {w : Word} {s : String} {dst : Fd}
     (hparts : w.parts.any unquotedParam = false)
     (ht : targetFd? dir source = some dst)
-    (hs : staticString? env w = some s) (hclose : s ≠ "-")
+    (hs : staticString? env [] w = some s) (hclose : s ≠ "-")
     (hdash : finalDash w = .absent) (hnum : digitsValue? s = none) :
     dupWord? env dir source w =
       if dir = .output ∧ dst = 1 then some [.open s (fileFlags .write) [1, 2]] else none := by
@@ -380,7 +380,7 @@ descriptor allocation, capacity limits and errors to `deliverBody`. -/
 theorem runRedir_hereString {w : World} {env : Env} {s : Span} {source : FdSource}
     {word : Word} {bytes : List UInt8} {dst : Fd}
     (ht : targetFd? .input source = some dst)
-    (hs : expandParts env word.parts = some bytes) :
+    (hs : expandParts env [] word.parts = some bytes) :
     runRedir w env ⟨s, source, .hereString word⟩ = deliverBody w (bytes ++ [10]) dst := by
   simp only [runRedir, hereStringBytes_of_static hs, ht]
 

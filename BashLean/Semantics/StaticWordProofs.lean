@@ -13,34 +13,34 @@ and replacement, and indirect expansions.
 
 namespace BashLean.Semantics
 
-theorem expandParts_nil (env : Env) : expandParts env [] = some [] := by
+theorem expandParts_nil (env : Env) : expandParts env [] [] = some [] := by
   simp only [expandParts]
 
 theorem expandParts_cons {env : Env} {p : WordPart} {rest : List WordPart}
     {v : List UInt8} {r : List UInt8}
-    (hp : expandPart env p = some v) (hr : expandParts env rest = some r) :
-    expandParts env (p :: rest) = some (v ++ r) := by
+    (hp : expandPart env [] p = some v) (hr : expandParts env [] rest = some r) :
+    expandParts env [] (p :: rest) = some (v ++ r) := by
   simp only [expandParts, hp, hr]
 
 /-- An unset variable takes the default operand, colon or not. -/
 theorem expandDefaulting_useDefault_unset {env : Env} {n : String}
     {testNull : Bool} {operand : List WordPart}
     (h : Env.lookup env n = none) :
-    expandDefaulting env (.variable n.toUTF8 none) .useDefault testNull operand =
-      expandParts env operand := by
+    expandDefaulting env [] (.variable n.toUTF8 none) .useDefault testNull operand =
+      expandParts env [] operand := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
 /-- With a colon, an empty value takes the default operand. -/
 theorem expandDefaulting_useDefault_null_colon {env : Env} {n : String}
     {operand : List WordPart} (h : Env.lookup env n = some "") :
-    expandDefaulting env (.variable n.toUTF8 none) .useDefault true operand =
-      expandParts env operand := by
+    expandDefaulting env [] (.variable n.toUTF8 none) .useDefault true operand =
+      expandParts env [] operand := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
 /-- Without a colon, an empty value is kept. -/
 theorem expandDefaulting_useDefault_null_plain {env : Env} {n : String}
     {operand : List WordPart} (h : Env.lookup env n = some "") :
-    expandDefaulting env (.variable n.toUTF8 none) .useDefault false operand =
+    expandDefaulting env [] (.variable n.toUTF8 none) .useDefault false operand =
       some [] := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
@@ -48,7 +48,7 @@ theorem expandDefaulting_useDefault_null_plain {env : Env} {n : String}
 theorem expandDefaulting_useDefault_set {env : Env} {n : String} {v : String}
     {testNull : Bool} {operand : List WordPart}
     (h : Env.lookup env n = some v) (hv : v ≠ "") :
-    expandDefaulting env (.variable n.toUTF8 none) .useDefault testNull operand =
+    expandDefaulting env [] (.variable n.toUTF8 none) .useDefault testNull operand =
       some v.toUTF8.toList := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h, hv]
 
@@ -56,43 +56,43 @@ theorem expandDefaulting_useDefault_set {env : Env} {n : String} {v : String}
 theorem expandDefaulting_useAlternate_unset {env : Env} {n : String}
     {testNull : Bool} {operand : List WordPart}
     (h : Env.lookup env n = none) :
-    expandDefaulting env (.variable n.toUTF8 none) .useAlternate testNull operand =
+    expandDefaulting env [] (.variable n.toUTF8 none) .useAlternate testNull operand =
       some [] := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
 /-- With a colon, an empty value suppresses the alternate. -/
 theorem expandDefaulting_useAlternate_null_colon {env : Env} {n : String}
     {operand : List WordPart} (h : Env.lookup env n = some "") :
-    expandDefaulting env (.variable n.toUTF8 none) .useAlternate true operand =
+    expandDefaulting env [] (.variable n.toUTF8 none) .useAlternate true operand =
       some [] := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
 /-- Without a colon, an empty value still selects the alternate. -/
 theorem expandDefaulting_useAlternate_null_plain {env : Env} {n : String}
     {operand : List WordPart} (h : Env.lookup env n = some "") :
-    expandDefaulting env (.variable n.toUTF8 none) .useAlternate false operand =
-      expandParts env operand := by
+    expandDefaulting env [] (.variable n.toUTF8 none) .useAlternate false operand =
+      expandParts env [] operand := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
 /-- A set, nonempty value selects the alternate operand, colon or not. -/
 theorem expandDefaulting_useAlternate_set {env : Env} {n : String} {v : String}
     {testNull : Bool} {operand : List WordPart}
     (h : Env.lookup env n = some v) (hv : v ≠ "") :
-    expandDefaulting env (.variable n.toUTF8 none) .useAlternate testNull operand =
-      expandParts env operand := by
+    expandDefaulting env [] (.variable n.toUTF8 none) .useAlternate testNull operand =
+      expandParts env [] operand := by
   simp [expandDefaulting, lookupVar, varName?, fromUTF8?_toByteArray, h, hv]
 
 /-- The assigning defaults mutate the environment, so they have no pure
 expansion. -/
 theorem expandDefaulting_assign_none (env : Env) (p : Parameter (List WordPart))
     (testNull : Bool) (operand : List WordPart) :
-    expandDefaulting env p .assignDefault testNull operand = none := by
+    expandDefaulting env [] p .assignDefault testNull operand = none := by
   cases h : lookupVar p env <;> simp [expandDefaulting, h]
 
 /-- The error operators abort the shell, so they have no pure expansion. -/
 theorem expandDefaulting_error_none (env : Env) (p : Parameter (List WordPart))
     (testNull : Bool) (operand : List WordPart) :
-    expandDefaulting env p .errorIfUnset testNull operand = none := by
+    expandDefaulting env [] p .errorIfUnset testNull operand = none := by
   cases h : lookupVar p env <;> simp [expandDefaulting, h]
 
 /-- A matching literal prefix is removed by `${NAME#pat}`. -/
@@ -172,24 +172,24 @@ theorem replaceAll_of_not_hasPrefix {pat repl : List UInt8} {b : UInt8} {bs : Li
 /-- An unset variable expands to empty under pattern removal. -/
 theorem expandRemove_unset {env : Env} {n : String} {side : Side}
     {longest : Bool} {pattern : List WordPart} (h : Env.lookup env n = none) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern = some [] := by
+    expandRemove env [] (.variable n.toUTF8 none) side longest pattern = some [] := by
   simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
 /-- An unset variable expands to empty under replacement. -/
 theorem expandReplace_unset {env : Env} {n : String} {mode : ReplaceMode}
     {pattern : List WordPart} {replacement : Option (List WordPart)}
     (h : Env.lookup env n = none) :
-    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = some [] := by
+    expandReplace env [] (.variable n.toUTF8 none) mode pattern replacement = some [] := by
   simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h]
 
 /-- A set variable with a statically literal pattern expands under removal. -/
 theorem expandRemove_of_literal {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
+    (hp : expandParts env [] pattern = some pat)
     (hl : pat ≠ [] ∧ literalBytesOk pat = true)
     (hparts : literalPartsOk pattern = true) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern =
+    expandRemove env [] (.variable n.toUTF8 none) side longest pattern =
       some (match side with
         | .start => removePrefix pat v.toUTF8.toList
         | .finish => removeSuffix pat v.toUTF8.toList) := by
@@ -204,15 +204,15 @@ under replacement. -/
 theorem expandReplace_of_literal {env : Env} {n v : String}
     {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
     {pat : List UInt8} (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
+    (hp : expandParts env [] pattern = some pat)
     (hl : pat ≠ [] ∧ literalBytesOk pat = true)
     (hparts : literalPartsOk pattern = true)
     (hr : ∀ replParts, replacement = some replParts →
-      ∃ repl, expandParts env replParts = some repl ∧ replacementBytesOk repl = true ∧
+      ∃ repl, expandParts env [] replParts = some repl ∧ replacementBytesOk repl = true ∧
         literalPartsOk replParts = true) :
-    (∃ repl, expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
+    (∃ repl, expandReplace env [] (.variable n.toUTF8 none) mode pattern replacement =
       some (replaceMode mode pat repl v.toUTF8.toList)) ∨
-      (replacement = none ∧ expandReplace env (.variable n.toUTF8 none) mode pattern replacement =
+      (replacement = none ∧ expandReplace env [] (.variable n.toUTF8 none) mode pattern replacement =
         some (replaceMode mode pat [] v.toUTF8.toList)) := by
   have hempty : pat.isEmpty = false := by
     cases he : pat.isEmpty with
@@ -230,34 +230,34 @@ theorem expandReplace_of_literal {env : Env} {n v : String}
 theorem expandRemove_glob_none {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
+    (hp : expandParts env [] pattern = some pat)
     (hbad : literalBytesOk pat = false) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
+    expandRemove env [] (.variable n.toUTF8 none) side longest pattern = none := by
   simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
 
 /-- A glob metacharacter in the pattern rejects replacement. -/
 theorem expandReplace_glob_none {env : Env} {n v : String}
     {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
     {pat : List UInt8} (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some pat)
+    (hp : expandParts env [] pattern = some pat)
     (hbad : literalBytesOk pat = false) :
-    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
+    expandReplace env [] (.variable n.toUTF8 none) mode pattern replacement = none := by
   simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
 
 /-- An empty pattern rejects removal. -/
 theorem expandRemove_empty_none {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
+    (hp : expandParts env [] pattern = some []) :
+    expandRemove env [] (.variable n.toUTF8 none) side longest pattern = none := by
   simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
 
 /-- An empty pattern rejects replacement. -/
 theorem expandReplace_empty_none {env : Env} {n v : String}
     {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
     (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
+    (hp : expandParts env [] pattern = some []) :
+    expandReplace env [] (.variable n.toUTF8 none) mode pattern replacement = none := by
   simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
 
 /-- The resolved lookup: an indirect `${!REF}` reads the variable
@@ -265,7 +265,7 @@ named by `REF`'s value. -/
 theorem expandIndirect_value {env : Env} {n target v : String}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v) :
-    expandIndirect env (.variable n.toUTF8 none) .value = some v.toUTF8.toList := by
+    expandIndirect env [] (.variable n.toUTF8 none) .value = some v.toUTF8.toList := by
   simp [expandIndirect, resolveIndirect, expandParam, varName?, h, hname,
     fromUTF8?_toByteArray, hv]
 
@@ -274,27 +274,27 @@ variable is looked up like any other variable. -/
 theorem expandIndirect_value_unset_target {env : Env} {n target : String}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = none) :
-    expandIndirect env (.variable n.toUTF8 none) .value = some [] := by
+    expandIndirect env [] (.variable n.toUTF8 none) .value = some [] := by
   simp [expandIndirect, resolveIndirect, expandParam, varName?, h, hname,
     fromUTF8?_toByteArray, hv]
 
 /-- An unset referrer rejects the word. -/
 theorem expandIndirect_value_unset_referrer {env : Env} {n : String}
     (h : Env.lookup env n = none) :
-    expandIndirect env (.variable n.toUTF8 none) .value = none := by
+    expandIndirect env [] (.variable n.toUTF8 none) .value = none := by
   simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h]
 
 /-- A referrer value that is not a plain name rejects the word. -/
 theorem expandIndirect_value_invalid_name {env : Env} {n target : String}
     (h : Env.lookup env n = some target) (hname : isVarName target = false) :
-    expandIndirect env (.variable n.toUTF8 none) .value = none := by
+    expandIndirect env [] (.variable n.toUTF8 none) .value = none := by
   simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h, hname]
 
 /-- `${# !REF}` counts the characters of the resolved value. -/
 theorem expandIndirect_length {env : Env} {n target v : String}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v) :
-    expandIndirect env (.variable n.toUTF8 none) .length =
+    expandIndirect env [] (.variable n.toUTF8 none) .length =
       some ((toString v.length).toUTF8.toList) := by
   simp [expandIndirect, resolveIndirect, varName?, h, hname, fromUTF8?_toByteArray, hv]
 
@@ -303,8 +303,8 @@ unset target takes the default operand. -/
 theorem expandIndirect_defaulting_unset_target {env : Env} {n target : String}
     {operand : List WordPart} (h : Env.lookup env n = some target)
     (hname : isVarName target = true) (hv : Env.lookup env target = none) :
-    expandIndirect env (.variable n.toUTF8 none)
-        (.defaulting .useDefault true operand) = expandParts env operand := by
+    expandIndirect env [] (.variable n.toUTF8 none)
+        (.defaulting .useDefault true operand) = expandParts env [] operand := by
   simp [expandIndirect, resolveIndirect, expandDefaulting, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv]
 
@@ -313,9 +313,9 @@ theorem expandIndirect_remove {env : Env} {n target v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
-    (hp : expandParts env pattern = some pat) (hne : pat ≠ [])
+    (hp : expandParts env [] pattern = some pat) (hne : pat ≠ [])
     (hlit : literalBytesOk pat = true) (hparts : literalPartsOk pattern = true) :
-    expandIndirect env (.variable n.toUTF8 none) (.remove side longest pattern) =
+    expandIndirect env [] (.variable n.toUTF8 none) (.remove side longest pattern) =
       some (match side with
         | .start => removePrefix pat v.toUTF8.toList
         | .finish => removeSuffix pat v.toUTF8.toList) := by
@@ -498,11 +498,11 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
     {mode : ReplaceMode} {pattern replParts : List WordPart} {pat repl : List UInt8}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
-    (hp : expandParts env pattern = some pat) (hne : pat ≠ [])
+    (hp : expandParts env [] pattern = some pat) (hne : pat ≠ [])
     (hlit : literalBytesOk pat = true) (hparts : literalPartsOk pattern = true)
-    (hrp : expandParts env replParts = some repl)
+    (hrp : expandParts env [] replParts = some repl)
     (hrlit : replacementBytesOk repl = true) (hrparts : literalPartsOk replParts = true) :
-    expandIndirect env (.variable n.toUTF8 none)
+    expandIndirect env [] (.variable n.toUTF8 none)
         (.replace mode pattern (some replParts)) =
       some (replaceMode mode pat repl v.toUTF8.toList) := by
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
@@ -513,9 +513,9 @@ theorem expandIndirect_substring_none {env : Env} {n target v : String}
     {offset : List WordPart} {obs : List UInt8} {off : Int}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
-    (hbo : boundsOk offset none = true) (ho : expandParts env offset = some obs)
+    (hbo : boundsOk offset none = true) (ho : expandParts env [] offset = some obs)
     (hio : intBound? obs = some off) :
-    expandIndirect env (.variable n.toUTF8 none) (.substring offset none) =
+    expandIndirect env [] (.variable n.toUTF8 none) (.substring offset none) =
       substringOf off none v := by
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio]
@@ -526,9 +526,9 @@ theorem expandIndirect_substring_some {env : Env} {n target v : String}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v)
     (hbo : boundsOk offset (some lenParts) = true)
-    (ho : expandParts env offset = some obs) (hio : intBound? obs = some off)
-    (hlb : expandParts env lenParts = some lbs) (hilb : intBound? lbs = some len) :
-    expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
+    (ho : expandParts env [] offset = some obs) (hio : intBound? obs = some off)
+    (hlb : expandParts env [] lenParts = some lbs) (hilb : intBound? lbs = some len) :
+    expandIndirect env [] (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
       substringOf off (some len) v := by
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb]
@@ -538,7 +538,7 @@ theorem expandIndirect_changeCase_none {env : Env} {n target v : String}
     {upper all : Bool} (h : Env.lookup env n = some target)
     (hname : isVarName target = true) (hv : Env.lookup env target = some v)
     (hs : caseSupported none v.toByteArray.toList = true) :
-    expandIndirect env (.variable n.toUTF8 none) (.changeCase upper all none) =
+    expandIndirect env [] (.variable n.toUTF8 none) (.changeCase upper all none) =
       some (applyCase upper all none v.toUTF8.toList) := by
   simp [expandIndirect, resolveIndirect, expandChangeCase, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hs]
@@ -548,9 +548,9 @@ pattern. -/
 theorem expandIndirect_changeCase_pattern {env : Env} {n target v : String}
     {upper all : Bool} {pattern : List WordPart} {toks : List GlobTok}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
-    (hv : Env.lookup env target = some v) (hp : compilePattern env pattern = some toks)
+    (hv : Env.lookup env target = some v) (hp : compilePattern env [] pattern = some toks)
     (hs : caseSupported (some toks) v.toByteArray.toList = true) :
-    expandIndirect env (.variable n.toUTF8 none) (.changeCase upper all (some pattern)) =
+    expandIndirect env [] (.variable n.toUTF8 none) (.changeCase upper all (some pattern)) =
       some (applyCase upper all (some toks) v.toUTF8.toList) := by
   simp [expandIndirect, resolveIndirect, expandChangeCase, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hp, hs]
@@ -560,7 +560,7 @@ theorem expandIndirect_toggleCase_none {env : Env} {n target v : String}
     {all : Bool} (h : Env.lookup env n = some target)
     (hname : isVarName target = true) (hv : Env.lookup env target = some v)
     (hs : caseSupported none v.toByteArray.toList = true) :
-    expandIndirect env (.variable n.toUTF8 none) (.toggleCase all none) =
+    expandIndirect env [] (.variable n.toUTF8 none) (.toggleCase all none) =
       some (toggleApply all none v.toUTF8.toList) := by
   simp [expandIndirect, resolveIndirect, expandToggleCase, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hs]
@@ -569,9 +569,9 @@ theorem expandIndirect_toggleCase_none {env : Env} {n target v : String}
 theorem expandIndirect_toggleCase_pattern {env : Env} {n target v : String}
     {all : Bool} {pattern : List WordPart} {toks : List GlobTok}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
-    (hv : Env.lookup env target = some v) (hp : compilePattern env pattern = some toks)
+    (hv : Env.lookup env target = some v) (hp : compilePattern env [] pattern = some toks)
     (hs : caseSupported (some toks) v.toByteArray.toList = true) :
-    expandIndirect env (.variable n.toUTF8 none) (.toggleCase all (some pattern)) =
+    expandIndirect env [] (.variable n.toUTF8 none) (.toggleCase all (some pattern)) =
       some (toggleApply all (some toks) v.toUTF8.toList) := by
   simp [expandIndirect, resolveIndirect, expandToggleCase, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hp, hs]
@@ -579,75 +579,75 @@ theorem expandIndirect_toggleCase_pattern {env : Env} {n target v : String}
 /-- An unset referrer rejects every indirect operator. -/
 theorem expandIndirect_unset_referrer {env : Env} {n : String}
     {op : ParamOp (List WordPart)} (h : Env.lookup env n = none) :
-    expandIndirect env (.variable n.toUTF8 none) op = none := by
+    expandIndirect env [] (.variable n.toUTF8 none) op = none := by
   cases op <;> simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h]
 /-- The transform operator applies to the resolved variable through the
 direct expander, with no second copy of the transform logic. -/
 theorem expandIndirect_transform_delegates {env : Env} {n target : String}
     {t : Transform} (h : Env.lookup env n = some target)
     (hname : isVarName target = true) :
-    expandIndirect env (.variable n.toUTF8 none) (.transform t) =
-      expandTransform env (.variable target.toUTF8 none) t := by
+    expandIndirect env [] (.variable n.toUTF8 none) (.transform t) =
+      expandTransform env [] (.variable target.toUTF8 none) t := by
   simp [expandIndirect, resolveIndirect, h, hname, fromUTF8?_toByteArray]
 
 /-- An unset referrer rejects an indirect transform. -/
 theorem expandIndirect_transform_unset_referrer {env : Env} {n : String}
     {t : Transform} (h : Env.lookup env n = none) :
-    expandIndirect env (.variable n.toUTF8 none) (.transform t) = none := by
+    expandIndirect env [] (.variable n.toUTF8 none) (.transform t) = none := by
   simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h]
 
 /-- An unset variable expands to empty under `@E` and `@A`, as under
 every other transform. -/
 theorem expandTransform_unset {env : Env} {n : String} {t : Transform}
     (h : Env.lookup env n = none) :
-    expandTransform env (.variable n.toUTF8 none) t = some [] := by
+    expandTransform env [] (.variable n.toUTF8 none) t = some [] := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
 
-/-- `@A` reports the export attribute, which `Env` does not record, so a
-set variable rejects rather than claim an unexported declaration. -/
-theorem expandTransform_assignment_none {env : Env} {n v : String}
-    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .assignment = none := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+/-- A set variable with no recorded flags is a local variable, so
+`@A` prints the plain declaration. -/
+theorem expandTransform_assignment_local {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) :
+    expandTransform env [] (.variable n.toUTF8 none) .assignment =
+      some (attrDecl n [] v) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, expandAttrTransform, VarAttrs.lookup, attrDecl, scalarAttrOk, attrIsExport]
 
 /-- `@E` decodes ANSI-C escapes in the value's bytes. -/
 theorem expandTransform_escaped {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .escaped =
+    expandTransform env [] (.variable n.toUTF8 none) .escaped =
       some (decodeEscapes v.toUTF8.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
-/-- `@a` reports the attribute flags, which `Env` does not record, so a
-set variable rejects rather than claim no flags: an environment
-variable would report `x`. -/
-theorem expandTransform_attributes_none {env : Env} {n v : String}
-    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .attributes = none := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+/-- A set variable with no recorded flags reports no attribute
+letters. -/
+theorem expandTransform_attributes_local {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) :
+    expandTransform env [] (.variable n.toUTF8 none) .attributes = some [] := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, expandAttrTransform, VarAttrs.lookup]
 
 /-- `@P` decodes prompt escapes byte-wise only for ASCII values. -/
 theorem expandTransform_promptString_nonAscii_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hnascii : asciiBytes v.toByteArray.toList = false) :
-    expandTransform env (.variable n.toUTF8 none) .promptString = none := by
+    expandTransform env [] (.variable n.toUTF8 none) .promptString = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hnascii]
 
 /-- A `transformCaseOk`-rejected value also rejects `@U`, `@L`, `@u`. -/
 theorem expandTransform_case_none {env : Env} {n v : String} {t : Transform}
     (hv : Env.lookup env n = some v) (hcase : transformCaseOk v.toByteArray.toList = false)
     (ht : t = .upper ∨ t = .lower ∨ t = .upperFirst) :
-    expandTransform env (.variable n.toUTF8 none) t = none := by
+    expandTransform env [] (.variable n.toUTF8 none) t = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hcase]
   rcases ht with rfl | rfl | rfl <;> simp
 
 /-- `@Q`, `@K`, `@k` quote and `@E` decodes non-ASCII byte-wise. -/
 theorem expandTransform_quoted_nonAscii {env : Env} {n v : String} {t : Transform}
     (hv : Env.lookup env n = some v) (ht : t = .quoted ∨ t = .quotedPairs ∨ t = .splitPairs) :
-    expandTransform env (.variable n.toUTF8 none) t = some (quoteBytesUtf8 v.toByteArray.toList) := by
+    expandTransform env [] (.variable n.toUTF8 none) t = some (quoteBytesUtf8 v.toByteArray.toList) := by
   rcases ht with rfl | rfl | rfl <;>
     simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
 theorem expandTransform_escaped_nonAscii {env : Env} {n v : String} (hv : Env.lookup env n = some v) :
-    expandTransform env (.variable n.toUTF8 none) .escaped = some (decodeEscapes v.toByteArray.toList) := by
+    expandTransform env [] (.variable n.toUTF8 none) .escaped = some (decodeEscapes v.toByteArray.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
 /-- Named escapes decode byte-wise, including the control escapes. -/
@@ -727,28 +727,28 @@ theorem expandArithWord_pure {env : Env} {src : String} {e : Arith} {v : Int}
 
 /-- A dynamic body rejects before any arithmetic is attempted. -/
 theorem expandArith_none_of_expandParts_none {env : Env} {parts : List WordPart}
-    (h : expandParts env parts = none) : expandArith env parts = none := by
+    (h : expandParts env [] parts = none) : expandArith env [] parts = none := by
   simp [expandArith, whenQuotedOk, h]
 
 /-- A body with a quote that Bash keeps in the source rejects. -/
 theorem expandArith_none_of_kept_quote {env : Env} {parts : List WordPart}
-    (h : quotedPartsOk parts = false) : expandArith env parts = none := by
+    (h : quotedPartsOk parts = false) : expandArith env [] parts = none := by
   simp [expandArith, whenQuotedOk, h]
 
 /-- A body whose expansion is not valid UTF-8 rejects. -/
 theorem expandArith_none_of_not_utf8 {env : Env} {parts : List WordPart}
-    {bs : List UInt8} (h : expandParts env parts = some bs)
+    {bs : List UInt8} (h : expandParts env [] parts = some bs)
     (hdec : String.fromUTF8? bs.toByteArray = none) :
-    expandArith env parts = none := by
+    expandArith env [] parts = none := by
   by_cases hq : quotedPartsOk parts <;> simp [expandArith, whenQuotedOk, hq, h, hdec]
 
 /-- A mutating body rejects, even when its value would be determined. -/
 theorem expandArith_none_of_impure {env : Env} {parts : List WordPart}
     {bs : List UInt8} {src : String} {e : Arith}
-    (h : expandParts env parts = some bs)
+    (h : expandParts env [] parts = some bs)
     (hdec : String.fromUTF8? bs.toByteArray = some src)
     (hp : parseArith src = some e) (himp : isPureArith e = false) :
-    expandArith env parts = none := by
+    expandArith env [] parts = none := by
   by_cases hq : quotedPartsOk parts <;>
     simp [expandArith, whenQuotedOk, hq, h, hdec, expandArithWord_impure_none hp himp]
 
