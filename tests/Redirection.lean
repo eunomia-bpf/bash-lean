@@ -1446,4 +1446,71 @@ def dups (src : String) (expected : Result Unit) : Test := do
   expect (.exitTo 1 0) (.ok ())
   call (.pread 0 1 0) (.okBytes [90])
 
+-- Brace expansion: alternatives and sequences expand to word lists;
+-- a single-word expansion keeps exactly the one-word results.
+def bytesOf (s : String) : List UInt8 := s.toUTF8.toList
+
+def seqWord (start stop : String) (step : Option String) : Word :=
+  ⟨⟨0, 0⟩, [.sequence start.toUTF8 stop.toUTF8 (step.map String.toUTF8)]⟩
+
+def altWord (a b : String) (rest : List String) : Word :=
+  ⟨⟨0, 0⟩, [.alternatives [.literal a.toUTF8] [.literal b.toUTF8]
+    (rest.map fun s => [.literal s.toUTF8])]⟩
+
+#guard braceWords? [] (seqWord "1" "5" none).parts ==
+  some (["1", "2", "3", "4", "5"].map bytesOf)
+#guard braceWords? [] (seqWord "5" "1" none).parts ==
+  some (["5", "4", "3", "2", "1"].map bytesOf)
+#guard braceWords? [] (seqWord "01" "10" none).parts ==
+  some (["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"].map bytesOf)
+#guard braceWords? [] (seqWord "001" "10" none).parts ==
+  some (["001", "002", "003", "004", "005", "006", "007", "008", "009", "010"].map bytesOf)
+#guard braceWords? [] (seqWord "1" "10" (some "3")).parts ==
+  some (["1", "4", "7", "10"].map bytesOf)
+#guard braceWords? [] (seqWord "10" "1" (some "3")).parts ==
+  some (["10", "7", "4", "1"].map bytesOf)
+#guard braceWords? [] (seqWord "1" "5" (some "0")).parts ==
+  some (["1", "2", "3", "4", "5"].map bytesOf)
+#guard braceWords? [] (seqWord "1" "5" (some "-2")).parts ==
+  some (["1", "3", "5"].map bytesOf)
+#guard braceWords? [] (seqWord "-3" "3" none).parts ==
+  some (["-3", "-2", "-1", "0", "1", "2", "3"].map bytesOf)
+#guard braceWords? [] (seqWord "-01" "1" none).parts ==
+  some (["-01", "000", "001"].map bytesOf)
+#guard braceWords? [] (seqWord "+1" "3" none).parts ==
+  some (["1", "2", "3"].map bytesOf)
+#guard braceWords? [] (seqWord "a" "e" none).parts ==
+  some (["a", "b", "c", "d", "e"].map bytesOf)
+#guard braceWords? [] (seqWord "e" "a" none).parts ==
+  some (["e", "d", "c", "b", "a"].map bytesOf)
+#guard braceWords? [] (seqWord "a" "z" (some "2")).parts ==
+  some (["a", "c", "e", "g", "i", "k", "m", "o", "q", "s", "u", "w", "y"].map bytesOf)
+#guard braceWords? [] (seqWord "z" "a" (some "3")).parts ==
+  some (["z", "w", "t", "q", "n", "k", "h", "e", "b"].map bytesOf)
+#guard braceWords? [] (seqWord "A" "z" (some "5")).parts ==
+  some (["A", "F", "K", "P", "U", "Z", "_", "d", "i", "n", "s", "x"].map bytesOf)
+#guard braceWords? [] (seqWord "1" "x" none).parts == none
+#guard braceWords? [] (seqWord "a" "1" none).parts == none
+#guard braceWords? [] (seqWord "aa" "b" none).parts == none
+#guard braceWords? [] (seqWord "1" "5" (some "x")).parts == none
+#guard braceWords? [] (seqWord "1" "5" (some "")).parts == none
+#guard braceWords? [] (altWord "a" "b" ["c"]).parts ==
+  some (["a", "b", "c"].map bytesOf)
+#guard braceWords? [] ((⟨⟨0, 0⟩, [.literal "x".toUTF8,
+  .alternatives [.literal "a".toUTF8] [.literal "b".toUTF8] [],
+  .literal "y".toUTF8]⟩ : Word).parts) == some (["xay", "xby"].map bytesOf)
+#guard braceWords? [] (⟨⟨0, 0⟩, [.alternatives [.literal "a".toUTF8]
+  [.literal "b".toUTF8] [], .sequence "1".toUTF8 "2".toUTF8 none]⟩ : Word).parts ==
+  some (["a1", "a2", "b1", "b2"].map bytesOf)
+#guard braceWords? [] (⟨⟨0, 0⟩, [.alternatives [.literal "".toUTF8]
+  [.literal "a".toUTF8] []]⟩ : Word).parts == some (["", "a"].map bytesOf)
+#guard braceWords? [] (⟨⟨0, 0⟩, [.alternatives [.sequence "1".toUTF8 "2".toUTF8 none]
+  [.literal "z".toUTF8] []]⟩ : Word).parts == some (["1", "2", "z"].map bytesOf)
+#guard braceWords? [] (⟨⟨0, 0⟩, [.alternatives [.literal "a".toUTF8]
+  [.literal "b".toUTF8] [], .star]⟩ : Word).parts == none
+#guard staticWord? [] (seqWord "1" "1" none) == some "1".toUTF8.toList
+#guard staticWord? [] (seqWord "a" "a" none) == some "a".toUTF8.toList
+#guard staticWord? [] (altWord "a" "b" []) == none
+#guard staticWord? [] (seqWord "1" "5" none) == none
+
 end RedirectionTests

@@ -774,17 +774,4 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
 termination_by _ _ offset length => sizeOf offset + sizeOf length + 1
 end
 
-/-- Expand a statically determined word to bytes, or `none` when any part
-is dynamic. Quote removal is exact: quotes are consumed by the case
-analysis, backslash escapes keep the escaped byte, and `literal` payloads
-are already post-parse. -/
-def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
-  expandParts env w.parts
-
-/-- The same expansion decoded as a UTF-8 string, or `none` when the word
-is dynamic or its expansion is not valid UTF-8. -/
-def staticString? (env : Env) (w : Word) : Option String :=
-  (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
-
 end BashLean.Semantics

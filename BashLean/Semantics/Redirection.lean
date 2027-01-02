@@ -1,4 +1,4 @@
-import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Brace
 import BashLean.Semantics.Heredoc
 import BashLean.OS.Refinement
 
@@ -380,9 +380,9 @@ descriptor allocation, capacity limits and errors to `deliverBody`. -/
 theorem runRedir_hereString {w : World} {env : Env} {s : Span} {source : FdSource}
     {word : Word} {bytes : List UInt8} {dst : Fd}
     (ht : targetFd? .input source = some dst)
-    (hs : staticWord? env word = some bytes) :
+    (hs : staticWord? env word = some bytes) (hb : word.parts.all braceFree) :
     runRedir w env ⟨s, source, .hereString word⟩ = deliverBody w (bytes ++ [10]) dst := by
-  simp only [runRedir, hereStringBytes_of_static hs, ht]
+  simp only [runRedir, hereStringBytes_of_static hs hb, ht]
 
 /-- For quote-safe operands the same parameter node can be wrapped in
 double quotes without changing the result or final world, even on failure. -/

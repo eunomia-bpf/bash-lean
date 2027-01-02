@@ -1,4 +1,4 @@
-import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Brace
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
@@ -32,21 +32,66 @@ theorem expandParts_cons {env : Env} {p : WordPart} {rest : List WordPart}
     expandParts env (p :: rest) = some (v ++ r) := by
   simp only [expandParts, hp, hr]
 
+theorem expandPartsWords_nil (env : Env) :
+    expandPartsWords env [] = some [[]] := by
+  simp only [expandPartsWords]
+
+/-- A part is brace-free when it is neither an alternatives nor a
+sequence part. -/
+def braceFree : WordPart → Bool
+  | .alternatives _ _ _ => false
+  | .sequence _ _ _ => false
+  | _ => true
+
+/-- A list of brace-free parts expands through the word expansion
+exactly as through the single-word fragment, wrapped as one word. -/
+theorem expandPartsWords_of_braceFree (env : Env) (ps : List WordPart)
+    (h : ps.all braceFree) :
+    expandPartsWords env ps = (expandParts env ps).map (fun v => [v]) := by
+  induction ps generalizing env with
+  | nil => simp [expandPartsWords, expandParts]
+  | cons p ps ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    have ih' := ih env h.2
+    cases hp : expandPart env p with
+    | none =>
+      cases p with
+      | alternatives a b c => simp [braceFree] at h
+      | sequence a b c => simp [braceFree] at h
+      | _ => simp only [expandPartsWords, expandPartWords, hp, expandParts, ih']; cases expandParts env ps <;> simp
+    | some v =>
+      cases p with
+      | alternatives a b c => simp [braceFree] at h
+      | sequence a b c => simp [braceFree] at h
+      | _ => simp only [expandPartsWords, expandPartWords, hp, expandParts, ih']; cases expandParts env ps <;> simp
+
+theorem expandPartsWords_cons {env : Env} {p : WordPart} {rest : List WordPart}
+    {alts : List (List UInt8)} {rests : List (List UInt8)}
+    (hp : expandPartWords env p = some alts)
+    (hr : expandPartsWords env rest = some rests) :
+    expandPartsWords env (p :: rest) =
+      some (alts.flatMap fun a => rests.map fun r => a ++ r) := by
+  simp only [expandPartsWords, hp, hr]
+
+/-- A word whose head part expands to a single byte string and whose
+tail expands to a single byte string expands to their concatenation. -/
 theorem staticWord?_cons {env : Env} {p : WordPart} {rest : List WordPart}
     {v : List UInt8} {r : List UInt8}
-    (hp : expandPart env p = some v) (hr : expandParts env rest = some r) :
+    (hp : expandPartWords env p = some [v])
+    (hr : expandPartsWords env rest = some [r]) :
     staticWord? env ⟨⟨0, 0⟩, p :: rest⟩ = some (v ++ r) := by
-  simp only [staticWord?, expandParts_cons hp hr]
+  simp only [staticWord?, braceWords?, expandPartsWords_cons hp hr]
+  rfl
 
 theorem staticWord?_nil (env : Env) :
     staticWord? env ⟨⟨0, 0⟩, []⟩ = some [] := by
-  simp only [staticWord?, expandParts_nil]
+  simp only [staticWord?, braceWords?, expandPartsWords_nil]
 
 /-- An unquoted literal expands to its own bytes, including when the
 literal is the only part of the word. -/
 theorem staticWord?_literal (env : Env) (b : ByteArray) :
     staticWord? env ⟨⟨0, 0⟩, [.literal b]⟩ = some b.toList := by
-  simp [staticWord?, expandParts, expandPart]
+  simp [staticWord?, braceWords?, expandPartsWords, expandPartWords, expandPart]
 
 /-- An unset variable takes the default operand, colon or not. -/
 theorem expandDefaulting_useDefault_unset {env : Env} {n : String}
@@ -123,23 +168,23 @@ theorem expandDefaulting_error_none (env : Env) (p : Parameter (List WordPart))
 
 /-- Top level: an unset variable takes the `${V:-word}` default. -/
 theorem staticWord?_useDefault_unset (env : Env) (operand : List WordPart)
-    (h : Env.lookup env "V" = none) :
+    (h : Env.lookup env "V" = none) (hb : operand.all braceFree) :
     staticWord? env ⟨⟨0, 0⟩, [.parameter (.braced false
       (.variable "V".toUTF8 none) (.defaulting .useDefault true operand))]⟩ =
       expandParts env operand := by
-  simp only [staticWord?, expandParts, expandPart, expandBraced,
-    expandDefaulting_useDefault_unset h]
-  cases expandParts env operand <;> simp
+  simp only [staticWord?, braceWords?, expandPartsWords, expandPartWords, expandPart,
+    expandBraced, expandDefaulting_useDefault_unset h]
+  cases expandParts env operand <;> simp [expandPartsWords_of_braceFree env operand hb]
 
 /-- Top level: a set, nonempty variable selects the `${V:+word}` alternate. -/
 theorem staticWord?_useAlternate_set (env : Env) (operand : List WordPart)
-    (h : Env.lookup env "V" = some "x") :
+    (h : Env.lookup env "V" = some "x") (hb : operand.all braceFree) :
     staticWord? env ⟨⟨0, 0⟩, [.parameter (.braced false
       (.variable "V".toUTF8 none) (.defaulting .useAlternate true operand))]⟩ =
       expandParts env operand := by
-  simp only [staticWord?, expandParts, expandPart, expandBraced,
-    expandDefaulting_useAlternate_set h (by decide)]
-  cases expandParts env operand <;> simp
+  simp only [staticWord?, braceWords?, expandPartsWords, expandPartWords, expandPart,
+    expandBraced, expandDefaulting_useAlternate_set h (by decide)]
+  cases expandParts env operand <;> simp [expandPartsWords_of_braceFree env operand hb]
 
 /-- A matching literal prefix is removed by `${NAME#pat}`. -/
 theorem removePrefix_of_hasPrefix {pat value : List UInt8}

@@ -467,8 +467,6 @@ class WordExpansionNames(unittest.TestCase):
                 self.assertEqual(bash_names(env, stem, mode), expected)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
@@ -560,3 +558,56 @@ class WordExpansionTransforms(unittest.TestCase):
         self.assertEqual(bash_transform("é", "Q", locale="C"),
                          "$'\\303\\251'")
         self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")
+
+
+# (brace word, expected word list) — the Lean side is the ``braceWords?``
+# guard suite in tests/Redirection.lean; Bash prints each expanded word
+# bracketed on its own line. Non-expanding braces stay literal.
+BRACE_CASES = [
+    ("{1..5}", ["1", "2", "3", "4", "5"]),
+    ("{5..1}", ["5", "4", "3", "2", "1"]),
+    ("{01..10}", ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]),
+    ("{001..10}", ["001", "002", "003", "004", "005", "006", "007", "008", "009", "010"]),
+    ("{1..10..3}", ["1", "4", "7", "10"]),
+    ("{10..1..3}", ["10", "7", "4", "1"]),
+    ("{1..5..0}", ["1", "2", "3", "4", "5"]),
+    ("{1..5..-2}", ["1", "3", "5"]),
+    ("{-3..3}", ["-3", "-2", "-1", "0", "1", "2", "3"]),
+    ("{-01..1}", ["-01", "000", "001"]),
+    ("{+1..3}", ["1", "2", "3"]),
+    ("{a..e}", ["a", "b", "c", "d", "e"]),
+    ("{e..a}", ["e", "d", "c", "b", "a"]),
+    ("{a..z..2}", ["a", "c", "e", "g", "i", "k", "m", "o", "q", "s", "u", "w", "y"]),
+    ("{z..a..3}", ["z", "w", "t", "q", "n", "k", "h", "e", "b"]),
+    ("{A..z..5}", ["A", "F", "K", "P", "U", "Z", "_", "d", "i", "n", "s", "x"]),
+    ("{a,b,c}", ["a", "b", "c"]),
+    ("x{a,b}y", ["xay", "xby"]),
+    ("{,a}", ["a"]),
+    ("{a,}", ["a"]),
+    ("{{a,b},c}d", ["ad", "bd", "cd"]),
+    ("{1..3,5}", ["1..3", "5"]),
+    ("{a..1}", ["{a..1}"]),
+    ("{aa..b}", ["{aa..b}"]),
+    ("{1..5..x}", ["{1..5..x}"]),
+    ("{1..5..}", ["{1..5..}"]),
+    ("{1..}", ["{1..}"]),
+]
+
+
+def bash_brace(word):
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         "printf '[%s]\\n' " + word],
+        capture_output=True, text=True, check=True)
+    return [line[1:-1] for line in proc.stdout.splitlines()]
+
+
+class WordExpansionBrace(unittest.TestCase):
+    def test_brace_expansion_matches_lean_guards(self):
+        for word, expected in BRACE_CASES:
+            with self.subTest(word=word):
+                self.assertEqual(bash_brace(word), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
