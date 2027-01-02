@@ -6,6 +6,7 @@ import BashLean.Semantics.Conditional
 import BashLean.Semantics.FileTest
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
+import BashLean.Semantics.Unset
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Parser.Parser
 
@@ -47,8 +48,9 @@ What is modelled:
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
+  arguments as arithmetic expressions, `return` reports `2` outside a
+  function (this layer defines no functions), and `unset` deletes
+  variable names from the environment; the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
@@ -68,7 +70,7 @@ What is modelled:
   over the positional parameters, which `Env` does not model, so it
   rejects with `none` instead of claiming success with the body
   skipped; an explicit empty `in` still runs zero iterations.
-  * `case` matches its statically expanded subject against patterns
+* `case` matches its statically expanded subject against patterns
   compiled by `compilePatParts` with a fuel-bounded backtracking
   matcher anchored at both ends (`*` consumes any byte run, `?` and
   bracket classes consume one byte, and extended patterns
@@ -85,10 +87,8 @@ What is modelled:
   a comparison persist for later conditions). `[[ … ]]` answers file
   tests from the OS filesystem; regexes and `-R` / `-o` options still
   reject.
-  `((  …  ))` evaluates the
-  arithmetic fragment and reports `0` when nonzero, `1` when zero.
-  `[[ … ]]` evaluates the conditional fragment against the static
-  word expansion.
+  `((  …  ))` evaluates the arithmetic fragment and reports `0` when nonzero, `1` when zero.
+  `[[ … ]]` evaluates the conditional fragment against the static word expansion.
 * `(( expr ))` as a command and `for (( … ))` use the same verified
   arithmetic evaluator (`evalArithText`) as `$(( … ))`.
 
@@ -96,15 +96,11 @@ Fuel bounds every recursion that can loop: one unit per list chain,
 one per pipeline stage, one per loop iteration, one per `case` arm.
 Running out of fuel returns `none`, as does any unmodelled form.
 
-The evaluator is deliberately pure in the same shape as `runRedirs`:
-evaluators return `Option (ExitFlow × ShellState)`. `ExitFlow` is
-`normal` for an ordinary completion and `exit` when `exit` ended the
-enclosing shell; every sequencing form propagates `exit` without
-running further commands, and only a subshell converts it back to
-`normal`. The theorems below pin the sequencing laws that follow from
-that shape: the empty list is the identity, a chain after a skipped
-connector does not run, and the status of a chain is the status of
-its last executed pipeline.
+The evaluator is deliberately pure in the same shape as `runRedirs`,
+returning `Option (ExitFlow × ShellState)`. `ExitFlow` is `normal` for an
+ordinary completion and `exit` when `exit` ended the enclosing shell; every
+sequencing form propagates `exit` without running further commands, and only
+a subshell converts it back to `normal`; the theorems below pin the sequencing laws.
 -/
 
 namespace BashLean.Semantics
@@ -256,6 +252,13 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- continues in every case.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "unset" =>
+            -- `unset` runs in the prefix-assignment environment
+            -- and its deletions persist, but the prefix names go
+            -- back to their pre-assignment values, as for `let`.
+            let (st, envAfter) := evalUnsetArgs envRun args
+            let envFinal := restorePrefix env envAfter assignments
+            some (.normal st, (restoreShellWorld w wSetup, envFinal))
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with
