@@ -14,6 +14,13 @@ def runSrc (src : String) : Option FlowResult :=
 
 def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowStatus p.1)
 
+/-- Run a source string in a given world, as `runSrc` does from the
+default world. -/
+def runSrcIn (w : World) (src : String) : Option FlowResult :=
+  match parseScript {} src.toByteArray with
+  | .parsed script _ => evalScript 64 (w, []) script
+  | .failed _ => none
+
 #guard statusOf "true" == some 0
 #guard statusOf "false" == some 1
 #guard statusOf ":" == some 0
@@ -345,6 +352,37 @@ def parsedButUnsupported (src : String) : Bool :=
 -- The words expand before the prefix assignments.
 #guard statusOf "X=true; X=false $X" == some 0
 #guard statusOf "X=3; X=4 exit $X" == some 3
+-- The quoted forms: the argument still expands against the caller's
+-- value, so `exit` reports 7 and the command word still names `true`.
+#guard statusOf "X=7; X=9 exit \"$X\"" == some 7
+#guard statusOf "X=true; X=false \"$X\"" == some 0
+-- A prefix assignment to an external command does not leak back.
+#guard (runSrc "X=old; X=new true").map (fun p => Env.lookup p.2.2 "X") == some (some "old")
+-- Assignment-only commands keep the new value.
+#guard (runSrc "X=1; X=2").map (fun p => Env.lookup p.2.2 "X") == some (some "2")
+
+/-- Build a world through `OS.run` with an executable `tool` only
+under `/bin`, so the caller `PATH` (which lacks `/bin`) cannot find
+it, but a prefix `PATH=/bin` can. -/
+def toolWorld : World :=
+  let (a, _, w1) := OS.run {} (.syscall (.mkdir "/bin"))
+  let (b, _, w2) := OS.run w1 (.syscall (.open "/bin/tool" { access := .rdwr, creat := true }))
+  let (c, _, w3) := OS.run w2 (.syscall (.chmod "/bin/tool" 0o755))
+  match a, b, c with
+  | .ok _, .ok _, .ok _ => w3
+  | _, _, _ => {}
+
+-- The argument expands against the caller's `X=old` while the
+-- command runs with the temporary environment: the loaded image
+-- sees argv `["tool", "old"]` and `X=new`, and the shell keeps
+-- `X=old`. The image is checked at `runExternal`, before
+-- `restoreShellWorld` puts the caller's image back.
+#guard ((runExternal toolWorld [("X", "new"), ("PATH", "/bin")] "tool" ["old"]).map
+    fun p => (p.2.argv, Env.lookup p.2.environ "X")) == some (["tool", "old"], some "new")
+#guard toolWorld.pathLookup [("X", "old")] "tool" == none
+#guard ((runSrcIn toolWorld "X=old; PATH=/bin X=new tool \"$X\"").map
+    fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "old")
+
 -- A quoted builtin name, and a name from an expansion, reject too.
 #guard statusOf "\"echo\" a" == none
 #guard statusOf "C=echo; $C a" == none

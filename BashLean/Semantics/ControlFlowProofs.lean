@@ -261,6 +261,39 @@ theorem evalSimple_return {fuel : Nat} {w : World} {env : Env} {prev : UInt8} :
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
 
+/-! ## Prefix assignments and external commands -/
+
+/-- An external command is dispatched from the fields expanded
+against the caller's environment, while the temporary assignments
+are applied only for execution. The command word and arguments are
+taken from `expandArgs env words`; `expandPrefix` then builds the
+environment passed to `runExternal` for both the `PATH` lookup and
+the load. The shell's own environment is restored afterwards, so a
+prefix assignment never leaks into later commands. -/
+theorem evalSimple_prefix_external
+    {fuel : Nat} {w wAfter : World} {env envRun : Env} {prev : UInt8}
+    {a : Located (Assignment Word)} {name arg : String} {st : UInt8}
+    (ha : applyAssignment env a.value = some envRun)
+    (hExec : runExternal w envRun name [arg] = some (st, wAfter))
+    (hne : name ≠ "" ∧ arg ≠ "")
+    (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
+      name ≠ "let" ∧ name ≠ "return")
+    (hb : unmodelledBuiltins.contains name = false) :
+    evalSimple (fuel + 2) (w, env) prev
+        ⟨.assignment a,
+          [.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩,
+           .word ⟨⟨0, 0⟩, [.literal arg.toUTF8]⟩]⟩ =
+      some (.normal st, (restoreShellWorld w wAfter, env)) := by
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  have hm : name ∉ unmodelledBuiltins := by simpa using hb
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
+    leadingAssignments, List.filterMap, SimplePartF.redirection?,
+    expandPrefix, staticString?, staticWord?, staticWords?,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil,
+    expandPartWords, expandParts, expandPart, expandArgs, ha, hExec, hb,
+    fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
+  obtain ⟨hn0, ha0⟩ := hne
+  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, hm, hExec]
 /-! ## Case arm selection and status -/
 
 section
