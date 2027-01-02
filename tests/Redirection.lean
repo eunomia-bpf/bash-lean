@@ -898,6 +898,50 @@ def indicesWord (name : String) (mode : AllElements) : Word :=
 #guard staticWord? [] (indicesWord "FOO" .star) == some []
 #guard staticWord? [("FOO", "1")] (indicesWord "1F" .at) == none
 #guard patExpand "cmd ${!FOO[@]}" [("FOO", "hello")] == some "0".toUTF8.toList
+-- Scalar indexed subscripts: `0` reads the value, a positive
+-- index reads an unset element, and a negative index is a bad
+-- subscript (Bash 5.2 reports an error).
+-- The index is a statically determined integer constant only.
+#guard patExpand "cmd ${X[0]}" [("X", "foo")] == some "foo".toUTF8.toList
+#guard patExpand "cmd ${X[-1]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[1]}" [("X", "foo")] == some []
+#guard patExpand "cmd ${X[2]}" [("X", "foo")] == some []
+#guard patExpand "cmd ${X[-2]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[-3]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[0]}" [] == some []
+#guard patExpand "cmd ${X[1]}" [] == some []
+#guard patExpand "cmd ${X[-1]}" [] == none
+#guard patExpand "cmd ${X[-2]}" [] == none
+#guard patExpand "cmd ${X[0x0]}" [("X", "foo")] == some "foo".toUTF8.toList
+#guard patExpand "cmd ${X[0x1]}" [("X", "foo")] == some []
+#guard patExpand "cmd ${X[010]}" [("X", "foo")] == some []
+#guard patExpand "cmd ${X[ 1 ]}" [("X", "foo")] == some []
+#guard patExpand "cmd ${X[+0]}" [("X", "foo")] == some "foo".toUTF8.toList
+#guard patExpand "cmd ${X[-0]}" [("X", "foo")] == some "foo".toUTF8.toList
+#guard patExpand "cmd ${X[08]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[i]}" [("X", "foo"), ("i", "0")] == none
+#guard patExpand "cmd ${X[1+1]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[1/0]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[@]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[*]}" [("X", "foo")] == none
+-- Operators resolve through the same subscripted lookup.
+#guard patExpand "cmd ${#X[0]}" [("X", "foo")] == some "3".toUTF8.toList
+#guard patExpand "cmd ${#X[1]}" [("X", "foo")] == some "0".toUTF8.toList
+#guard patExpand "cmd ${#X[-1]}" [("X", "foo")] == none
+#guard patExpand "cmd ${#X[-2]}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[0]@U}" [("X", "foo")] == some "FOO".toUTF8.toList
+#guard patExpand "cmd ${X[1]@U}" [("X", "foo")] == some []
+#guard patExpand "cmd ${X[0]:1}" [("X", "foo")] == some "oo".toUTF8.toList
+#guard patExpand "cmd ${X[1]:-D}" [("X", "foo")] == some "D".toUTF8.toList
+#guard patExpand "cmd ${X[-1]:-D}" [("X", "foo")] == none
+#guard patExpand "cmd ${X[0]##f}" [("X", "foo")] == some "oo".toUTF8.toList
+#guard patExpand "cmd ${X[0]/o/0}" [("X", "foo")] == some "f0o".toUTF8.toList
+#guard patExpand "cmd ${X[0]^}" [("X", "foo")] == some "Foo".toUTF8.toList
+#guard patExpand "cmd ${X[0]^f}" [("X", "foo")] == some "Foo".toUTF8.toList
+#guard patExpand "cmd ${X[0]~}" [("X", "foo")] == some "Foo".toUTF8.toList
+#guard patExpand "cmd ${X[0]@Q}" [("X", "foo")] == some "'foo'".toUTF8.toList
+#guard patExpand "cmd ${X[1]@Q}" [("X", "foo")] == some []
 #guard patExpand "cmd ${!FOO[*]}" [("FOO", "hello")] == some "0".toUTF8.toList
 #guard patExpand "cmd ${!FOO[@]}" [] == some []
 #guard patExpand "cmd ${!1FOO[@]}" [("FOO", "hello")] == none

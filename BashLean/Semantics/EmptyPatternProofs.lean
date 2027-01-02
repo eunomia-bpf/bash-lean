@@ -40,7 +40,7 @@ theorem expandRemove_empty {env : Env} {n v : String} (side : Side)
     (longest : Bool) (hv : Env.lookup env n = some v) :
     expandRemove env (.variable n.toUTF8 none) side longest [] =
       some v.toByteArray.toList := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk]
+  simp [expandRemove, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk]
 
 /-- An unanchored replacement with an empty literal pattern leaves
 the value unchanged, with or without a replacement. -/
@@ -50,7 +50,7 @@ theorem expandReplace_empty_first {env : Env} {n v : String}
     expandReplace env (.variable n.toUTF8 none) .first [] repl =
       some v.toByteArray.toList := by
   rcases h with rfl | rfl <;>
-    simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk,
+    simp [expandReplace, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk,
       emptyReplaceMode, expandPart, replacementBytesOk, literalBytesOk, literalPartsOk]
 
 /-- An anchored-start replacement with an empty literal pattern
@@ -60,7 +60,7 @@ theorem expandReplace_empty_anchored_start {env : Env} {n v : String}
     expandReplace env (.variable n.toUTF8 none) (.anchored .start) []
       (some [.literal "X".toUTF8]) =
       some ("X" ++ v).toByteArray.toList := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk,
+  simp [expandReplace, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk,
     emptyReplaceMode, String.toByteArray_append, expandPart, replacementBytesOk, literalBytesOk,
     literalPartsOk]
   rw [byteArray_toList_eq_data_toList, byteArray_toList_eq_data_toList, byteArray_toList_eq_data_toList,
@@ -76,7 +76,7 @@ theorem expandReplace_empty_anchored_finish {env : Env} {n v : String}
     expandReplace env (.variable n.toUTF8 none) (.anchored .finish) []
       (some [.literal "X".toUTF8]) =
       some (v ++ "X").toByteArray.toList := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk,
+  simp [expandReplace, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv, expandParts, emptyPatternPartsOk,
     emptyReplaceMode, String.toByteArray_append, expandPart, replacementBytesOk, literalBytesOk,
     literalPartsOk]
   rw [byteArray_toList_eq_data_toList, byteArray_toList_eq_data_toList, byteArray_toList_eq_data_toList,
@@ -91,7 +91,7 @@ theorem expandRemove_empty_quoted_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
     expandRemove env (.variable n.toUTF8 none) .start false
       [.doubleQuoted []] = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, hv, expandParts, expandPart,
+  simp [expandRemove, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv, expandParts, expandPart,
     emptyPatternPartsOk, literalBytesOk, literalPartsOk, quotedPartsOk, whenQuotedOk]
 
 /-- An empty case-conversion pattern leaves the value unchanged,
@@ -100,7 +100,7 @@ theorem expandChangeCase_empty_e_acute {env : Env}
     (hv : Env.lookup env "X" = some "é") :
     expandChangeCase env (.variable "X".toUTF8 none) true true (some []) =
       some [195, 169] := by
-  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv,
+  simp [expandChangeCase, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv,
     compilePattern, caseSupported, emptyPatternPartsOk]
   rw [byteArray_toList_eq_data_toList]
   rfl
@@ -111,7 +111,7 @@ theorem expandToggleCase_empty_e_acute {env : Env}
     (hv : Env.lookup env "X" = some "é") :
     expandToggleCase env (.variable "X".toUTF8 none) true (some []) =
       some [195, 169] := by
-  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, hv,
+  simp [expandToggleCase, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv,
     compilePattern, caseSupported, emptyPatternPartsOk]
   rw [byteArray_toList_eq_data_toList]
   rfl
@@ -121,7 +121,7 @@ theorem expandChangeCase_empty_quoted_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
     expandChangeCase env (.variable n.toUTF8 none) true true
       (some [.doubleQuoted []]) = none := by
-  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, hv,
+  simp [expandChangeCase, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv,
     compilePattern, emptyPatternPartsOk, expandParts, expandPart, caseSupported]
 
 end BashLean.Semantics
