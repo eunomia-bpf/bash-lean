@@ -41,6 +41,16 @@ jobs:
         run: python3 tests/differential/test_eval.py
       - name: Arithmetic expansion
         run: lake env lean tests/Arithmetic.lean
+      - name: Word-expansion differential examples
+        # The word-expansion gate replays its tables against the
+        # system Bash, so it is pinned to the Bash 5.2 release the
+        # semantics model; a newer runner Bash fails the version
+        # check instead of silently testing a different shell.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bash=5.2.37-2+b10
+          bash --version | head -1 | grep -q 'version 5\.2\.37'
+          python3 tests/differential/test_word_expansion.py
       - name: Substring differential examples
         run: python3 tests/differential/test_substring.py
       - name: Parser CLI and binary frames

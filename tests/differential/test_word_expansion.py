@@ -897,15 +897,22 @@ class WordExpansionArith(unittest.TestCase):
         # operand never writes, and a skipped subscript index is
         # never checked.  Each row is (initial assignments, command,
         # expected status, expected value of B afterwards, or None
-        # when B is unset).
+        # when B is unset).  A reached subscript-index error is not
+        # an ordinary error: the shell ends, so no row in this table
+        # may use one; those rows live in
+        # ``test_arith_command_fatal_subscript``.
         for init, src, status, b in [
                 ("B=9", "(( B=2, 1 / 0 ))", 1, "2"),
                 ("B=9", "(( B=2, 2 ** -1 ))", 1, "2"),
                 ("B=9", "(( 0 && (B=2, 2 ** -1) ))", 1, "9"),
                 ("B=9", "(( B=2, 1 / 0, C=3 ))", 1, "2"),
                 ("B=0", "(( 2 ** (B[0-1]) ))", 0, "0"),
-                ("B=0", "(( 0 && 2 ** (B[2 ** -1]) ))", 0, "0"),
-                ("B=0", "(( 2 ** (B[2 ** -1]) ))", 1, "0")]:
+                ("B=0", "(( 0 && 2 ** (B[2 ** -1]) ))", 1, "0"),
+                ("B=0", "(( 0 && B[2 ** -1] ))", 1, "0"),
+                ("B=0", "(( 1 || B[1/0] ))", 0, "0"),
+                ("B=0", "(( 0 ? B[1/0] : 3 ))", 0, "0"),
+                ("B=0", "(( 1 ? 3 : B[2 ** -1] ))", 0, "0"),
+                ("B=0", "(( 2 ** -1 ))", 1, "0")]:
             with self.subTest(src=src):
                 proc = subprocess.run(
                     ["bash", "--noprofile", "--norc", "-c",
@@ -913,6 +920,41 @@ class WordExpansionArith(unittest.TestCase):
                      "printf '%s %s' \"$rc\" \"${B-unset}\""],
                     capture_output=True, text=True)
                 self.assertEqual(proc.stdout, f"{status} {b if b is not None else 'unset'}")
+
+    def test_arith_command_fatal_subscript(self):
+        # A reached subscript-index error ends the shell with status
+        # 1: the following command never runs, however the error is
+        # reached — a direct read, an assignment target, an
+        # increment, or inside a `for (( … ))` header.  The
+        # The environment reached at the failure is kept: the
+        # follow-on `(( B=5 ))` is a witness that must not run, so
+        # each row must exit 1 with empty stdout.  Where the fatal
+        # command itself assigned before failing, a second run
+        # prints B after the command inside a subshell — only a
+        # subshell survives to report it — and the parent's B is
+        # unchanged, so the reached value is instead pinned by the
+        # Lean guards in tests/ControlFlow.lean.
+        for init, src in [
+                ("B=0", "(( B[1/0] ))"),
+                ("B=0", "(( B[2 ** -1] ))"),
+                ("B=0", "(( 2 ** (B[2 ** -1]) ))"),
+                ("B=0", "(( 1 + B[1/0] ))"),
+                ("B=9", "(( (B=2, B[1/0]) ))"),
+                ("B=0", "(( B[1/0] = 5 ))"),
+                ("B=0", "(( ++B[1/0] ))"),
+                ("B=0", "(( B[1/0]++ ))"),
+                ("B=0", "(( B[(j=1, 1/0)] ))"),
+                ("B=0", "for (( i = B[1/0]; i < 3; i++ )); do (( B=5 )); done"),
+                ("B=0", "for (( i = 0; B[1/0] < 3; i++ )); do (( B=5 )); done"),
+                ("B=0", "for (( i = 0; i < 3; i = B[1/0] )); do (( B=5 )); done"),
+                ("B=0", "(( B[1/0] )) || (( B=5 ))")]:
+            with self.subTest(src=src):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     init + "; " + src + "; (( B=5 )); printf 'survived'"],
+                    capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 1, (proc.stdout, proc.stderr))
+                self.assertEqual(proc.stdout, "", (proc.stdout, proc.stderr))
 
     def test_mutating_forms_change_the_environment(self):
         for src in ("x=3", "x+=1", "x++", "++x", "x--"):

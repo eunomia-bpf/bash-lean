@@ -434,32 +434,39 @@ def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
           | none => none
           | some (restFlow, finalState) => some (restFlow, finalState)
 
-/-- Evaluate one arithmetic field of a `for (( … ))` header. An
-absent field is a no-op; a present field must expand statically and
-evaluate, threading the environment. -/
-def evalArithField (env : Env) (field : Option Word) : Option Env :=
+/-- Evaluate one arithmetic field of a `for (( … ))` header, returning
+the environment reached and whether the failure (if any) was fatal.
+An absent field is a no-op. A fatal failure — a reached
+subscript-index error — carries the environment reached at the
+failure; an ordinary error or a non-static field rejects with
+`none`, as before. -/
+def evalArithField (env : Env) (field : Option Word) : Option (Env × Bool) :=
   match field with
-  | none => some env
+  | none => some (env, false)
   | some w =>
     match staticString? env w with
     | none => none
     | some src =>
       match evalArithText env src with
+      | .ok _ env' => some (env', false)
+      | .fatal env' => some (env', true)
       | .err _ => none
-      | .ok _ env' => some env'
 
 /-- Whether an arithmetic field evaluates to a nonzero value, for
-the `for (( … ))` test. An absent test always passes. -/
-def arithFieldNonzero (env : Env) (field : Option Word) : Option (Bool × Env) :=
+the `for (( … ))` test, with the environment reached and the fatal
+flag as in `evalArithField`. An absent test always passes. -/
+def arithFieldNonzero (env : Env) (field : Option Word) :
+    Option (Bool × Env × Bool) :=
   match field with
-  | none => some (true, env)
+  | none => some (true, env, false)
   | some w =>
     match staticString? env w with
     | none => none
     | some src =>
       match evalArithText env src with
+      | .ok v env' => some (v != 0, env', false)
+      | .fatal env' => some (false, env', true)
       | .err _ => none
-      | .ok v env' => some (v != 0, env')
 
 /-- Run a `for (( init; test; step )) body` loop. The init runs
 once; each iteration tests, runs the body, then runs the step. The
@@ -472,8 +479,9 @@ def evalArithFor (fuel : Nat) (state : ShellState) (prev : UInt8)
   | fuel + 1 =>
     match evalArithField state.2 init with
     | none => none
-    | some envInit =>
-      evalArithForRound fuel (state.1, envInit) prev test step body
+    | some (envInit, fatal) =>
+      if fatal then some (.abort 1, (state.1, envInit))
+      else evalArithForRound fuel (state.1, envInit) prev test step body
 
 /-- One round of a `for (( … ))` loop after the init. -/
 def evalArithForRound (fuel : Nat) (state : ShellState) (prev : UInt8)
@@ -491,8 +499,9 @@ def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
   | fuel + 1 =>
     match arithFieldNonzero state.2 test with
     | none => none
-    | some (go, envTest) =>
-      if !go then some (.normal last, (state.1, envTest))
+    | some (go, envTest, fatal) =>
+      if fatal then some (.abort 1, (state.1, envTest))
+      else if !go then some (.normal last, (state.1, envTest))
       else
         match evalList fuel (state.1, envTest) prev body with
         | none => none
@@ -501,11 +510,13 @@ def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
           else
             match evalArithField bodyState.2 step with
             | none => none
-            | some envStep =>
-              match evalArithForRoundLast fuel (bodyState.1, envStep) (flowStatus flow) test
-                  step body (flowStatus flow) with
-              | none => none
-              | some (restFlow, finalState) => some (restFlow, finalState)
+            | some (envStep, fatal) =>
+              if fatal then some (.abort 1, (bodyState.1, envStep))
+              else
+                match evalArithForRoundLast fuel (bodyState.1, envStep) (flowStatus flow) test
+                    step body (flowStatus flow) with
+                | none => none
+                | some (restFlow, finalState) => some (restFlow, finalState)
 
 /-- Whether any pattern of an arm matches the subject. -/
 def caseArmMatches (env : Env) (subject : List UInt8)
@@ -597,6 +608,7 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
   | none => none
   | some src =>
     match evalArithText env src with
+    | .fatal env' => some (.abort 1, (w, env'))
     | .err env' => some (.normal 1, (w, env'))
     | .ok v env' => some (.normal (if v == 0 then 1 else 0), (w, env'))
 
