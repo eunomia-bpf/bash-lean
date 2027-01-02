@@ -489,15 +489,17 @@ end
 
 /-- Parse a whole arithmetic expression string. Empty input is `0`,
 as in Bash. Trailing tokens are rejected. A statically negative
-exponent (`2 ** -1`) is rejected even inside a branch `&&`, `||`
-or `?:` never evaluates, as Bash reports it at parse time. -/
+exponent (`2 ** -1`) parses: Bash reports it when evaluation
+reaches the `**` node, so the environment reached by operands
+evaluated before it stays in effect, and a skipped branch is
+gated by `gateNegExp` in `evalArith` without running. -/
 def parseArith (src : String) : Option Arith :=
   match tokenizeChars src.toList with
   | none => none
   | some [] => some (.lit 0)
   | some toks =>
     match parseComma (32 * toks.length + 32) { toks := toks, pos := 0 } with
-    | some (e, st) => if st.pos = toks.length && !topNegExp e then some e else none
+    | some (e, st) => if st.pos = toks.length then some e else none
     | none => none
 
 end BashLean.Semantics

@@ -319,7 +319,7 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("X", "-1")] "0 && 2 ** -X" = some (0, [("X", "-1")])
 #guard inEnv [("Y", "3")] "0 && 2 ** -Y" = some (0, [("Y", "3")])
 #guard parseArith "0 && 2 ** -1" = some (.land (.lit 0) (.pow (.lit 2) (.neg (.lit 1))))
-#guard parseArith "2 ** -1" = none
+#guard parseArith "2 ** -1" = some (.pow (.lit 2) (.neg (.lit 1)))
 #guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
 
 -- A `++`/`--` pair after `)` follows the same rule as after a number:
@@ -338,10 +338,11 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "(1)++1" = some (.add (.lit 1) (.pos (.lit 1)))
 #guard parseArith "(1)++B" = none
 
--- A constant exponent that folds to a negative value is an error at
--- parse time, even in a branch never evaluated; a constant exponent
--- that folds non-negative, or a division by zero, is not flagged
--- statically (the latter still errors when evaluated).
+-- A constant exponent that folds to a negative value errors when
+-- evaluation reaches the `**`, even inside a branch never evaluated
+-- (gated by `gateNegExp`, without running the branch); a constant
+-- exponent that folds non-negative evaluates normally, and a
+-- division by zero in a skipped branch never runs.
 #guard value "2 ** (1-2)" = none
 #guard value "2 ** (0-1)" = none
 #guard value "2 ** (1+1)" = some 4
@@ -359,7 +360,7 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard value "0 && 2 ** (1/0)" = some 0
 #guard value "1 ? 2 : 2 ** (1-2)" = none
 #guard value "0 && 2 ** ((1-2) ** 2)" = some 0
-#guard parseArith "2 ** (1-2)" = none
+#guard parseArith "2 ** (1-2)" = some (.pow (.lit 2) (.sub (.lit 1) (.lit 2)))
 #guard parseArith "2 ** (1+1)" = some (.pow (.lit 2) (.add (.lit 1) (.lit 1)))
 
 -- Direct number and parse checks.
@@ -463,3 +464,21 @@ end ArithmeticTests
 #guard evalArithText [("B", "9")] "0 && 2 ** (B[0-1])" = .ok 0 [("B", "9")]
 #guard evalArithTextOk [("B", "9")] "B=2, 1 / 0" = none
 #guard evalArithTextOk [("B", "9")] "0 && B[2 ** -1]" = some (0, [("B", "9")])
+
+-- A negative exponent reached by evaluation reports the environment
+-- as it stood after the operands evaluated before the `**`: the
+-- base and the exponent run left to right, so `--B`, `(B=5)`,
+-- `B++` and an exponent assignment all persist, while an operand
+-- after the `**` never runs. A skipped branch errors through
+-- `gateNegExp` with its base assignment unrun.
+#guard evalArithText [("B", "2")] "--B ** -1" = .err [("B", "1")]
+#guard evalArithText [("B", "2")] "(B=5) ** -1 + 1" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B++, 2 ** -1" = .err [("B", "3")]
+#guard evalArithText [("B", "2")] "1 + (B=5) ** -1" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) * 2 ** -1" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "2 ** -1 + (B=5)" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "2 ** (B= -1)" = .err [("B", "-1")]
+#guard evalArithText [("B", "2")] "B++ ** (1-2)" = .err [("B", "3")]
+#guard evalArithText [("B", "2")] "0 && (--B ** -1)" = .err [("B", "2")]
+#guard evalArithText [("B", "9")] "1 || (B=5) ** -1" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 ? (B=5) : 2 ** -1" = .err [("B", "9")]
