@@ -1,4 +1,5 @@
 import BashLean.Semantics.Redirection
+import BashLean.Semantics.StageWire
 
 /-! Differential and unit checks for generic word expansion and
 redirection setup. Parsing tests drive `parseScript`; expansion and
@@ -1145,6 +1146,77 @@ def wires (readFd writeFd : Fd) (closed : List Fd) : Test := do
   call (.open "/f" rw) (.okFd 3)
   call (.dup2 3 0) (.okFd 0)
   wires 2 1 [2]
+
+-- The second allocation must preserve both the queued input and
+-- the unrelated file, even when the first read end occupies stdout.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  call (.write 0 [75]) (.okNat 1)
+  call (.dup2 0 2) (.okFd 2)
+  call (.dup2 0 5) (.okFd 5)
+  expect (.pipe true true) (.ok (1, 3))
+  call (.write 3 [65, 0, 255]) (.okNat 3)
+  expect (.pipe true false) (.ok (4, 6))
+  let (.ok (), w) := runSteps (← get) (planStageWire 1 6) | failure
+  set w
+  guard (w.fdEntry 6 == none)
+  call (.fgetfd 0) (.okBool false)
+  call (.fgetfd 1) (.okBool false)
+  call (.fgetfl 0) (.okStatusFlags .rdonly false true false)
+  call (.fgetfl 1) (.okStatusFlags .wronly false false false)
+  call (.pread 5 1 0) (.okBytes [75])
+  call (.close 3)
+  call (.read 0 4) (.okBytes [65, 0, 255])
+  call (.read 0 1) (.okBytes [])
+  call (.write 1 [66]) (.okNat 1)
+  call (.close 1)
+  call (.read 4 1) (.okBytes [66])
+  call (.read 4 1) (.okBytes [])
+
+-- A self install keeps CLOEXEC. Replacing the first writer on 1
+-- leaves the first pipe with no writer and no buffered data.
+#guard passes do
+  expect (.pipe true false) (.ok (0, 1))
+  expect (.pipe true false) (.ok (2, 3))
+  let (.ok (), w) := runSteps (← get) (planStageWire 0 3) | failure
+  set w
+  call (.fgetfd 0) (.okBool true)
+  call (.fgetfd 1) (.okBool false)
+  call (.read 0 1) (.okBytes [])
+  call (.write 1 [42]) (.okNat 1)
+  call (.read 2 1) (.okBytes [42])
+
+-- Distinct sources alone do not suffice. Move the writer to 0 first.
+-- The plan succeeds but overwrites it, then moves the reader onto 1.
+#guard passes do
+  call (.open "/f" rw) (.okFd 0)
+  call (.dup 0) (.okFd 1)
+  expect (.pipe false false) (.ok (2, 3))
+  call (.dup2 3 0) (.okFd 0)
+  call (.close 3)
+  let (.ok (), w) := runSteps (← get) (planStageWire 2 0) | failure
+  set w
+  guard (w.fdEntry 0 == none)
+  expect (.syscall (.write 1 [42])) (.error .EBADF)
+  call (.read 1 1) (.okBytes [])
+
+-- Both ends in place, including the write end with CLOEXEC set.
+#guard passes do
+  expect (.pipe true false) (.ok (0, 1))
+  let before ← get
+  guard (runSteps before (planStageWire 0 1) == (.ok (), before))
+
+-- A client need not prove freshness, ordering or flag clearing.
+example {w a b : World} {r u v f : Fd} {c₁ n₁ c₂ n₂ : Bool} {e₁ e₂ : List Event}
+    (h₁ : OS.step w (.pipe c₁ n₁) (.ok (r, u)) e₁ a)
+    (h₂ : OS.step a (.pipe c₂ n₂) (.ok (v, f)) e₂ b) :
+    ∃ after, runSteps b (planStageWire r f) = (.ok (), after) ∧
+      after.fdEntry 1 = some ⟨w.fs.nextOfd + 3, false⟩ ∧ after.fdEntry f = none := by
+  obtain ⟨ru, uv, vf, after, wired, _⟩ := wire_two_pipes h₁ h₂
+  have high : 1 < f := Nat.lt_of_le_of_lt (Nat.zero_lt_of_lt (Nat.lt_trans ru uv)) vf
+  refine ⟨after, wired.run, ?_, ?_⟩
+  · rw [wired.stdout, ite_eq_right (Nat.ne_of_gt high)]
+  · simp [wired.higher f high]
 
 -- Closing an already-closed descriptor succeeds and leaves the world
 -- unchanged, and closing an open descriptor leaves every other

@@ -2,29 +2,11 @@ import BashLean.OS.Refinement
 
 /-! # Execution-level facts for `World.makePipe`
 
-`World.makePipe` was consumed as a black box: `deliverBody` and the
-pipeline stage wiring take its returned descriptors on trust. This
-module states what a successful `makePipe` leaves behind, generically
-over worlds and flags, from the single premise that the calling
-process is present. The two returned descriptors are distinct; each
-names the new inode with the requested `cloexec` bit; the open-file
-table holds the read-only description at the pipe's `reader` id and
-the write-only description at its `writer` id, both at offset 0 on
-the new inode with the requested `nonblock` flag; the pipe entry is
-empty and its two ids are distinct; and the world is unchanged apart
-from the `fs` fields that the two fresh entries and the two
-allocations touch. A missing calling process fails with
-`.error .EBADF` and leaves the world unchanged.
-
-The proof is a direct unfolding of `makePipe` and `attachEnd`. The
-second `attachEnd` looks the process up again in the state left by
-the first: the first allocation installs a descriptor entry, so the
-second lookup returns the updated process, and the fresh write
-descriptor is the lowest free descriptor of that updated table. The
-distinctness of the two descriptors follows from that: the read
-descriptor was free in the original table, hence is occupied in the
-updated table, so the lowest-free search for the write end cannot
-return it. -/
+`World.makePipe_allocation` gives exact table updates and describes
+the two lowest free slots in the calling process. The first allocation
+reserves the read descriptor before the second search. The OS step
+and the existing `World.makePipe_eq` interface both use these facts.
+A missing caller fails with EBADF and leaves the world unchanged. -/
 
 namespace BashLean.OS
 
@@ -139,12 +121,138 @@ theorem World.makePipe_some {w : World} {p : ProcState} (clo nb : Bool)
   rw [hp]
   rfl
 
-/-- A successful `makePipe`, unpacked. The two returned descriptors
-are distinct; the new pipe entry is empty with distinct ids; the new
-inode, the two descriptions and the two descriptor bindings are as
-specified; the `fs` table fields other than the two fresh entries and
-the two allocations are untouched, and the rest of the world is
-unchanged. -/
+/-- The search cannot pass an available descriptor, even with a short fuel bound. -/
+theorem lowestFreeFdFrom_le_free {fds : AssocMap Fd FdEntry} {start k : Fd}
+    (fuel : Nat) (lo : start ≤ k) (free : fds.get k = none) :
+    lowestFreeFdFrom fds start fuel ≤ k := by
+  induction fuel generalizing start with
+  | zero => exact lo
+  | succ n ih =>
+    rw [lowestFreeFdFrom]
+    split
+    · exact lo
+    · rename_i used
+      have h : start ≠ k := by
+        intro e
+        simp [e, free] at used
+      exact ih (Nat.lt_of_le_of_ne lo h)
+
+/-- Exact changes to the caller and the pipe table. Both slots were
+free in the original table and are the two least such descriptors.
+The key at `nextIno` is overwritten even in a world with stale counters. -/
+structure PipeAllocation (w after : World) (p : ProcState) (r f : Fd) (clo nb : Bool) : Prop where
+  caller : w.fs.procs.get w.pid = some p
+  pid : after.pid = w.pid
+  procs : after.fs.procs = w.fs.procs.set w.pid
+    { p with fds := (p.fds.set r ⟨w.fs.nextOfd, clo⟩).set f ⟨w.fs.nextOfd + 1, clo⟩ }
+  pipes : after.pipes = w.pipes.set w.fs.nextIno ⟨w.fs.nextOfd, w.fs.nextOfd + 1, []⟩
+  files : after.fs.openFiles =
+    AssocMap.set (w.fs.openFiles.set w.fs.nextOfd
+      { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false,
+        append := false, nonblock := nb }) (w.fs.nextOfd + 1)
+      { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true,
+        append := false, nonblock := nb }
+  ino : after.fs.nextIno = w.fs.nextIno + 1
+  ofd : after.fs.nextOfd = w.fs.nextOfd + 2
+  readFree : p.fds.get r = none
+  writeFree : p.fds.get f = none
+  readMin : ∀ k, p.fds.get k = none → r ≤ k
+  writeMin : ∀ k, p.fds.get k = none → k ≠ r → f ≤ k
+  ordered : r < f
+
+private theorem second_slot (fds : AssocMap Fd FdEntry) (e : FdEntry) :
+    let r := lowestFreeFdFrom fds 0 (fds.length + 1)
+    let d := fds.set r e
+    let f := lowestFreeFdFrom d 0 (d.length + 1)
+    fds.get f = none ∧ r < f := by
+  intro r d f
+  have free : d.get f = none := by
+    have len := List.length_filter_le (fun q : Fd × FdEntry => decide (0 ≤ q.1)) d
+    simpa using lowestFreeFdFrom_none d 0 (d.length + 1) (by omega)
+  have ne : f ≠ r := by
+    intro h
+    simp [h, d] at free
+  unfold d at free
+  rw [AssocMap.get_set_ne _ _ ne] at free
+  exact ⟨free, Nat.lt_of_le_of_ne (lowestFreeFdFrom_le_free _ (Nat.zero_le _) free) ne.symm⟩
+
+/-- Recover both lowest free slots and the exact updates from a successful call. -/
+theorem World.makePipe_allocation {w after : World} {p : ProcState} {r f : Fd} {clo nb : Bool}
+    (hp : w.fs.procs.get w.pid = some p)
+    (h : w.makePipe clo nb = (.ok (r, f), after)) :
+    PipeAllocation w after p r f clo nb := by
+  simp only [World.makePipe, hp, attachEnd_fdEntry] at h
+  cases h
+  refine ⟨hp, rfl, ?_, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
+  · exact AssocMap.set_set_same _ _ _ _
+  · exact attachEnd_fd_free
+  · exact (second_slot p.fds ⟨w.fs.nextOfd, clo⟩).1
+  · intro k free
+    exact lowestFreeFdFrom_le_free _ (Nat.zero_le _) free
+  · intro k free ne
+    apply lowestFreeFdFrom_le_free _ (Nat.zero_le _)
+    rw [AssocMap.get_set_ne _ _ ne]
+    exact free
+  · exact (second_slot p.fds ⟨w.fs.nextOfd, clo⟩).2
+
+/-- A successful pipe step supplies the caller and the allocation facts
+directly. No assumption about the initial standard descriptors is needed. -/
+theorem OS.pipe_allocation {w after : World} {r f : Fd} {clo nb : Bool} {events : List Event}
+    (h : OS.step w (.pipe clo nb) (.ok (r, f)) events after) :
+    ∃ p, PipeAllocation w after p r f clo nb := by
+  have ha : w.makePipe clo nb = (.ok (r, f), after) :=
+    congrArg (fun t : Result (Fd × Fd) × List Event × World => (t.1, t.2.2)) h
+  cases hp : w.fs.procs.get w.pid with
+  | none => rw [World.makePipe_missing clo nb hp] at ha; cases ha
+  | some p => exact ⟨p, World.makePipe_allocation hp ha⟩
+
+namespace PipeAllocation
+
+variable {w after : World} {p : ProcState} {r f : Fd} {clo nb : Bool}
+
+/-- Pointwise view of the caller's new table. -/
+theorem fdEntry (a : PipeAllocation w after p r f clo nb) (k : Fd) :
+    after.fdEntry k =
+      if k = f then some ⟨w.fs.nextOfd + 1, clo⟩
+      else if k = r then some ⟨w.fs.nextOfd, clo⟩
+      else w.fdEntry k := by
+  simp only [World.fdEntry, a.pid, a.procs, AssocMap.get_set_eq, a.caller, Option.bind_some,
+    AssocMap.get_set_cases]
+
+theorem keep_fd (a : PipeAllocation w after p r f clo nb) {k : Fd} {e : FdEntry}
+    (h : w.fdEntry k = some e) : after.fdEntry k = some e := by
+  have used : p.fds.get k = some e := by simpa [World.fdEntry, a.caller] using h
+  have hr : k ≠ r := by rintro rfl; rw [a.readFree] at used; contradiction
+  have hf : k ≠ f := by rintro rfl; rw [a.writeFree] at used; contradiction
+  rw [a.fdEntry, ite_eq_right hf, ite_eq_right hr, h]
+
+theorem keep_pipe (a : PipeAllocation w after p r f clo nb) {i : InodeId}
+    (h : i ≠ w.fs.nextIno) : after.pipes.get i = w.pipes.get i := by
+  rw [a.pipes, AssocMap.get_set_ne _ _ h]
+
+/-- Two consecutive allocations have their
+four descriptor numbers in strictly increasing order. -/
+theorem before_next {next : World} {q : ProcState} {s t : Fd} {clo' nb' : Bool}
+    (a : PipeAllocation w after p r f clo nb) (b : PipeAllocation after next q s t clo' nb') :
+    f < s := by
+  have free : after.fdEntry s = none := by
+    simp [World.fdEntry, b.caller, b.readFree]
+  rw [a.fdEntry] at free
+  split at free
+  · contradiction
+  · rename_i nf
+    split at free
+    · contradiction
+    · rename_i nr
+      have h : p.fds.get s = none := by simpa [World.fdEntry, a.caller] using free
+      exact Nat.lt_of_le_of_ne (a.writeMin s h nr) (Ne.symm nf)
+
+end PipeAllocation
+
+/-- The original projections for a successful `makePipe`. For the full
+process and pipe tables and the two lowest free descriptor numbers,
+use `World.makePipe_allocation`. The updates use the current counters
+even if the corresponding keys are already occupied. -/
 theorem World.makePipe_eq {w : World} {p : ProcState} (clo nb : Bool)
     (hp : w.fs.procs.get w.pid = some p) :
     ∃ (after : World) (readFd writeFd : Fd),
@@ -171,169 +279,20 @@ theorem World.makePipe_eq {w : World} {p : ProcState} (clo nb : Bool)
         max (max w.fs.nextFd (readFd + 1)) (writeFd + 1) ∧
       ∀ pid' : Pid, pid' ≠ w.pid →
         after.fs.procs.get pid' = w.fs.procs.get pid' := by
-  rw [World.makePipe_some clo nb hp]
-  obtain ⟨s₁, readFd, hs₁⟩ : ∃ s₁ readFd,
-      attachEnd (anonymousInode w.fs p) w.pid p
-        { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false,
-          append := false, nonblock := nb } clo = (s₁, readFd) :=
-    ⟨_, _, rfl⟩
-  have e1 : (attachEnd (anonymousInode w.fs p) w.pid p
-        { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false,
-          append := false, nonblock := nb } clo).1 = s₁ :=
-    congrArg Prod.fst hs₁
-  have e2 : (attachEnd (anonymousInode w.fs p) w.pid p
-        { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false,
-          append := false, nonblock := nb } clo).2 = readFd :=
-    congrArg Prod.snd hs₁
-  rw [hs₁]
-  have hq0 := attachEnd_fdEntry (s := anonymousInode w.fs p) (pid := w.pid)
-    (p := p)
-    (ofd := { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }) (clo := clo)
-  rw [e1, e2] at hq0
-  simp only [hq0]
-  obtain ⟨t, writeFd, ht⟩ : ∃ t writeFd,
-      attachEnd s₁ w.pid
-        { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ }
-        { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true,
-          append := false, nonblock := nb } clo
-        = (t, writeFd) := ⟨_, _, rfl⟩
-  have f1 : (attachEnd s₁ w.pid
-      { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ }
-      { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true,
-        append := false, nonblock := nb } clo).1 = t :=
-    congrArg Prod.fst ht
-  have f2 : (attachEnd s₁ w.pid
-      { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ }
-      { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true,
-        append := false, nonblock := nb } clo).2
-      = writeFd := congrArg Prod.snd ht
-  have hanon : (anonymousInode w.fs p).nextOfd = w.fs.nextOfd := rfl
-  rw [← hanon] at ht f1 f2
-  rw [ht]
-  have hs₁ofd : s₁.nextOfd = w.fs.nextOfd + 1 := by
-    rw [← e1, attachEnd_nextOfd]
-    rfl
-  have hs₁ino : s₁.nextIno = w.fs.nextIno + 1 := by
-    rw [← e1, attachEnd_nextIno]
-    rfl
-  have ht_ofd : t.nextOfd = w.fs.nextOfd + 2 := by
-    rw [← f1, attachEnd_nextOfd, hs₁ofd]
-  have ht_ino : t.nextIno = w.fs.nextIno + 1 := by
-    rw [← f1, attachEnd_nextIno, hs₁ino]
-  have ht_nextFd : t.nextFd = max (max w.fs.nextFd (readFd + 1)) (writeFd + 1) := by
-    rw [← f1, attachEnd_nextFd, ← f2]
-    rw [← e1, attachEnd_nextFd, ← e2]
-    show max (max (anonymousInode w.fs p).nextFd
-        ((attachEnd (anonymousInode w.fs p) w.pid p
-          { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }
-          clo).snd + 1))
-        ((attachEnd (attachEnd (anonymousInode w.fs p) w.pid p
-          { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }
-          clo).fst w.pid
-          { uid := p.uid, gid := p.gid, umask := p.umask, cwd := p.cwd,
-            fds := p.fds.set
-              (attachEnd (anonymousInode w.fs p) w.pid p
-                { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }
-                clo).snd { ofd := (anonymousInode w.fs p).nextOfd, cloexec := clo },
-            groups := p.groups }
-          { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }
-          clo).snd + 1) =
-      max (max w.fs.nextFd
-        ((attachEnd (anonymousInode w.fs p) w.pid p
-          { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }
-          clo).snd + 1))
-        ((attachEnd (attachEnd (anonymousInode w.fs p) w.pid p
-          { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }
-          clo).fst w.pid
-          { uid := p.uid, gid := p.gid, umask := p.umask, cwd := p.cwd,
-            fds := p.fds.set
-              (attachEnd (anonymousInode w.fs p) w.pid p
-                { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }
-                clo).snd { ofd := (anonymousInode w.fs p).nextOfd, cloexec := clo },
-            groups := p.groups }
-          { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }
-          clo).snd + 1)
-    rfl
-  -- The read descriptor was free in `p`'s table, so it is occupied in
-  -- the table the second `attachEnd` searches; the write descriptor,
-  -- free in that table, cannot be the read descriptor.
-  have hfree : p.fds.get readFd = none := by
-    have h := attachEnd_fd_free (s := anonymousInode w.fs p) (pid := w.pid)
-      (p := p) (ofd := { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }) (clo := clo)
-    rwa [e2] at h
-  have hocc : (p.fds.set readFd ⟨w.fs.nextOfd, clo⟩).get readFd =
-      some ⟨w.fs.nextOfd, clo⟩ := AssocMap.get_set_eq _ _ _
-  have hdistinct : readFd ≠ writeFd := by
-    intro heq
-    subst heq
-    have h2 := attachEnd_fd_free (s := s₁) (pid := w.pid)
-      (p := { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ })
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }) (clo := clo)
-    rw [← hanon] at h2
-    rw [f2] at h2
-    rw [← hanon] at hocc
-    rw [hocc] at h2
-    cases h2
-  refine ⟨{ w with fs := t, pipes := w.pipes.set w.fs.nextIno { reader := w.fs.nextOfd, writer := s₁.nextOfd, buffer := [] } },
-    readFd, writeFd, rfl, hdistinct, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [AssocMap.get_set_eq, hs₁ofd]
-  · exact ht_ino
-  · exact ht_ofd
-  · rw [← f1, attachEnd_inodes, ← e1, attachEnd_inodes]
-    rfl
-  · rw [← f1, attachEnd_openFiles_eq, hs₁ofd, ← e1,
-      attachEnd_openFiles_eq]
-    rfl
-  · have h2 := attachEnd_fdEntry (s := s₁) (pid := w.pid)
-      (p := { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ })
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }) (clo := clo)
-    rw [← hanon] at h2
-    rw [f1, f2, hs₁ofd] at h2
-    show (t.procs.get w.pid).bind (·.fds.get readFd) = some ⟨w.fs.nextOfd, clo⟩
-    rw [h2, hanon]
-    simp only [Option.bind_some, AssocMap.get_set_ne _ _ hdistinct]
-    exact AssocMap.get_set_eq _ _ _
-  · have h1 := attachEnd_fdEntry (s := s₁) (pid := w.pid)
-      (p := { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ })
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }) (clo := clo)
-    rw [← hanon] at h1
-    rw [f1, f2, hs₁ofd] at h1
-    show (t.procs.get w.pid).bind (·.fds.get writeFd) =
-      some ⟨w.fs.nextOfd + 1, clo⟩
-    rw [h1, hanon]
-    exact AssocMap.get_set_eq _ _ _
-  · have h1 := attachEnd_locks (s := s₁) (pid := w.pid)
-      (p := { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ })
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }) (clo := clo)
-    rw [← hanon] at h1
-    rw [← f1, h1]
-    have h2 := attachEnd_locks (s := anonymousInode w.fs p) (pid := w.pid)
-      (p := p)
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }) (clo := clo)
-    rw [← e1, h2]
-    rfl
-  · have h1 := attachEnd_clock (s := s₁) (pid := w.pid)
-      (p := { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ })
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }) (clo := clo)
-    rw [← hanon] at h1
-    rw [← f1, h1]
-    have h2 := attachEnd_clock (s := anonymousInode w.fs p) (pid := w.pid)
-      (p := p)
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }) (clo := clo)
-    rw [← e1, h2]
-    rfl
-  · exact ht_nextFd
-  · intro pid' hne
-    have h1 := attachEnd_procs_ne (s := s₁) (pid := w.pid)
-      (p := { p with fds := p.fds.set readFd ⟨w.fs.nextOfd, clo⟩ })
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := false, canWrite := true, append := false, nonblock := nb }) (clo := clo) hne
-    rw [← hanon] at h1
-    rw [← f1, h1]
-    have h2 := attachEnd_procs_ne (s := anonymousInode w.fs p) (pid := w.pid)
-      (p := p)
-      (ofd := { ino := w.fs.nextIno, offset := 0, canRead := true, canWrite := false, append := false, nonblock := nb }) (clo := clo) hne
-    rw [← e1, h2]
+  have ok : ∃ a r f, w.makePipe clo nb = (.ok (r, f), a) := by
+    simp only [World.makePipe, hp, attachEnd_fdEntry]
+    exact ⟨_, _, _, rfl⟩
+  obtain ⟨a, r, f, h⟩ := ok
+  have layout := World.makePipe_allocation hp h
+  have ne := Nat.ne_of_lt layout.ordered
+  refine ⟨a, r, f, h, ne, layout.pid, ?_, ?_, ?_, by rw [layout.pipes, AssocMap.get_set_eq],
+    layout.ino, layout.ofd, ?_, layout.files,
+    by rw [layout.fdEntry, ite_eq_right ne, ite_eq_left rfl],
+    by rw [layout.fdEntry, ite_eq_left rfl], ?_, ?_, ?_,
+    fun pid' hne => by rw [layout.procs, AssocMap.get_set_ne _ _ hne]⟩
+  all_goals
+    simp only [World.makePipe, hp, attachEnd_fdEntry] at h
+    cases h
     rfl
 
 end BashLean.OS
