@@ -668,6 +668,12 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; C=1; X='B++'; (( C = 3 [ )) && S=0 || S=1; [[ $S == 1 && $C == 1 ]]" == some 0
 #guard statusOf "B=5; C=1; X='B++'; (( 1 + X = 2 )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
 #guard statusOf "B=5; C=1; X='B++'; (( X[B++ )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+-- Bash does not evaluate a subscript that has no end. `X[]` has the value 0.
+#guard statusOf "B=5; C=1; X='B++'; (( C=3, X[B++ @ )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 3 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C=3, X[B++ + 1 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 3 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = 2 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 2 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = B X[] 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 1 ]]" == some 0
 #guard statusOf "A=5; C=1; X='C=8'; (( ++A X = 2 )); [[ $A == 6 && $C == 8 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = (7) ++A )); [[ $A == 5 && $C == 7 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = ++A ++A )); [[ $A == 6 && $C == 1 ]]" == some 0

@@ -31,8 +31,18 @@ where
     | .op o => if stack.head? = some o then stack.tail else stack
     | _ => stack
 
+/-- Bash reports an error for `name[]`, but uses the value 0 and continues. It
+does not read the scalar variable, and a `++` or `--` after it has no effect. -/
+def emptySubscripts : List Tok → List Tok
+  | .name _ :: .op "[]" :: .op "++" :: rest => .num "0" :: emptySubscripts rest
+  | .name _ :: .op "[]" :: .op "--" :: rest => .num "0" :: emptySubscripts rest
+  | .name _ :: .op "[]" :: rest => .num "0" :: emptySubscripts rest
+  | t :: rest => t :: emptySubscripts rest
+  | [] => []
+
 /-- Parse a complete token list. -/
-def parseTokens (toks : List Tok) : Option Arith :=
+def parseTokens (source : List Tok) : Option Arith :=
+  let toks := emptySubscripts source
   match parseComma (32 * toks.length + 32) { toks := toks, pos := 0 } with
   | some (e, st) => if st.pos = toks.length then some e else none
   | none => none
@@ -42,13 +52,13 @@ def isAssignOp : Tok → Bool
   | .op o => o = "=" || (assignSubCtor o).isSome
   | _ => false
 
-/-- Split the tokens after a name into its subscript `[ … ]`, if there is one,
+/-- Split the tokens after a name into its subscript `[ … ]` or `[]`, if there is one,
 and the rest. `depth` counts the open brackets. A subscript without an end
 gives `none`. -/
 def splitSubscript (depth : Nat) : List Tok → Option (List Tok × List Tok)
   | .op "[" :: rest => (splitSubscript (depth + 1) rest).map fun r => (.op "[" :: r.1, r.2)
   | toks@(t :: rest) =>
-    if depth = 0 then some ([], toks)
+    if depth = 0 then if t = .op "[]" then some ([t], rest) else some ([], toks)
     else if t = .op "]" && depth = 1 then some ([t], rest)
     else (splitSubscript (if t = .op "]" then depth - 1 else depth) rest).map
       fun r => (t :: r.1, r.2)
@@ -64,7 +74,7 @@ def unreadAt (unreadable : Bool) : Nat → List Tok → Bool
     match splitSubscript 0 rest with
     | some (_, rest) => unreadAt unreadable fuel rest
     | none => true
-  | _, .op o :: _ => o = "[" || o = "]"
+  | _, .op o :: _ => o = "[" || o = "]" || o = "[]"
   | 0, .name _ :: _ => false
 
 /-- The tokens before the name, with its subscript, at the end of `toks`. -/
@@ -96,15 +106,17 @@ def readName (afterStep : Bool) (toks : List Tok) : List Tok :=
   | _ => []
 
 /-- Does each name in the first `k` tokens have a complete subscript or none?
-Bash reads a subscript as one unit. -/
+Bash reads a subscript as one unit, so it does not evaluate one that has no
+end. -/
 def subscriptsEnd (toks : List Tok) (k : Nat) : Bool :=
   (List.range k).all fun i =>
     match toks.drop i with
     | .name _ :: rest => (splitSubscript 0 rest).isSome
     | _ => true
 
-/-- The expression that fails where Bash stops in `toks`. `unreadable` tells
-whether a character that is not a token follows `toks`.
+/-- The expression that fails where Bash stops, if it stops after the first `k`
+tokens. `unreadable` tells whether a character that is not a token follows
+`toks`, and `brackets` has the brackets of the text after that character.
 
 If an operand is missing, the failing operand takes its place. If not, the
 error is the token after an operand:
@@ -119,31 +131,43 @@ error is the token after an operand:
   assignment. A name in front of it has no value yet, and a `++` or `--`
   before that name has not run. Bash also does not read the value of a name before `=`,
   except after `++` or `--`. -/
-def stopAt (toks : List Tok) (unreadable : Bool) : Option Arith :=
-  (List.range (toks.length + 1)).reverse.findSome? fun k =>
-    let pre := toks.take k
-    let rest := toks.drop k
-    let groups := closeGroups pre
-    let close := failingOperand ++ groups
-    let inSubscript := groups.contains (.op "]") && rest.head? = some (.op "]")
-    if !unreadable && !subscriptsEnd toks k then none else
-    (parseTokens (pre ++ close)).or <|
-      let afterStep := ((beforeLastName pre).map endsInStep).getD false
-      let afterOperand := parseTokens (pre ++ .op "**" :: close)
-      if unreadAt unreadable rest.length rest && !inSubscript then
-        match beforeLastName pre with
-        | some before =>
-          parseTokens ((if endsInStep before then before.dropLast else before) ++ close)
-        | none => afterOperand
-      else if (rest.head?.map isAssignOp).getD false || (endsInStep (rest.take 1) &&
-          afterStep) then
-        match beforeLastName pre with
-        | some before =>
-          if rest.head? = some (.op "=") && !endsInStep before then parseTokens (before ++ close)
-          else afterOperand
-        | none => afterOperand
-      else (parseTokens (pre ++ readName afterStep rest ++ .op "," :: close)).or
-        (parseTokens (pre ++ .op "," :: close))
+def stopAfter (toks : List Tok) (unreadable : Bool) (brackets : List Tok) (k : Nat) :
+    Option Arith :=
+  let pre := toks.take k
+  let rest := toks.drop k
+  let groups := closeGroups pre
+  let close := failingOperand ++ groups
+  let inSubscript := groups.contains (.op "]") && rest.head? = some (.op "]")
+  if !subscriptsEnd (toks ++ brackets) k then none else
+  (parseTokens (pre ++ close)).or <|
+    let afterStep := ((beforeLastName pre).map endsInStep).getD false
+    let afterOperand := parseTokens (pre ++ .op "**" :: close)
+    if unreadAt unreadable rest.length rest && !inSubscript then
+      match beforeLastName pre with
+      | some before =>
+        parseTokens ((if endsInStep before then before.dropLast else before) ++ close)
+      | none => afterOperand
+    else if (rest.head?.map isAssignOp).getD false || (endsInStep (rest.take 1) &&
+        afterStep) then
+      match beforeLastName pre with
+      | some before =>
+        if rest.head? = some (.op "=") && !endsInStep before then parseTokens (before ++ close)
+        else afterOperand
+      | none => afterOperand
+    else (parseTokens (pre ++ readName afterStep rest ++ .op "," :: close)).or
+      (parseTokens (pre ++ .op "," :: close))
+
+/-- Bash does not stop inside a subscript that has no end. So no expression
+with such a subscript gives the environment after the error. -/
+theorem stopAfter_unfinished {toks brackets : List Tok} {unreadable : Bool} {k : Nat}
+    (h : subscriptsEnd (toks ++ brackets) k = false) :
+    stopAfter toks unreadable brackets k = none := by
+  simp [stopAfter, h]
+
+/-- The expression for the longest prefix of `toks` that can start an
+expression (`stopAfter`). -/
+def stopAt (toks : List Tok) (unreadable : Bool) (brackets : List Tok) : Option Arith :=
+  (List.range (toks.length + 1)).reverse.findSome? (stopAfter toks unreadable brackets)
 
 /-- Does the text start with `++` or `--` before a name? Bash reads this as one
 token also after an operand, where it is not valid. -/
@@ -153,16 +177,18 @@ def startsWithStep : List Char → Bool
       (((rest.dropWhile Char.isWhitespace).head?.map fun x => x.isAlpha || x = '_').getD false)
   | _ => false
 
-/-- The tokens before the first character that is not a token, and whether Bash
-fails as it reads that character. -/
-def readableTokens (src : List Char) : List Tok × Bool :=
+/-- The tokens before the first character that is not a token, whether Bash fails
+as it reads that character, and the brackets after it. -/
+def readableTokens (src : List Char) : List Tok × Bool × List Tok :=
   let split := (List.range src.length).reverse.findSome? fun k =>
     -- A prefix must not end inside or directly after such a token.
     if (k > 0 && startsWithStep (src.drop (k - 1))) ||
         (k > 1 && startsWithStep (src.drop (k - 2))) then none
     else (tokenizeChars (src.take k)).map fun toks =>
-      (toks, !startsWithStep ((src.drop k).dropWhile Char.isWhitespace))
-  split.getD ([], true)
+      (toks, !startsWithStep ((src.drop k).dropWhile Char.isWhitespace),
+        (src.drop k).filterMap fun c =>
+          if c = '[' then some (.op "[") else if c = ']' then some (.op "]") else none)
+  split.getD ([], true, [])
 
 /-- Parse and evaluate an arithmetic expansion body in one step. After a
 failure, the environment has the effects before the error, also if the error
@@ -172,10 +198,10 @@ def evalArithText (env : Env) (src : String) : ArithResult :=
   | some e => evalArithDefault env e
   | none =>
     let stopped := match tokenizeChars src.toList with
-      | some toks => stopAt toks false
+      | some toks => stopAt toks false []
       | none =>
-        let (toks, unreadable) := readableTokens src.toList
-        stopAt toks unreadable
+        let (toks, unreadable, brackets) := readableTokens src.toList
+        stopAt toks unreadable brackets
     match stopped.map (evalArithDefault env) with
     | some (.ok _ env2) | some (.err env2) => .err env2
     | none => .err env

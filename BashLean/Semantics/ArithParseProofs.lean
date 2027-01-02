@@ -124,7 +124,7 @@ theorem evalArithText_unparsed {env : Env} {src : String} (h : parseArith src = 
 `stopAt` reaches: this expression has the effects before the error. -/
 theorem evalArithText_stopAt {env : Env} {src : String} {toks : List Tok} {e : Arith}
     (h : parseArith src = none) (ht : tokenizeChars src.toList = some toks)
-    (hs : stopAt toks false = some e) :
+    (hs : stopAt toks false [] = some e) :
     evalArithText env src = .err (match evalArithDefault env e with
       | .ok _ env2 => env2
       | .err env2 => env2) := by
