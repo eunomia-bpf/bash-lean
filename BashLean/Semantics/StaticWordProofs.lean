@@ -664,6 +664,22 @@ theorem expandTransform_escaped {env : Env} {n v : String}
       some (decodeEscapes v.toUTF8.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
+/-- `@a` reports the attribute flags of a plain named variable; a plain
+named variable carries none, so it expands to empty, for a set-but-empty
+value as well as a nonempty ASCII one. -/
+theorem expandTransform_attributes {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .attributes = some [] := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
+/-- A non-ASCII value rejects every transform, including `@a`, since
+`expandTransform` checks `asciiBytes` before dispatching on the
+transform. -/
+theorem expandTransform_nonAscii_none {env : Env} {n v : String} {t : Transform}
+    (hv : Env.lookup env n = some v) (hnascii : asciiBytes v.toByteArray.toList = false) :
+    expandTransform env (.variable n.toUTF8 none) t = none := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hnascii]
+
 /-- Named escapes decode byte-wise, including the control escapes. -/
 theorem decodeEscapes_named :
     decodeEscapes [97, 92, 116, 98, 92, 110, 99, 92, 101, 92, 118, 92, 102,

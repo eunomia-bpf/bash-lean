@@ -524,6 +524,13 @@ TRANSFORM_CASES = [
     ("\\x4", "E", "\x04"),
     ("abc", "E", "abc"),
     (None, "E", ""),
+    # @a reports the attribute flags of a plain named variable, and a
+    # plain named variable carries none, so it is empty for set, empty
+    # and unset values alike.
+    ("abc", "a", ""),
+    ("", "a", ""),
+    ("a b", "a", ""),
+    (None, "a", ""),
 ]
 
 
