@@ -5,14 +5,27 @@ namespace BashLean.Semantics
 
 open BashLean.OS
 
+/-- The outcome of evaluating an arithmetic expression. `ok` carries
+the value and the environment reached. `err` carries the
+environment reached at the failure: assignments and increments
+completed before a division by zero, a negative exponent or a
+recursive variable failure stay in effect, as in Bash, while the
+failing write itself never commits. Fuel exhaustion and a
+variable whose text does not parse are also `err`, with the
+environment reached so far. -/
+inductive ArithResult where
+  | ok : Int → Env → ArithResult
+  | err : Env → ArithResult
+  deriving Repr, DecidableEq
+
 mutual
 /-- The scalar element of `name` at an already-evaluated index, in
 the environment produced by evaluating the index: index `0` reads
 the scalar variable, every other index reads as `0` (the `Env`
 holds no distinct array elements). -/
 def scalarRead (fuel : Nat) (env : Env) (name : String) (idx : Int) :
-    Option (Int × Env) :=
-  if idx = 0 then lookupArith fuel env name else some (0, env)
+    ArithResult :=
+  if idx = 0 then lookupArith fuel env name else .ok 0 env
 
 /-- Write `v` into the scalar element of `name` at an
 already-evaluated index, in the environment produced by evaluating
@@ -22,71 +35,72 @@ every other index names a distinct array element that the scalar
 def scalarWrite (env : Env) (name : String) (idx v : Int) : Int × Env :=
   if idx = 0 then (v, Env.set env name (toString v)) else (v, env)
 /-- Evaluate an arithmetic expression, threading the `Env` so
-assignments persist. Returns `none` on division by zero or a
-negative exponent. Fuel bounds both expression depth and the
-recursion through variable values. -/
-def evalArith : Nat → Env → Arith → Option (Int × Env)
-  | _, env, .lit n => some (wrap64 n, env)
-  | 0, _, _ => none
+assignments persist. A division by zero, a negative exponent, a
+recursive variable failure or fuel exhaustion yields `err` with
+the environment reached at the failure. Fuel bounds both
+expression depth and the recursion through variable values. -/
+def evalArith : Nat → Env → Arith → ArithResult
+  | _, env, .lit n => .ok (wrap64 n) env
+  | 0, env, _ => .err env
   | fuel + 1, env, .var name => lookupArith fuel env name
   | fuel + 1, env, .neg e =>
     match evalArith fuel env e with
-    | some (v, env2) => some (wrap64 (-v), env2)
-    | none => none
+    | .ok v env2 => .ok (wrap64 (-v)) env2
+    | .err e2 => .err e2
   | fuel + 1, env, .pos e => evalArith fuel env e
   | fuel + 1, env, .not e =>
     match evalArith fuel env e with
-    | some (v, env2) => some (if v = 0 then 1 else 0, env2)
-    | none => none
+    | .ok v env2 => .ok (if v = 0 then 1 else 0) env2
+    | .err e2 => .err e2
   | fuel + 1, env, .bitNot e =>
     match evalArith fuel env e with
-    | some (v, env2) => some (bitNot v, env2)
-    | none => none
+    | .ok v env2 => .ok (bitNot v) env2
+    | .err e2 => .err e2
   | fuel + 1, env, .add l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok a env2 =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (wrap64 (a + b), env3)
-      | none => none
-    | none => none
+      | .ok b env3 => .ok (wrap64 (a + b)) env3
+      | .err e3 => .err e3
+    | .err e2 => .err e2
   | fuel + 1, env, .sub l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok a env2 =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (wrap64 (a - b), env3)
-      | none => none
-    | none => none
+      | .ok b env3 => .ok (wrap64 (a - b)) env3
+      | .err e3 => .err e3
+    | .err e2 => .err e2
   | fuel + 1, env, .mul l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok a env2 =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (wrap64 (a * b), env3)
-      | none => none
-    | none => none
+      | .ok b env3 => .ok (wrap64 (a * b)) env3
+      | .err e3 => .err e3
+    | .err e2 => .err e2
   | fuel + 1, env, .div l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok a env2 =>
       match evalArith fuel env2 r with
-      | some (b, env3) => if b = 0 then none else some (wrap64 (tdiv a b), env3)
-      | none => none
-    | none => none
+      | .ok b env3 => if b = 0 then .err env3 else .ok (wrap64 (tdiv a b)) env3
+      | .err e3 => .err e3
+    | .err e2 => .err e2
   | fuel + 1, env, .mod l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok a env2 =>
       match evalArith fuel env2 r with
-      | some (b, env3) => if b = 0 then none else some (wrap64 (tmod a b), env3)
-      | none => none
-    | none => none
+      | .ok b env3 => if b = 0 then .err env3 else .ok (wrap64 (tmod a b)) env3
+      | .err e3 => .err e3
+    | .err e2 => .err e2
   | fuel + 1, env, .pow l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok a env2 =>
       match evalArith fuel env2 r with
-      | some (b, env3) =>
+      | .ok b env3 =>
         match powOpt a b with
-        | some v => some (v, env3)
-        | none => none
-      | none => none
-    | none => none
+        | some v => .ok v env3
+        | none => .err env3
+      | .err e3 => .err e3
+    | .err e2 => .err e2
   | fuel + 1, env, .shl l r =>
     match evalArith fuel env l with
     | some (a, env2) =>

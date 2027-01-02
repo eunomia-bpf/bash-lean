@@ -495,9 +495,9 @@ def staticallyNegExp : Arith → Bool
   | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
   | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
   | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
-    staticallyNegExp idx || staticallyNegExp e
-  | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
-  | .postIncSub _ idx | .postDecSub _ idx => staticallyNegExp idx
+    staticallyNegExp e
+  | .subscript _ _ | .preIncSub _ _ | .preDecSub _ _
+  | .postIncSub _ _ | .postDecSub _ _ => false
   | _ => false
 
 end BashLean.Semantics
