@@ -1,5 +1,6 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.Umask
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -11,7 +12,6 @@ import BashLean.Semantics.StaticWordProofs
 import BashLean.Parser.Parser
 
 /-! # Generic shell control-flow evaluator
-
 The first executable layer above the parser: a fuel-bounded evaluator
 over `BashLean/OS` that runs a parsed `CommandList` the way Bash 5.2
 does for the fragment it models, and fails closed with `none` for
@@ -23,9 +23,9 @@ filesystem state) plus the shell's `Env`. A result is the exit status
 Bash would report, or `none` when the construct needs a feature this
 layer does not model — command substitution, globs, tilde or brace
 expansion, word splitting, arrays, subscripts, function calls and
-definitions, coproc, pipelines of more than one stage, `select`,
-`(( … ))` conditions outside arithmetic evaluation, `case` patterns
-that are not statically determined, and every other dynamic form.
+definitions, coproc, pipelines of more than one stage, `select`, `(( … ))`
+conditions outside arithmetic evaluation, `case` patterns that are not
+statically determined, and every other dynamic form.
 Failing closed is the point: an unmodelled construct is rejected,
 never approximated.
 
@@ -39,9 +39,8 @@ What is modelled:
   the chain runs synchronously.
 * `&&` / `||` are left-associative and short-circuit on the current
   status. Each `!` negates a normal status, so an odd number of `!`
-  prefixes inverts it and an even number leaves it unchanged;
-  `exit` passes through unnegated, as in Bash. `time` is
-  transparent.
+  prefixes inverts it and an even number leaves it unchanged; `exit`
+  passes through unnegated, as in Bash. `time` is transparent.
 * A simple command expands its leading assignments and its words with
   the statically determined fragment (`staticString?`). A command
   made only of assignments updates the environment and returns `0`.
@@ -50,49 +49,46 @@ What is modelled:
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
   arguments as arithmetic expressions, `return` reports `2` outside a
   function (this layer defines no functions), `echo` writes through
-  `World.syscall (.write 1 …)`, and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
-  and `World.execve` against the same filesystem, so PATH search,
-  search permissions and CLOEXEC handling are the OS model's, and a
+  `World.syscall (.write 1 …)`, `umask` sets the process mask through
+  `World.syscall (.umask …)` on descriptor `1`, and the other builtins
+  (`unmodelledBuiltins`) are rejected. Every other command name goes
+  `World.pathLookup` and `World.execve` against the same filesystem, so PATH
+  search, search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
-  redirections are applied with `runRedirs` before the command runs,
-  and their descriptor changes are restored with
-  `restoreShellWorld` once the command has run, keeping the
-  filesystem effects of the opens: Bash applies redirections to a
-  copy of the descriptor table for a simple command, but a created
-  or truncated file stays created or truncated.
+  redirections are applied with `runRedirs` before the command runs, and their
+  descriptor changes are restored with `restoreShellWorld` once the command
+  has run, keeping the filesystem effects of the opens: Bash applies
+  redirections to a copy of the descriptor table for a simple command, but a
+  created or truncated file stays created or truncated.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
   changes do not leak back, while filesystem effects it makes stay
-  shared. `if` / `elif` / `else`, `while` / `until`
-  and `for` iterate over their bodies with fuel; `for` iterates over
-  its statically expanded words. A `for` with `in` omitted iterates
-  over the positional parameters, which `Env` does not model, so it
-  rejects with `none` instead of claiming success with the body
-  skipped; an explicit empty `in` still runs zero iterations.
+  shared. `if` / `elif` / `else`, `while` / `until` and `for` iterate
+  over their bodies with fuel; `for` iterates over its statically
+  expanded words. A `for` with `in` omitted iterates over the
+  positional parameters, which `Env` does not model, so it rejects
+  with `none` instead of claiming success with the body skipped; an
+  explicit empty `in` still runs zero iterations.
   * `case` matches its statically expanded subject against patterns
-  compiled by `compilePatParts` with a fuel-bounded backtracking
-  matcher anchored at both ends (`*` consumes any byte run, `?` and
-  bracket classes consume one byte, and extended patterns
-  `?(…)`, `*(…)`, `+(…)`, `@(…)` and `!(…)` consume the repetitions
-  of their alternatives), honouring `;;`, `;&` and `;;&`.
+  compiled by `compilePatParts` with a fuel-bounded backtracking matcher
+  anchored at both ends (`*` consumes any byte run, `?` and bracket classes
+  consume one byte, and extended patterns `?(…)`, `*(…)`, `+(…)`, `@(…)`
+  and `!(…)` consume the repetitions of their alternatives), honouring `;;`,
+  `;&` and `;;&`.
   `[[ … ]]` pattern comparisons (`=`, `==`, `!=`) match the expanded
   left operand against the right operand compiled by the same
   `compilePatParts` (quoted parts stay literal, unquoted expansions
   are re-read as glob syntax), and the numeric comparisons
-  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
-  both operands as arithmetic with `evalArithText` (unset and
-  non-numeric values read as `0`; an arithmetic error in an operand
-  makes the comparison false, and increments and assignments inside
-  a comparison persist for later conditions). `[[ … ]]` answers file
-  tests from the OS filesystem; regexes and `-R` / `-o` options still
-  reject.
-  `((  …  ))` evaluates the
-  arithmetic fragment and reports `0` when nonzero, `1` when zero.
-  `[[ … ]]` evaluates the conditional fragment against the static
-  word expansion.
-* `(( expr ))` as a command and `for (( … ))` use the same verified
-  arithmetic evaluator (`evalArithText`) as `$(( … ))`.
+  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate both operands
+  as arithmetic with `evalArithText` (unset and non-numeric values
+  read as `0`; an arithmetic error in an operand makes the comparison
+  false, and increments and assignments inside a comparison persist
+  for later conditions). `[[ … ]]` answers file tests from the OS
+  filesystem; regexes and `-R` / `-o` options still reject.
+  `((  …  ))` evaluates the arithmetic fragment and reports `0` when nonzero,
+  `1` when zero. `[[ … ]]` evaluates the conditional fragment against the
+  static word expansion. `(( expr ))` as a command and `for (( … ))`
+  use the same verified arithmetic evaluator (`evalArithText`) as `$(( … ))`.
 
 Fuel bounds every recursion that can loop: one unit per list chain,
 one per pipeline stage, one per loop iteration, one per `case` arm.
@@ -252,6 +248,10 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
           | "echo" =>
             match runEcho wSetup args with
             | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
+          | "umask" =>
+            match runUmask wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreUmaskWorld w wAfter, env))
             | none => none
           | "return" =>
             -- No function definition is modelled, so there is no

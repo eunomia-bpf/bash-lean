@@ -58,6 +58,17 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "echo hi > out" == some 0
 #guard evalStatus "echo a > out || false" == some 0
 #guard evalStatus "X=1" == some 0
+-- `umask` prints to descriptor 1, so these write to a file;
+-- the printed bytes are compared with Bash in test_eval.py.
+#guard evalStatus "umask > out" == some 0
+#guard evalStatus "umask 077 > out" == some 0
+#guard evalStatus "umask 077; umask > out" == some 0
+#guard evalStatus "umask -S > out" == some 0
+#guard evalStatus "umask -p > out" == some 0
+#guard evalStatus "umask 888" == some 1
+#guard evalStatus "umask 10000" == some 1
+#guard evalStatus "umask -x" == some 2
+#guard evalStatus "umask 022; umask > out" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
 
 -- `--inspect` state reporting: the final environment and filesystem
