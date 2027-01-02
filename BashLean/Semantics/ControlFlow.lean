@@ -1,5 +1,6 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.Umask
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -34,9 +35,8 @@ What is modelled:
 * A `CommandList` runs its chains in order, threading the world and
   the environment; a chain's status is its last executed pipeline's.
   A background separator (`&`) rejects: Bash runs the chain in a
-  subshell concurrently, so its status is `0` and its effects race
-  with the rest of the list. Failing closed is safer than pretending
-  the chain runs synchronously.
+  subshell concurrently, so its effects race with the rest of the
+  list. Failing closed is safer than pretending it runs synchronously.
 * `&&` / `||` are left-associative and short-circuit on the current
   status. Each `!` negates a normal status, so an odd number of `!`
   prefixes inverts it and an even number leaves it unchanged;
@@ -47,20 +47,19 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions, `return` reports `2` outside a
-  function (this layer defines no functions), `echo` writes through
-  `World.syscall (.write 1 …)`, and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
-  and `World.execve` against the same filesystem, so PATH search,
-  search permissions and CLOEXEC handling are the OS model's, and a
-  failed lookup reports `127` with the world unchanged. Immediate
-  redirections are applied with `runRedirs` before the command runs,
-  and their descriptor changes are restored with
-  `restoreShellWorld` once the command has run, keeping the
-  filesystem effects of the opens: Bash applies redirections to a
-  copy of the descriptor table for a simple command, but a created
-  or truncated file stays created or truncated.
+  `false`, `:` and `exit` are modelled directly, `let` evaluates its arguments
+  as arithmetic expressions, `return` reports `2` outside a function,
+  `echo` writes through
+  `World.syscall (.write 1 …)`, `umask` sets and queries the current process mask
+  through the OS `umask` syscall, and the other builtins (`unmodelledBuiltins`) are
+  rejected. Every other command name goes through `World.pathLookup` and
+  `World.execve` against the same filesystem, so PATH search, search permissions
+  and CLOEXEC handling are the OS model's, and a failed lookup reports `127`
+  with the world unchanged. Immediate redirections are applied with `runRedirs`
+  before the command runs, and their descriptor changes are restored with
+  `restoreShellWorld` once the command has run, keeping the filesystem effects
+  of the opens: Bash applies redirections to a copy of the descriptor table for
+  a simple command, but a created or truncated file stays created or truncated.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
   changes do not leak back, while filesystem effects it makes stay
@@ -73,24 +72,22 @@ What is modelled:
   * `case` matches its statically expanded subject against patterns
   compiled by `compilePatParts` with a fuel-bounded backtracking
   matcher anchored at both ends (`*` consumes any byte run, `?` and
-  bracket classes consume one byte, and extended patterns
-  `?(…)`, `*(…)`, `+(…)`, `@(…)` and `!(…)` consume the repetitions
-  of their alternatives), honouring `;;`, `;&` and `;;&`.
+  bracket classes consume one byte, and extended patterns `?(…)`,
+  `*(…)`, `+(…)`, `@(…)` and `!(…)` consume the repetitions of
+  their alternatives), honouring `;;`, `;&` and `;;&`.
   `[[ … ]]` pattern comparisons (`=`, `==`, `!=`) match the expanded
   left operand against the right operand compiled by the same
   `compilePatParts` (quoted parts stay literal, unquoted expansions
   are re-read as glob syntax), and the numeric comparisons
-  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
-  both operands as arithmetic with `evalArithText` (unset and
-  non-numeric values read as `0`; an arithmetic error in an operand
-  makes the comparison false, and increments and assignments inside
-  a comparison persist for later conditions). `[[ … ]]` answers file
-  tests from the OS filesystem; regexes and `-R` / `-o` options still
-  reject.
-  `((  …  ))` evaluates the
-  arithmetic fragment and reports `0` when nonzero, `1` when zero.
-  `[[ … ]]` evaluates the conditional fragment against the static
-  word expansion.
+  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate both operands as
+  arithmetic with `evalArithText` (unset and non-numeric values read
+  as `0`; an arithmetic error in an operand makes the comparison
+  false, and increments and assignments inside a comparison persist
+  for later conditions). `[[ … ]]` answers file tests from the OS
+  filesystem; regexes and `-R` / `-o` options still reject.
+  `((  …  ))` evaluates the arithmetic fragment and reports `0`
+  when nonzero, `1` when zero. `[[ … ]]` evaluates the conditional
+  fragment against the static word expansion.
 * `(( expr ))` as a command and `for (( … ))` use the same verified
   arithmetic evaluator (`evalArithText`) as `$(( … ))`.
 
@@ -252,6 +249,9 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
           | "echo" =>
             match runEcho wSetup args with
             | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
+          | "umask" => match runUmask wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreUmaskWorld w wAfter, env))
             | none => none
           | "return" =>
             -- No function definition is modelled, so there is no

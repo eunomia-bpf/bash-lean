@@ -301,6 +301,31 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "echo a || false" == some 1
 #guard statusOf "echo a && false" == some 1
 
+-- `umask` queries through descriptor `1`, so on the default world
+-- (descriptor `1` closed, mask `0022`) a bare query reports `1`;
+-- redirected, it prints. Sets go through the syscall, so they
+-- persist for later commands, and a lone `-` is a no-op.
+#guard statusOf "umask" == some 1
+#guard statusOf "umask > out" == some 0
+#guard statusOf "umask -p > out" == some 0
+#guard statusOf "umask -S > out" == some 0
+#guard statusOf "umask -pS > out" == some 0
+#guard statusOf "umask 022" == some 0
+#guard statusOf "umask 022; umask > out" == some 0
+#guard statusOf "umask 0777; umask > out" == some 0
+#guard statusOf "umask u=rwx,g=rx,o=rx" == some 0
+#guard statusOf "umask -S u=rwx,g=rx,o=rx; umask > out" == some 0
+#guard statusOf "umask -" == some 0
+#guard statusOf "umask -S u=rwxX > out" == some 0
+#guard statusOf "umask 022 extra" == some 0
+#guard statusOf "umask -p 022" == some 0
+#guard statusOf "umask 08" == some 1
+#guard statusOf "umask 1000" == some 1
+#guard statusOf "umask z+r" == some 1
+#guard statusOf "umask -- -p" == some 1
+#guard statusOf "umask -x" == some 2
+#guard statusOf "umask -ps" == some 2
+
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
 -- and keeps the environment reached at the failure, while a zero
