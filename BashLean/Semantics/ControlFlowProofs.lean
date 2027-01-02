@@ -186,7 +186,7 @@ and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "cd" ∧ name ≠ "pwd")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
@@ -197,9 +197,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, h5, h6, hm]
+  simp [h1, h2, h3, h4, h5, h6, h7, h8, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -208,17 +208,17 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
   have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return" := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "cd" ∧ name ≠ "pwd" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
-  simp [h1, h2, h3, h4, h5, h6, hb]
+  simp [h1, h2, h3, h4, h5, h6, h7, h8, hb]
 
 /-! ## `let` and `return` builtins -/
 
@@ -258,6 +258,130 @@ theorem evalSimple_return {fuel : Nat} {w : World} {env : Env} {prev : UInt8} :
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
+
+/-! ## `cd` and `pwd` builtins -/
+
+/-- A `cd` with no argument, two arguments, or a leading `~`
+rejects instead of guessing a home directory the model does not
+track. -/
+theorem runCd_reject {w wSetup : World} {args : List String}
+    (h : cdArgsOk args = false) :
+    runCd w wSetup args = none := by
+  simp [runCd, h]
+
+/-- A failed `chdir` reports `1` and keeps the world the
+redirections produced. -/
+theorem runCd_error {w wSetup wErr : World} {a : String} {e : Errno}
+    (h : cdArgsOk [a] = true) (hc : w.syscall (.chdir a) = (.error e, wErr)) :
+    runCd w wSetup [a] = some (1, wSetup) := by
+  simp [runCd, h, hc]
+
+/-- A successful `chdir` reports `0` and keeps only the process
+table it changed, over the world the redirections produced. -/
+theorem runCd_ok {w wSetup wCd : World} {a : String} {r : PosixResult}
+    (h : cdArgsOk [a] = true) (hc : w.syscall (.chdir a) = (.ok r, wCd)) :
+    runCd w wSetup [a] =
+      some (0, { wSetup with fs := { wSetup.fs with procs := wCd.fs.procs } }) := by
+  simp [runCd, h, hc]
+
+/-- A `pwd` argument that is not an `L`/`P` option cluster reports
+`2` with the world unchanged. -/
+theorem runPwd_badArgs {w wSetup : World} {args : List String}
+    (h : pwdArgsOk args = false) :
+    runPwd w wSetup args = some (2, wSetup) := by
+  simp [runPwd, h]
+
+/-- A `pwd` whose current working directory has no name fails
+closed. -/
+theorem runPwd_noCwd {w wSetup : World} {args : List String}
+    (h : pwdArgsOk args = true) (hc : cwdPath w = none) :
+    runPwd w wSetup args = none := by
+  simp [runPwd, h, hc]
+
+/-- A `pwd` whose write does not deliver the whole name fails
+closed. -/
+theorem runPwd_writeShort {w wSetup w' : World} {args : List String} {path : String}
+    {n : Nat} (h : pwdArgsOk args = true) (hc : cwdPath w = some path)
+    (hw : wSetup.syscall (.write 1 (path ++ "\n").toByteArray.toList) =
+      (.ok (.okNat n), w'))
+    (hn : n ≠ (path ++ "\n").toByteArray.toList.length) :
+    runPwd w wSetup args = none := by
+  simp only [runPwd, h, hc, hw, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  rw [ite_eq_right hn]
+
+/-- The current working directory of a world with no process
+record has no name. -/
+theorem cwdPath_noProc {w : World} (h : w.fs.procs.get w.pid = none) :
+    cwdPath w = none := by
+  simp [cwdPath, h]
+
+/-- The current working directory of the default world is the
+root: the default process sits on inode `0`, the root. -/
+theorem cwdPath_default : cwdPath ({} : World) = some "/" := by
+  show inodePath _ _ = some "/"
+  decide
+
+/-- A `pwd` with no arguments on the default world fails closed:
+descriptor `1` is closed there, so the write fails. -/
+theorem evalSimple_pwd_default {fuel : Nat} :
+    evalSimple (fuel + 1) (({} : World), []) 0
+        ⟨.word ⟨⟨0, 0⟩, [.literal "pwd".toUTF8]⟩, []⟩ = none := by
+  have hc : cwdPath (({} : World)) = some "/" := cwdPath_default
+  have hw : (({} : World)).syscall (.write 1 ("/" ++ "\n").toByteArray.toList) =
+      (.error .EBADF, ({} : World)) := by
+    decide
+  have hw' : (({} : World)).syscall (.write 1 "/\n".toByteArray.toList) =
+      (.error .EBADF, ({} : World)) := hw
+  have harg : pwdArgsOk ([] : List String) = true := by decide
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, runPwd, hc, hw', harg,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
+
+/-- A `pwd` with an unknown option reports `2` with the state
+unchanged. -/
+theorem evalSimple_pwd_badOption {fuel : Nat} {w : World} {env : Env} :
+    evalSimple (fuel + 1) (w, env) 0
+        ⟨.word ⟨⟨0, 0⟩, [.literal "pwd".toUTF8]⟩,
+          [.word ⟨⟨0, 0⟩, [.literal "-x".toUTF8]⟩]⟩ =
+      some (.normal 2, (w, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, runPwd, pwdArgsOk, isLpOption,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
+
+/-- A `cd` with no argument rejects instead of guessing `$HOME`. -/
+theorem evalSimple_cd_noArg {fuel : Nat} {w : World} {env : Env} :
+    evalSimple (fuel + 1) (w, env) 0
+        ⟨.word ⟨⟨0, 0⟩, [.literal "cd".toUTF8]⟩, []⟩ = none := by
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, runCd, cdArgsOk,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
+
+/-- A `cd` to a path the OS rejects reports `1` with the world
+unchanged. -/
+theorem evalSimple_cd_error {fuel : Nat} {w : World} {env : Env} {a : String}
+    {e : Errno} {wErr : World} (h : cdArgsOk [a] = true) (ha : a ≠ "")
+    (hc : w.syscall (.chdir a) = (.error e, wErr)) :
+    evalSimple (fuel + 1) (w, env) 0
+        ⟨.word ⟨⟨0, 0⟩, [.literal "cd".toUTF8]⟩,
+          [.word ⟨⟨0, 0⟩, [.literal a.toUTF8]⟩]⟩ =
+      some (.normal 1, (w, env)) := by
+  have hq : wordHasQuotedPart (⟨⟨0, 0⟩, [.literal a.toUTF8]⟩ : Word) = false := rfl
+  have hmo : operandMayQuote (⟨⟨0, 0⟩, [.literal a.toUTF8]⟩ : Word) = false := rfl
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, runCd, h, hc, hq, hmo, ha,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
 

@@ -35,6 +35,30 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "nosuchcmd" == some 127
 #guard statusOf "time true" == some 0
 
+-- `cd` and `pwd` go through the OS `chdir` syscall and the
+-- descriptor write path. The default world has only the root
+-- directory and descriptor `1` closed, so `pwd` alone fails
+-- closed while a redirection captures its output.
+#guard statusOf "cd /" == some 0
+#guard statusOf "cd /nonexistent_xyz" == some 1
+#guard statusOf "cd" == none
+#guard statusOf "cd -" == some 1
+#guard statusOf "cd ~" == none
+#guard statusOf "cd / /" == none
+#guard statusOf "pwd" == none
+#guard statusOf "pwd > /f" == some 0
+#guard statusOf "pwd -L" == none
+#guard statusOf "pwd -x" == some 2
+#guard statusOf "pwd x" == some 2
+#guard (runSrc "pwd > /f").map
+    (fun p => (p.2.1.fs.inodes.get 1).map
+      (fun n => match n.data with | .file bs => bs | _ => []))
+  == some (some [47, 10])
+-- A prefix assignment is restored after `cd`, but the cwd change
+-- persists in the process table.
+#guard (runSrc "X=before; X=after cd /").map
+  (fun p => Env.lookup p.2.2 "X") == some (some "before")
+
 -- Each `!` negates, so an even number of them restores the status.
 #guard statusOf "! ! true" == some 0
 -- A double negation restores a nonzero predecessor's status too.
