@@ -40,6 +40,7 @@ import BashLean.Semantics.PipelineWire
 import BashLean.Semantics.ForkStage
 import BashLean.Semantics.DupPlan
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithmeticSubscript
 import BashLean.Semantics.ArithStop
 import BashLean.Semantics.ArithReplay
 import BashLean.Semantics.Conditional
