@@ -3,6 +3,7 @@ import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.FileTest
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
 import BashLean.Semantics.StaticWordProofs
@@ -81,8 +82,9 @@ What is modelled:
   both operands as arithmetic with `evalArithText` (unset and
   non-numeric values read as `0`; an arithmetic error in an operand
   makes the comparison false, and increments and assignments inside
-  a comparison persist for later conditions). `[[ … ]]` still rejects file
-  tests, regexes and `-R` / `-o` options.
+  a comparison persist for later conditions). `[[ … ]]` answers file
+  tests from the OS filesystem; regexes and `-R` / `-o` options still
+  reject.
   `((  …  ))` evaluates the
   arithmetic fragment and reports `0` when nonzero, `1` when zero.
   `[[ … ]]` evaluates the conditional fragment against the static
@@ -604,10 +606,11 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     | .ok v env' => some (.normal (if v == 0 then 1 else 0), (w, env'))
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
-is expanded; file tests, regexes and `-R` / `-o` options reject. -/
+is expanded; regexes and `-R` / `-o` options reject. File tests are
+answered from the world's filesystem by `fileTest` / `fileTest2`. -/
 def evalConditional (fuel : Nat) (state : ShellState) (prev : UInt8)
     (expr : Conditional Word) : Option FlowResult :=
-  match evalConditionalBool fuel state.2 expr with
+  match evalConditionalBool fuel state.1 state.2 expr with
   | none => none
   | some (b, env') => some (.normal (if b then 0 else 1), (state.1, env'))
 
@@ -615,9 +618,10 @@ def evalConditional (fuel : Nat) (state : ShellState) (prev : UInt8)
 environment after evaluating it, or `none` when a sub-form is
 outside the static fragment. Numeric comparisons thread the
 environment through their operands; a short-circuited operand is
-never evaluated, so it cannot mutate the environment. -/
-def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
-    Option (Bool × Env) :=
+never evaluated, so it cannot mutate the environment. File tests
+read the world, which evaluating a conditional never changes. -/
+def evalConditionalBool (fuel : Nat) (world : World) (env : Env)
+    (expr : Conditional Word) : Option (Bool × Env) :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
@@ -627,26 +631,31 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
       | none => none
       | some s => some (s != "", env)
     | .negate arg =>
-      match evalConditionalBool fuel env arg with
+      match evalConditionalBool fuel world env arg with
       | none => none
       | some (b, env') => some (!b, env')
-    | .group arg => evalConditionalBool fuel env arg
+    | .group arg => evalConditionalBool fuel world env arg
     | .connect .andThen lhs rhs =>
-      match evalConditionalBool fuel env lhs with
+      match evalConditionalBool fuel world env lhs with
       | none => none
       | some (false, env') => some (false, env')
-      | some (true, env') => evalConditionalBool fuel env' rhs
+      | some (true, env') => evalConditionalBool fuel world env' rhs
     | .connect .orElse lhs rhs =>
-      match evalConditionalBool fuel env lhs with
+      match evalConditionalBool fuel world env lhs with
       | none => none
       | some (true, env') => some (true, env')
-      | some (false, env') => evalConditionalBool fuel env' rhs
+      | some (false, env') => evalConditionalBool fuel world env' rhs
     | .unary op w =>
-      match op, staticString? env w with
-      | .emptyString, some s => some (s == "", env)
-      | .nonemptyString, some s => some (s != "", env)
-      | .variableSet, some n => some ((Env.lookup env n).isSome, env)
-      | _, _ => none
+      if isFileTest op then
+        match staticString? env w with
+        | none => none
+        | some s => some (fileTest world op s, env)
+      else
+        match op, staticString? env w with
+        | .emptyString, some s => some (s == "", env)
+        | .nonemptyString, some s => some (s != "", env)
+        | .variableSet, some n => some ((Env.lookup env n).isSome, env)
+        | _, _ => none
     | .binary .matchSingle lhs rhs =>
       match matchPattern env lhs rhs with
       | none => none
@@ -660,18 +669,23 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
       | none => none
       | some b => some (!b, env)
     | .binary op lhs rhs =>
-      match op with
-      | .eq => matchArith env .eq lhs rhs
-      | .ne => matchArith env .ne lhs rhs
-      | .lt => matchArith env .lt lhs rhs
-      | .le => matchArith env .le lhs rhs
-      | .gt => matchArith env .gt lhs rhs
-      | .ge => matchArith env .ge lhs rhs
-      | _ =>
-        match op, staticString? env lhs, staticString? env rhs with
-        | .before, some a, some b => some (a < b, env)
-        | .after, some a, some b => some (a > b, env)
-        | _, _, _ => none
+      if isFileTest2 op then
+        match staticString? env lhs, staticString? env rhs with
+        | some a, some b => some (fileTest2 world op a b, env)
+        | _, _ => none
+      else
+        match op with
+        | .eq => matchArith env .eq lhs rhs
+        | .ne => matchArith env .ne lhs rhs
+        | .lt => matchArith env .lt lhs rhs
+        | .le => matchArith env .le lhs rhs
+        | .gt => matchArith env .gt lhs rhs
+        | .ge => matchArith env .ge lhs rhs
+        | _ =>
+          match op, staticString? env lhs, staticString? env rhs with
+          | .before, some a, some b => some (a < b, env)
+          | .after, some a, some b => some (a > b, env)
+          | _, _, _ => none
 
 /-- Run one pipeline. Only a single stage is modelled: a multi-stage
 pipeline needs the fork/pipe wiring that `planStageWire` plans but

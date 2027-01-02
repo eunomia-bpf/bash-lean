@@ -33,6 +33,8 @@ jobs:
         run: lake env lean tests/Redirection.lean
       - name: Control-flow evaluator
         run: lake env lean tests/ControlFlow.lean
+      - name: File tests over the OS filesystem
+        run: lake env lean tests/FileTest.lean
       - name: Control-flow differential examples
         run: python3 tests/differential/test_control_flow.py
       - name: bashlean-eval entry point
