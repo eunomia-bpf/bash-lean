@@ -549,6 +549,7 @@ end ArithmeticTests
 -- a complete comma segment before the error commits, the
 -- interrupted segment's top-level assignment does not, but a
 -- complete parenthesized group inside it does.
+#guard evalArithText [("B", "2")] "1\r+ 2" = .err [("B", "2")]
 #guard evalArithText [("B", "2")] "B=5, " = .err [("B", "5")]
 #guard evalArithText [("B", "2")] "(B=5) + " = .err [("B", "5")]
 #guard evalArithText [("B", "2")] "B=5, 1 + " = .err [("B", "5")]

@@ -338,9 +338,10 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "${U:-\"a\"}" == some 127
 -- An operand can give a quoted empty field: Bash has 127 for the first
 -- script and 7 for the second. The model rejects both.
-#guard runSrc "${U:-\"\"} exit 7" == none
-#guard runSrc "${U:+\"\"} exit 7" == none
-#guard runSrc "${U:-${V:-''}} exit 7" == none
+#guard parsedButUnsupported "X=; ${X+\"\"} exit 7"
+#guard parsedButUnsupported "${U:-\"\"} exit 7"
+#guard parsedButUnsupported "${U:+\"\"} exit 7"
+#guard parsedButUnsupported "${U:-${V:-''}} exit 7"
 #guard statusOf "X=old; X=new ${U:-\"\"}; [[ $X == old ]]" == none
 -- The words expand before the prefix assignments.
 #guard statusOf "X=true; X=false $X" == some 0
@@ -587,3 +588,32 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "[[ x = * ]]" == some 0
 -- A brace-free conditional operand still evaluates normally.
 #guard statusOf "[[ p1 = p1 ]]" == some 0
+-- Bash stops at the first arithmetic error: each effect before it stays, and
+-- no later effect occurs.
+#guard statusOf "A=5; (( A++ + )); [[ $A == 6 ]]" == some 0
+#guard statusOf "A=5; (( A++ A )); [[ $A == 6 ]]" == some 0
+#guard statusOf "A=5; (( 3 < A++ * ^ 0 )); [[ $A == 6 ]]" == some 0
+#guard statusOf "A=5; (( A++ 1a )); [[ $A == 6 ]]" == some 0
+#guard statusOf "B=5; (( 3 & & (B=7) )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( 1 <= & (B *= B) )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( 0 && (B=7) * )); [[ $B == 5 ]]" == some 0
+-- A complete assignment stays, also in an open group.
+#guard statusOf "B=5; (( B=3 x )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( 1 + (B=3 x) )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( B=3 + )); [[ $B == 5 ]]" == some 0
+-- An assignment operator after a value fails before the outer assignment.
+#guard statusOf "A=5; C=1; (( C = A++ = 2 )); [[ $A == 6 && $C == 1 ]]" == some 0
+-- Bash reads one token ahead, so an invalid token fails before the assignment.
+#guard statusOf "B=5; (( B=3 08 )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( B=3, 08 )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( B=3 @ )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( B=3, @ )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( B=3 A 08 )); [[ $B == 5 ]]" == some 0
+#guard statusOf "A=5; (( ++A 08 )); [[ $A == 5 ]]" == some 0
+#guard statusOf "A=5; (( ++A * )); [[ $A == 6 ]]" == some 0
+-- The first branch of a conditional runs before Bash reads the second branch.
+#guard statusOf "B=5; (( 1 ? (B=2) : 2 ** -1 )); [[ $B == 2 ]]" == some 0
+#guard statusOf "B=5; (( 0 ? 2 ** -1 : (B=2) )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( 1 ? B=2 : )); [[ $B == 2 ]]" == some 0
+#guard statusOf "B=5; (( 1 ? B=2 )); [[ $B == 2 ]]" == some 0
+
