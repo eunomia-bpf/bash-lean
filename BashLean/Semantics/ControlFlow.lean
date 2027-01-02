@@ -1,7 +1,7 @@
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
-import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithPartial
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Parser.Parser
 

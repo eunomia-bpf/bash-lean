@@ -469,31 +469,4 @@ def constVal? : Arith → Option Int
   | .comma _ r => constVal? r
   | _ => none
 
-/-- `some true` when the expression is constant and negative, `some
-false` when it is constant and non-negative, `none` when its value
-is not constant (`2 ** -X`) or its evaluation would error. -/
-def staticallyNeg? (e : Arith) : Option Bool :=
-  (constVal? e).map fun n => n < 0
-
-
-def staticallyNegExp : Arith → Bool
-  | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
-  | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
-  | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
-  | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
-  | .bitAnd l r | .bitXor l r | .bitOr l r | .land l r | .lor l r
-  | .comma l r => staticallyNegExp l || staticallyNegExp r
-  | .ternary c t e => staticallyNegExp c || staticallyNegExp t || staticallyNegExp e
-  | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
-  | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
-  | .bitXorAssign _ e | .bitOrAssign _ e => staticallyNegExp e
-  | .assignSub _ idx e | .addAssignSub _ idx e | .subAssignSub _ idx e
-  | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
-  | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
-  | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
-    staticallyNegExp e
-  | .subscript _ _ | .preIncSub _ _ | .preDecSub _ _
-  | .postIncSub _ _ | .postDecSub _ _ => false
-  | _ => false
-
 end BashLean.Semantics

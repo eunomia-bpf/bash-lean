@@ -1,4 +1,5 @@
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.ArithPartial
 
 namespace BashLean.Semantics
 
@@ -119,6 +120,8 @@ theorem evalArithText_cr_1_plus_2 :
     evalArithText [] "1\r+ 2" = .err [] := by
   unfold evalArithText
   rw [parseArith_cr_1_plus_2]
+  unfold evalArithTextPartial
+  rw [tokenize_cr_1_plus_2]
 
 theorem parseNumber_five : parseNumber "5" = some 5 := by
   have hsplit : "5".splitOn "#" = ["5"] := by

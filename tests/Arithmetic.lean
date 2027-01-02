@@ -1,4 +1,4 @@
-import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithPartial
 
 /-! Differential checks for verified 64-bit shell arithmetic expansion
 (`$(( ... ))`), against the values Bash 5.2 produces for the same
@@ -482,3 +482,57 @@ end ArithmeticTests
 #guard evalArithText [("B", "2")] "0 && (--B ** -1)" = .err [("B", "2")]
 #guard evalArithText [("B", "9")] "1 || (B=5) ** -1" = .err [("B", "9")]
 #guard evalArithText [("B", "9")] "0 ? (B=5) : 2 ** -1" = .err [("B", "9")]
+
+-- A syntax error keeps the environment reached before the bad
+-- token, as Bash evaluates while it reads: a completed comma
+-- operand, postfix or prefix increment, or nested assignment
+-- stays, while an assignment whose right-hand side never
+-- completed does not commit. A bad number, a division by zero
+-- or a negative exponent reached before the bad token errors
+-- with the environment reached, and a well-formed skipped
+-- branch with a statically negative exponent still errors.
+#guard evalArithText [("B", "2")] "B=5, " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) + " = .err [("B", "5")]
+-- `$A` expands to the empty string before the arithmetic
+-- text is parsed, so the bad text is `B=5, 1 + `.
+#guard evalArithText [("B", "2"), ("A", "")] "B=5, 1 + " = .err [("B", "5"), ("A", "")]
+#guard evalArithText [("B", "2")] "B=5, 08" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5 +" = .err [("B", "2")]
+#guard evalArithText [("B", "2"), ("C", "9")] "B=(C=3) +" = .err [("B", "2"), ("C", "3")]
+#guard evalArithText [("B", "2")] "B++" = .ok 2 [("B", "3")]
+#guard evalArithText [("B", "2")] "B++, " = .err [("B", "3")]
+#guard evalArithText [("B", "2")] "--B +" = .err [("B", "1")]
+#guard evalArithText [("B", "2")] "B=5 08" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 1 + 2 +" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 1 / 0" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 2 ** -1" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 1 ? 2 : " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 1 ? 2" = .err [("B", "5")]
+#guard evalArithText [("B", "9")] "0 && (B=5, 1 +)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "1 || (B=5, 1 +)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (2 ** -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (2 ** (B-1))" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (1 / 0)" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "9")] "0 ? (2 ** -1) : 7" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "1 ? 7 : (2 ** (B-1))" = .err [("B", "9")]
+#guard evalArithText [("B", "2")] "B=5, 1 + (C=3) * " = .err [("B", "5"), ("C", "3")]
+#guard evalArithText [("B", "2")] "B=5, (1 + " = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, x[08]" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, x[1 +]" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B=5, 08+1" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B += 5, " = .err [("B", "7")]
+#guard evalArithText [("B", "2")] "B[0]=5, " = .err [("B", "5")]
+-- Skipped-branch gating checks exponents with every variable
+-- reading as unset, so `B-1` errors regardless of `B`'s
+-- value, while `1-B` and `B` do not; a skipped assignment
+-- never runs, and a nested `**` in an exponent or an
+-- assignment right-hand side is gated too.
+#guard evalArithText [("B", "1")] "0 && (2 ** (B-1))" = .err [("B", "1")]
+#guard evalArithText [("B", "9")] "0 && (2 ** (1-B))" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "-5")] "0 && (2 ** B)" = .ok 0 [("B", "-5")]
+#guard evalArithText [("B", "9")] "0 && (B=5)" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (2 ** (3 ** -1))" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && ((2 ** -1) ** 2)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (x[2 ** -1])" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (B=2 ** -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (2 ** (1/0))" = .ok 0 [("B", "9")]

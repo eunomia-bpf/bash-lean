@@ -1,5 +1,5 @@
 import BashLean.Semantics.StaticWord
-import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithPartial
 import BashLean.OS.Env
 import BashLean.Syntax.Ast
 import BashLean.Parser.AnsiC

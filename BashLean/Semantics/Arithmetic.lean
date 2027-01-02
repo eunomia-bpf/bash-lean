@@ -19,14 +19,56 @@ inductive ArithResult where
   deriving Repr, DecidableEq
 
 mutual
-/-- Gate a branch that evaluation would skip: a statically negative
-`2 ** <constant>` exponent inside it still errors, with the
-environment as it stands, but the branch's other effects never
-run. The gate only descends through the skipped branch's own
-operators and assignment right-hand sides; a subscript index is
-opaque, since the index is checked only when it is evaluated. -/
-def gateNegExp (env : Env) (e : Arith) : ArithResult :=
-  if staticallyNegExp e then .err env else .ok 0 env
+/-- Whether any `**` in the expression has an exponent that
+evaluates to a negative value with every variable reading as
+unset. Bash checks a skipped branch's exponents without
+evaluating the branch, so the exponent's variables read as
+`0`: `2 ** (B-1)` errors in a skipped branch whether `B`
+is `9`, `1`, or unset, while `2 ** (1-B)` and `2 ** B`
+do not. Nested `**` inside an exponent or a base are
+checked the same way, and an assignment right-hand side is
+checked through, but a subscript index is opaque: it is
+evaluated only when the subscript is. An exponent that
+fails to evaluate (division by zero, a recursive variable)
+is not a gate, since Bash reports no exponent error for
+it. -/
+def negExpInEnv : Nat → Arith → Bool
+  | fuel + 1, .pow l r =>
+      (match evalArith fuel [] r with | .ok v _ => v < 0 | .err _ => false)
+        || negExpInEnv fuel l || negExpInEnv fuel r
+  | fuel + 1, .neg e | fuel + 1, .pos e | fuel + 1, .not e | fuel + 1, .bitNot e =>
+      negExpInEnv fuel e
+  | fuel + 1, .add l r | fuel + 1, .sub l r | fuel + 1, .mul l r | fuel + 1, .div l r
+  | fuel + 1, .mod l r | fuel + 1, .shl l r | fuel + 1, .shr l r | fuel + 1, .lt l r
+  | fuel + 1, .le l r | fuel + 1, .gt l r | fuel + 1, .ge l r | fuel + 1, .eq l r
+  | fuel + 1, .ne l r | fuel + 1, .bitAnd l r | fuel + 1, .bitXor l r
+  | fuel + 1, .bitOr l r | fuel + 1, .land l r | fuel + 1, .lor l r =>
+      negExpInEnv fuel l || negExpInEnv fuel r
+  | fuel + 1, .comma l r => negExpInEnv fuel l || negExpInEnv fuel r
+  | fuel + 1, .ternary c t e =>
+      negExpInEnv fuel c || negExpInEnv fuel t || negExpInEnv fuel e
+  | fuel + 1, .assign _ e | fuel + 1, .addAssign _ e | fuel + 1, .subAssign _ e
+  | fuel + 1, .mulAssign _ e | fuel + 1, .divAssign _ e | fuel + 1, .modAssign _ e
+  | fuel + 1, .shlAssign _ e | fuel + 1, .shrAssign _ e | fuel + 1, .bitAndAssign _ e
+  | fuel + 1, .bitXorAssign _ e | fuel + 1, .bitOrAssign _ e =>
+      negExpInEnv fuel e
+  | fuel + 1, .assignSub _ _ e | fuel + 1, .addAssignSub _ _ e | fuel + 1, .subAssignSub _ _ e
+  | fuel + 1, .mulAssignSub _ _ e | fuel + 1, .divAssignSub _ _ e
+  | fuel + 1, .modAssignSub _ _ e | fuel + 1, .shlAssignSub _ _ e
+  | fuel + 1, .shrAssignSub _ _ e | fuel + 1, .bitAndAssignSub _ _ e
+  | fuel + 1, .bitXorAssignSub _ _ e | fuel + 1, .bitOrAssignSub _ _ e =>
+      negExpInEnv fuel e
+  | _, _ => false
+
+/-- Gate a branch that evaluation would skip: a `**` exponent
+inside it that evaluates to a negative value with every
+variable reading as unset still errors, with the environment
+as it stands, but the branch's other effects never run. The
+gate only descends through the skipped branch's own operators
+and assignment right-hand sides; a subscript index is opaque,
+since the index is checked only when it is evaluated. -/
+def gateNegExp (fuel : Nat) (env : Env) (e : Arith) : ArithResult :=
+  if negExpInEnv fuel e then .err env else .ok 0 env
 
 /-- The scalar element of `name` at an already-evaluated index, in
 the environment produced by evaluating the index: index `0` reads
@@ -191,7 +233,7 @@ def evalArith : Nat → Env → Arith → ArithResult
     match evalArith fuel env l with
     | .ok a env2 =>
       if a = 0 then
-        match gateNegExp env2 r with
+        match gateNegExp fuel env2 r with
         | .err e => .err e
         | .ok _ _ => .ok 0 env2
       else
@@ -203,7 +245,7 @@ def evalArith : Nat → Env → Arith → ArithResult
     match evalArith fuel env l with
     | .ok a env2 =>
       if a ≠ 0 then
-        match gateNegExp env2 r with
+        match gateNegExp fuel env2 r with
         | .err e => .err e
         | .ok _ _ => .ok 1 env2
       else
@@ -483,11 +525,11 @@ def evalArith : Nat → Env → Arith → ArithResult
     match evalArith fuel env cond with
     | .ok c env2 =>
       if c ≠ 0 then
-        match gateNegExp env2 elseE with
+        match gateNegExp fuel env2 elseE with
         | .err e => .err e
         | .ok _ _ => evalArith fuel env2 thenE
       else
-        match gateNegExp env2 thenE with
+        match gateNegExp fuel env2 thenE with
         | .err e => .err e
         | .ok _ _ => evalArith fuel env2 elseE
     | .err e2 => .err e2
@@ -524,27 +566,6 @@ def defaultFuel : Nat := 1000
 /-- Evaluate a parsed arithmetic expression with `defaultFuel`. -/
 def evalArithDefault (env : Env) (e : Arith) : ArithResult :=
   evalArith defaultFuel env e
-
-/-- Parse and evaluate an arithmetic expansion body in one step.
-Unparseable source is `err` with the input environment; other
-failures carry the environment reached at the failure. -/
-def evalArithText (env : Env) (src : String) : ArithResult :=
-  match parseArith src with
-  | some e => evalArithDefault env e
-  | none => .err env
-
-/-- The success case of `evalArithText` as a pair, or `none` on
-any failure. The stateful entry points use `evalArithText` itself
-when the reached environment matters after an error. -/
-def evalArithTextOk (env : Env) (src : String) : Option (Int × Env) :=
-  match evalArithText env src with
-  | .ok v env2 => some (v, env2)
-  | .err _ => none
-
-/-- The result of an expansion as decimal text, with the updated
-environment. This is what `$(( ... ))` splices into the word. -/
-def evalArithTextString (env : Env) (src : String) : Option (String × Env) :=
-  (evalArithTextOk env src).map fun (v, env2) => (toString v, env2)
 
 theorem evalArith_lit (fuel : Nat) (env : Env) (n : Int) :
     evalArith fuel env (.lit n) = .ok (wrap64 n) env := by simp [evalArith]
@@ -599,19 +620,19 @@ theorem evalArith_land_nonzero {fuel : Nat} {env env2 env3 : Env} {l r : Arith} 
   simp [h0]
 
 theorem evalArith_land_zero {fuel : Nat} {env env2 : Env} {l r : Arith}
-    (hl : evalArith fuel env l = .ok 0 env2) (hr : staticallyNegExp r = false) :
+    (hl : evalArith fuel env l = .ok 0 env2) (hr : negExpInEnv fuel r = false) :
     evalArith (fuel + 1) env (.land l r) = .ok 0 env2 := by
   simp [evalArith, hl, gateNegExp, hr]
 
 /-- A skipped `&&` right operand is never evaluated, so a failing
 index or exponent inside it cannot error. -/
 theorem evalArith_land_zero_err {fuel : Nat} {env env2 : Env} {l r : Arith}
-    (hl : evalArith fuel env l = .ok 0 env2) (hr : staticallyNegExp r = false) :
+    (hl : evalArith fuel env l = .ok 0 env2) (hr : negExpInEnv fuel r = false) :
     evalArith (fuel + 1) env (.land l r) = .ok 0 env2 := by
   simp [evalArith, hl, gateNegExp, hr]
 
 theorem evalArith_lor_nonzero {fuel : Nat} {env env2 : Env} {l r : Arith} {a : Int}
-    (hl : evalArith fuel env l = .ok a env2) (h0 : a ≠ 0) (hr : staticallyNegExp r = false) :
+    (hl : evalArith fuel env l = .ok a env2) (h0 : a ≠ 0) (hr : negExpInEnv fuel r = false) :
     evalArith (fuel + 1) env (.lor l r) = .ok 1 env2 := by
   simp [evalArith, hl, h0, gateNegExp, hr]
 
