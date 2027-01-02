@@ -7,12 +7,12 @@ open BashLean.Semantics BashLean.Parser BashLean.OS BashLean.PosixFS
 
 /-- Run a source string with enough fuel; `none` when it parses or
 evaluates outside the modelled fragment. -/
-def runSrc (src : String) : Option (UInt8 × ShellState) :=
+def runSrc (src : String) : Option FlowResult :=
   match parseScript {} src.toByteArray with
   | .parsed script _ => evalScript 64 ({}, []) script
   | .failed _ => none
 
-def statusOf (src : String) : Option UInt8 := (runSrc src).map Prod.fst
+def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowStatus p.1)
 
 #guard statusOf "true" == some 0
 #guard statusOf "false" == some 1
@@ -83,7 +83,7 @@ def parsedButUnsupported (src : String) : Bool :=
 -- The first body changes X. Retesting uses the original subject and
 -- keeps the assignments. The last result controls both connectors.
 #guard (runSrc "X=x; case $X in x) X=y; false ;;& y) X=wrong ;; esac && X=bad || X+=z").map
-  (fun p => (p.1, Env.lookup p.2.2 "X")) == some (0, some "yz")
+  (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "yz")
 
 #guard statusOf "case x in x) true ;; esac" == some 0
 #guard statusOf "case x in y) true ;; esac" == some 0
@@ -145,11 +145,40 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "while true; do false; break; done" == none
 #guard runSrc "return 3" == none
 
+-- `exit` ends the enclosing shell: following commands do not run,
+-- chains and conditions stop, `!` passes it through unnegated, and
+-- a subshell converts it back to an ordinary status.
+#guard (runSrc "exit 3; true").map Prod.fst == some (.exit 3)
+#guard statusOf "exit 3; true" == some 3
+#guard statusOf "exit 3; X=2" == some 3
+#guard (runSrc "X=1; exit 3; X=2").map (fun p => p.2.2) == some [("X", "1")]
+#guard statusOf "true && exit 3 && true" == some 3
+#guard statusOf "exit 3 && true" == some 3
+#guard statusOf "false || exit 3 || true" == some 3
+#guard statusOf "exit 3 || true" == some 3
+#guard statusOf "! exit 3" == some 3
+#guard (runSrc "! exit 3").map Prod.fst == some (.exit 3)
+#guard statusOf "{ exit 3; }; true" == some 3
+#guard statusOf "if exit 3; then true; fi" == some 3
+#guard statusOf "if true; then exit 3; fi; true" == some 3
+#guard statusOf "if false; then true; elif exit 3; then true; fi" == some 3
+#guard statusOf "(exit 3)" == some 3
+#guard (runSrc "(exit 3)").map Prod.fst == some (.normal 3)
+#guard statusOf "(exit 3); true" == some 0
+#guard statusOf "(exit 3) && false" == some 3
+#guard statusOf "case x in x) exit 3 ;; esac; true" == some 3
+#guard statusOf "case x in x) (exit 3) ;; esac; true" == some 0
+#guard statusOf "case x in x) exit 3 ;& y) true ;; esac" == some 3
+#guard statusOf "while true; do exit 3; done; true" == some 3
+#guard statusOf "for i in a b; do exit 3; done; true" == some 3
+#guard statusOf "for (( i = 0; i < 3; i++ )); do exit 3; done; true" == some 3
+#guard statusOf "(( 1 )); exit 2" == some 2
+
 -- Assignments persist; prefix assignments do not.
 #guard (runSrc "X=1").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "X=1; X=2").map (fun p => p.2.2) == some [("X", "2")]
-#guard (runSrc "X=new echo $X").map Prod.fst == some 127
-#guard (runSrc "X=new echo").map Prod.fst == some 127
+#guard (runSrc "X=new echo $X").map (fun p => flowStatus p.1) == some 127
+#guard (runSrc "X=new echo").map (fun p => flowStatus p.1) == some 127
 #guard (runSrc "X=new echo $X").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
