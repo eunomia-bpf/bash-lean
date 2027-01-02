@@ -201,6 +201,10 @@ def scanName : List Char → List Char → Option (List Tok)
   | acc, [] => some [.name (String.ofList acc)]
   | acc, c :: d :: e :: f :: tail =>
     if isAlnumC c then scanName (acc ++ [c]) (d :: e :: f :: tail)
+    else if c == '[' && d == ']' then
+      (tokenizeChars (e :: f :: tail)).map fun ts => .name (String.ofList acc) :: .op "[]" :: ts
+    else if c == '[' then
+      (tokenizeChars (d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: .op "[" :: ts
     else if (c == '+' && d == '+') || (c == '-' && d == '-') then
       -- The first pair is the postfix. A further run of signs is
       -- lexed as single signs when a number follows it
@@ -233,6 +237,10 @@ def scanName : List Char → List Char → Option (List Tok)
     else (tokenizeChars (c :: d :: e :: f :: tail)).map fun ts => .name (String.ofList acc) :: ts
   | acc, c :: d :: e :: tail =>
     if isAlnumC c then scanName (acc ++ [c]) (d :: e :: tail)
+    else if c == '[' && d == ']' then
+      (tokenizeChars (e :: tail)).map fun ts => .name (String.ofList acc) :: .op "[]" :: ts
+    else if c == '[' then
+      (tokenizeChars (d :: e :: tail)).map fun ts => .name (String.ofList acc) :: .op "[" :: ts
     else if (c == '+' && d == '+') || (c == '-' && d == '-') then
       (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
     else if ((c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
@@ -243,6 +251,10 @@ def scanName : List Char → List Char → Option (List Tok)
     else (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
   | acc, c :: d :: tail =>
     if isAlnumC c then scanName (acc ++ [c]) (d :: tail)
+    else if c == '[' && d == ']' then
+      (tokenizeChars tail).map fun ts => .name (String.ofList acc) :: .op "[]" :: ts
+    else if c == '[' then
+      (tokenizeChars (d :: tail)).map fun ts => .name (String.ofList acc) :: .op "[" :: ts
     else if (c == '+' && d == '+') || (c == '-' && d == '-') then
       -- A pair directly before a number splits into two signs:
       -- `x++ ++1` is `x++ + +1`, and so is `x++ ++ 1` (spaces do
@@ -259,9 +271,11 @@ def scanName : List Char → List Char → Option (List Tok)
     else (tokenizeChars (c :: d :: tail)).map fun ts => .name (String.ofList acc) :: ts
   | acc, [c] =>
     if isAlnumC c then some [.name (String.ofList (acc ++ [c]))]
+    else if c == '[' then some [.name (String.ofList acc), .op "["]
     else if c == '+' || c == '-' then
       (tokenizeSigns [c]).map fun ts => .name (String.ofList acc) :: ts
     else (tokenizeChars [c]).map fun ts => .name (String.ofList acc) :: ts
+
 
 end
 
@@ -336,396 +350,6 @@ def eatOp (st : PState) (op : String) : Option PState :=
   | some (.op o) => if o = op then some (advance st) else none
   | _ => none
 
-mutual
-/-- Parse a parenthesized expression, a number, or a name (with a
-possible postfix `++`/`--`). -/
-def parsePrimary : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match peek st with
-    | some (.num text) =>
-      match parseNumber text with
-      | some n => some (.lit n, advance st)
-      | none => none
-    | some (.name n) =>
-      match peekAt st 1 with
-      | some (.op "++") => some (.postInc n, advance (advance st))
-      | some (.op "--") => some (.postDec n, advance (advance st))
-      | _ => some (.var n, advance st)
-    | some (.op "(") =>
-      match parseComma fuel (advance st) with
-      | some (e, st2) =>
-        match eatOp st2 ")" with
-        | some st3 => some (e, st3)
-        | none => none
-      | none => none
-    | _ => none
-
-/-- Parse a unary expression: prefix `+`, `-`, `!`, `~`, and prefix
-`++`/`--` on a name. `++`/`--` on anything else is a double
-unary `+`/`-`, as in Bash. -/
-def parseUnary : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match peek st with
-    | some (.op "+") =>
-      match parseUnary fuel (advance st) with
-      | some (e, st2) => some (.pos e, st2)
-      | none => none
-    | some (.op "-") =>
-      match parseUnary fuel (advance st) with
-      | some (e, st2) => some (.neg e, st2)
-      | none => none
-    | some (.op "!") =>
-      match parseUnary fuel (advance st) with
-      | some (e, st2) => some (.not e, st2)
-      | none => none
-    | some (.op "~") =>
-      match parseUnary fuel (advance st) with
-      | some (e, st2) => some (.bitNot e, st2)
-      | none => none
-    | some (.op "++") =>
-        match parseUnary fuel (advance st) with
-        | some (e, st2) => some (.pos e, st2)
-        | none => none
-    | some (.op "--") =>
-        match parseUnary fuel (advance st) with
-        | some (e, st2) => some (.neg (.neg e), st2)
-        | none => none
-    | _ => parsePrimary fuel st
-
-/-- Parse an exponentiation: right-associative `**` over unary. -/
-def parsePow : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseUnary fuel st with
-    | none => none
-    | some (base, st2) =>
-      match eatOp st2 "**" with
-      | some st3 =>
-        match parsePow fuel st3 with
-        | some (exp, st4) => some (.pow base exp, st4)
-        | none => none
-      | none => some (base, st2)
-
-def parseMul : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parsePow fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "*" || o = "/" || o = "%" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "*" => some Arith.mul
-            | "/" => some Arith.div
-            | "%" => some Arith.mod
-            | _ => none
-          match mk with
-          | some mk => match parsePow fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseAdd : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseMul fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "+" || o = "-" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "+" => some Arith.add
-            | "-" => some Arith.sub
-            | _ => none
-          match mk with
-          | some mk => match parseMul fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else if o = "++" || o = "--" then
-          -- A `++`/`--` directly after an operand is not an operator:
-          -- Bash splits it into two signs (`x++ ++ 1` is `x++ + +1`),
-          -- so a `++` token here is a lexing artifact, not a postfix.
-          none
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseShift : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseAdd fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "<<" || o = ">>" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "<<" => some Arith.shl
-            | ">>" => some Arith.shr
-            | _ => none
-          match mk with
-          | some mk => match parseAdd fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseRel : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseShift fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "<" || o = "<=" || o = ">" || o = ">=" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "<" => some Arith.lt
-            | "<=" => some Arith.le
-            | ">" => some Arith.gt
-            | ">=" => some Arith.ge
-            | _ => none
-          match mk with
-          | some mk => match parseShift fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseEq : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseRel fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "==" || o = "!=" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "==" => some Arith.eq
-            | "!=" => some Arith.ne
-            | _ => none
-          match mk with
-          | some mk => match parseRel fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseBitAnd : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseEq fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "&" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "&" => some Arith.bitAnd
-            | _ => none
-          match mk with
-          | some mk => match parseEq fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseBitXor : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseBitAnd fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "^" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "^" => some Arith.bitXor
-            | _ => none
-          match mk with
-          | some mk => match parseBitAnd fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseBitOr : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseBitXor fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "|" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "|" => some Arith.bitOr
-            | _ => none
-          match mk with
-          | some mk => match parseBitXor fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseLand : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseBitOr fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "&&" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "&&" => some Arith.land
-            | _ => none
-          match mk with
-          | some mk => match parseBitOr fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseLor : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseLand fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match peek st with
-      | some (.op o) =>
-        if o = "||" then
-          let mk : Option (Arith → Arith → Arith) := match o with
-            | "||" => some Arith.lor
-            | _ => none
-          match mk with
-          | some mk => match parseLand fuel (advance st) with
-              | some (rhs, st2) => go fuel (mk lhs rhs) st2
-              | none => none
-          | none => some (lhs, st)
-        else some (lhs, st)
-      | _ => some (lhs, st)
-
-def parseAssign : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match peek st, peekAt st 1 with
-    | some (.name n), some (.op op) =>
-      let mk : String → Option (String → Arith → Arith) := fun op => match op with
-        | "=" => some Arith.assign
-        | "+=" => some Arith.addAssign
-        | "-=" => some Arith.subAssign
-        | "*=" => some Arith.mulAssign
-        | "/=" => some Arith.divAssign
-        | "%=" => some Arith.modAssign
-        | "<<=" => some Arith.shlAssign
-        | ">>=" => some Arith.shrAssign
-        | "&=" => some Arith.bitAndAssign
-        | "^=" => some Arith.bitXorAssign
-        | "|=" => some Arith.bitOrAssign
-        | _ => none
-      match mk op with
-      | some f =>
-        match parseAssign fuel (advance (advance st)) with
-        | some (rhs, st2) => some (f n rhs, st2)
-        | none => none
-      | none => parseTernary fuel st
-    | _, _ => parseTernary fuel st
-
-/-- Ternary `cond ? then : else`, right-associative. -/
-def parseTernary : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseLor fuel st with
-    | none => none
-    | some (cond, st2) =>
-      match eatOp st2 "?" with
-      | none => some (cond, st2)
-      | some st3 =>
-        match parseComma fuel st3 with
-        | none => none
-        | some (thenE, st4) =>
-          match eatOp st4 ":" with
-          | none => none
-          | some st5 =>
-            match parseTernary fuel st5 with
-            | some (elseE, st6) => some (.ternary cond thenE elseE, st6)
-            | none => none
-
-/-- Comma operator: lowest precedence, left-associative. -/
-def parseComma : Nat → PState → Option (Arith × PState)
-  | 0, _ => none
-  | fuel + 1, st =>
-    match parseAssign fuel st with
-    | none => none
-    | some (lhs, st2) => go fuel lhs st2
-where
-  go : Nat → Arith → PState → Option (Arith × PState)
-    | 0, _, _ => none
-    | fuel + 1, lhs, st =>
-      match eatOp st "," with
-      | none => some (lhs, st)
-      | some st2 =>
-        match parseAssign fuel st2 with
-        | some (rhs, st3) => go fuel (.comma lhs rhs) st3
-        | none => none
-
-end
 
 /-- The value of an expression that is a literal under a chain of
 unary `+`, `-`, `!` and `~` (`-1`, `-+1`, `~0`), or `none` when
@@ -777,18 +401,5 @@ def staticallyNegExp : Arith → Bool
   | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
   | .postIncSub _ idx | .postDecSub _ idx => staticallyNegExp idx
   | _ => false
-
-/-- Parse a whole arithmetic expression string. Empty input is `0`,
-as in Bash. Trailing tokens are rejected. A statically negative
-exponent (`2 ** -1`) is rejected even inside a branch `&&`, `||`
-or `?:` never evaluates, as Bash reports it at parse time. -/
-def parseArith (src : String) : Option Arith :=
-  match tokenizeChars src.toList with
-  | none => none
-  | some [] => some (.lit 0)
-  | some toks =>
-    match parseComma (32 * toks.length + 32) { toks := toks, pos := 0 } with
-    | some (e, st) => if st.pos = toks.length && !staticallyNegExp e then some e else none
-    | none => none
 
 end BashLean.Semantics

@@ -1,4 +1,4 @@
-import BashLean.Semantics.ArithParser
+import BashLean.Semantics.ArithParse
 import BashLean.OS.Env
 
 namespace BashLean.Semantics
