@@ -434,6 +434,46 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "x[0]=9" = some (.assignSub "x" (.lit 0) (.lit 9))
 #guard parseArith "x[0]+=2" = some (.addAssignSub "x" (.lit 0) (.lit 2))
 
+-- The parse-time fold reads names as `0` and folds divisions by
+-- zero to their dividend, so exponents that are negative only
+-- under that reading still error in a skipped branch, while an
+-- exponent that folds non-negative does not. Effects inside the
+-- skipped branch never run.
+#guard value "0 && 2 ** (B - 1)" = none
+#guard value "1 || 2 ** (B - 1)" = none
+#guard value "0 && 2 ** (x - 2)" = none
+#guard value "0 && 2 ** (-x)" = some 0
+#guard value "0 && 2 ** (1 / 0 - 1)" = some 0
+#guard value "0 && 2 ** (1 / 0)" = some 0
+#guard value "0 && 2 ** (1 / 0 - 2)" = none
+#guard value "0 && 2 ** (5 / 0 - 6)" = none
+#guard value "0 && 2 ** (1 % 0 - 1)" = none
+#guard value "0 && 2 ** (1 % 0)" = some 0
+#guard value "0 && 2 ** (x / 0 - 1)" = none
+#guard value "0 && 2 ** (x = -1)" = none
+#guard value "0 && 2 ** (x -= 1)" = none
+#guard value "0 && 2 ** (x = 1)" = some 0
+#guard value "0 && 2 ** (--x)" = none
+#guard value "0 && 2 ** (++x)" = some 0
+#guard value "0 && 2 ** (B[0] = -1)" = none
+#guard value "0 && 2 ** (B[0-1])" = some 0
+#guard value "0 && 2 ** (B[-1])" = some 0
+#guard evalArithText [("B", "9")] "0 && 2 ** (B - 1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (x = -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (B[0] - 1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "2 ** (B - 1)" = .ok 256 [("B", "9")]
+#guard evalArithText [("B", "3")] "2 ** (B - 1)" = .ok 4 [("B", "3")]
+#guard evalArithText [("B", "3")] "0 && 2 ** (B - 1)" = .err [("B", "3")]
+#guard evalArithText [("B", "9")] "0 && (x = 2 ** -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (x = 2 ** (1 - 2))" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (0 ? -1 : 2)" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (1 ? -1 : 2)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (1, -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (1, 2)" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (2 ** -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && (1, 2 ** -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (B[2 ** -1])" = .ok 0 [("B", "9")]
+
 end ArithmeticTests
 
 -- Arithmetic errors keep the environment reached at the failure:
@@ -463,3 +503,4 @@ end ArithmeticTests
 #guard evalArithText [("B", "9")] "0 && 2 ** (B[0-1])" = .ok 0 [("B", "9")]
 #guard evalArithTextOk [("B", "9")] "B=2, 1 / 0" = none
 #guard evalArithTextOk [("B", "9")] "0 && B[2 ** -1]" = some (0, [("B", "9")])
+
