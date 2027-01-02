@@ -186,7 +186,7 @@ and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
@@ -197,9 +197,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, h5, h6, hm]
+  simp [h1, h2, h3, h4, h5, h6, h7, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -208,17 +208,17 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
   have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return" := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
-  simp [h1, h2, h3, h4, h5, h6, hb]
+  simp [h1, h2, h3, h4, h5, h6, h7, hb]
 
 /-! ## `let` and `return` builtins -/
 
@@ -579,5 +579,75 @@ theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : S
     (he : evalArithText env src = .err env') :
     evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
   simp only [evalArithCommand, hs, he]
+
+/-! ## The `echo` builtin -/
+
+/-- `echo` with no arguments prints just the newline. -/
+theorem echoBytes_nil :
+    echoBytes {} [] = [10] := by
+  decide
+
+/-- `echo` with no arguments and `-n` prints nothing. -/
+theorem echoBytes_nil_noNewline :
+    echoBytes { noNewline := true } [] = [] := by
+  decide
+
+/-- `echo` joins its arguments with single spaces and adds a
+newline, when escapes are off. -/
+theorem echoBytes_join :
+    echoBytes {} ["a", "b c", ""] = [97, 32, 98, 32, 99, 32, 10] := by
+  decide
+
+/-- Under `-e`, `echo` expands the escape sequences Bash 5.2
+accepts, including octal and hexadecimal forms. -/
+theorem echoBytes_escapes :
+    echoBytes { escapes := true } [r"a\tb\n\x41\0"] =
+      [97, 9, 98, 10, 65, 0, 10] := by
+  decide
+
+/-- Under `-e`, `\c` stops all output, including later
+arguments and the newline. -/
+theorem echoBytes_stop :
+    echoBytes { escapes := true } [r"a\cb", "rest"] = [97] := by
+  decide
+
+/-- Without `-e`, backslashes are literal. -/
+theorem echoBytes_literal :
+    echoBytes {} [r"a\tb"] = [97, 92, 116, 98, 10] := by
+  decide
+
+/-- A leading cluster of `n`, `e` and `E` is an option, and
+the last of `e`/`E` wins. -/
+theorem parseEchoArgs_last_e_E :
+    parseEchoArgs {} ["-e", "-E", "a"] = ({ noNewline := false, escapes := false }, ["a"]) := by
+  decide
+
+theorem parseEchoArgs_cluster :
+    parseEchoArgs {} ["-ne", "a"] = ({ noNewline := true, escapes := true }, ["a"]) := by
+  decide
+
+/-- A non-option argument ends option parsing, and `--`
+ends it too and is consumed. -/
+theorem parseEchoArgs_first_nonopt :
+    parseEchoArgs {} ["x", "-n"] = ({ noNewline := false, escapes := false }, ["x", "-n"]) := by
+  decide
+
+theorem parseEchoArgs_dashdash :
+    parseEchoArgs {} ["--", "-n"] = ({ noNewline := false, escapes := false }, ["-n"]) := by
+  decide
+
+/-- `runEcho` writes the rendered bytes through `writeAll`:
+success reports `0`, a failed write reports `1`. -/
+theorem runEcho_ok {w w' : World} {args : List String}
+    (h : writeAll w 1 (echoBytes (parseEchoArgs {} args).1 (parseEchoArgs {} args).2) =
+      (.ok (), w')) :
+    runEcho w args = some (0, w') := by
+  simp [runEcho, h]
+
+theorem runEcho_error {w w' : World} {args : List String} {e : Errno}
+    (h : writeAll w 1 (echoBytes (parseEchoArgs {} args).1 (parseEchoArgs {} args).2) =
+      (.error e, w')) :
+    runEcho w args = some (1, w') := by
+  simp [runEcho, h]
 
 end BashLean.Semantics
