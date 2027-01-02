@@ -623,17 +623,21 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     | some (v, env') => some (.normal (if v == 0 then 1 else 0), (w, env'))
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
-is expanded; file tests, regexes and `-R` / `-o` options reject. -/
+is expanded; file tests, regexes and `-R` / `-o` options reject.
+Arithmetic side effects in numeric comparisons persist in the
+returned state, as in Bash. -/
 def evalConditional (fuel : Nat) (state : ShellState) (prev : UInt8)
     (expr : Conditional Word) : Option FlowResult :=
   match evalConditionalBool fuel state.2 expr with
   | none => none
-  | some b => some (.normal (if b then 0 else 1), state)
+  | some (b, env') => some (.normal (if b then 0 else 1), (state.1, env'))
 
-/-- The boolean value of a conditional expression, or `none` when a
-sub-form is outside the static fragment. -/
+/-- The boolean value of a conditional expression together with the
+environment after evaluating it, or `none` when a sub-form is
+outside the static fragment. Only numeric comparisons can change
+the environment; other forms return it unchanged. -/
 def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
-    Option Bool :=
+    Option (Bool × Env) :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
@@ -641,34 +645,40 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
     | .word w =>
       match staticString? env w with
       | none => none
-      | some s => some (s != "")
+      | some s => some (s != "", env)
     | .negate arg =>
       match evalConditionalBool fuel env arg with
       | none => none
-      | some b => some (!b)
+      | some (b, env') => some (!b, env')
     | .group arg => evalConditionalBool fuel env arg
     | .connect .andThen lhs rhs =>
       match evalConditionalBool fuel env lhs with
       | none => none
-      | some false => some false
-      | some true => evalConditionalBool fuel env rhs
+      | some (false, env') => some (false, env')
+      | some (true, env') => evalConditionalBool fuel env' rhs
     | .connect .orElse lhs rhs =>
       match evalConditionalBool fuel env lhs with
       | none => none
-      | some true => some true
-      | some false => evalConditionalBool fuel env rhs
+      | some (true, env') => some (true, env')
+      | some (false, env') => evalConditionalBool fuel env' rhs
     | .unary op w =>
       match op, staticString? env w with
-      | .emptyString, some s => some (s == "")
-      | .nonemptyString, some s => some (s != "")
-      | .variableSet, some n => some ((Env.lookup env n).isSome)
+      | .emptyString, some s => some (s == "", env)
+      | .nonemptyString, some s => some (s != "", env)
+      | .variableSet, some n => some ((Env.lookup env n).isSome, env)
       | _, _ => none
-    | .binary .matchSingle lhs rhs => matchPattern env lhs rhs
-    | .binary .matchDouble lhs rhs => matchPattern env lhs rhs
+    | .binary .matchSingle lhs rhs =>
+      match matchPattern env lhs rhs with
+      | none => none
+      | some b => some (b, env)
+    | .binary .matchDouble lhs rhs =>
+      match matchPattern env lhs rhs with
+      | none => none
+      | some b => some (b, env)
     | .binary .noMatch lhs rhs =>
       match matchPattern env lhs rhs with
       | none => none
-      | some b => some (!b)
+      | some b => some (!b, env)
     | .binary op lhs rhs =>
       match op with
       | .eq => matchArith env .eq lhs rhs
@@ -679,8 +689,8 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
       | .ge => matchArith env .ge lhs rhs
       | _ =>
         match op, staticString? env lhs, staticString? env rhs with
-        | .before, some a, some b => some (a < b)
-        | .after, some a, some b => some (a > b)
+        | .before, some a, some b => some (a < b, env)
+        | .after, some a, some b => some (a > b, env)
         | _, _, _ => none
 
 /-- Run one pipeline. Only a single stage is modelled: a multi-stage
