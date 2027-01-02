@@ -43,3 +43,17 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "break" == none
 #guard evalStatus "X=1" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+-- Separate bracket expressions match two characters, combined
+-- ones match one. Bash 5.2: `a7` matches the separated form,
+-- `a` and `7` match the combined form.
+#guard evalStatus "[[ a == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard evalStatus "[[ 7 == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard evalStatus "[[ a7 == [[:alpha:]][[:digit:]] ]]" == some 0
+#guard evalStatus "[[ a == [[:alpha:][:digit:]] ]]" == some 0
+#guard evalStatus "[[ 7 == [[:alpha:][:digit:]] ]]" == some 0
+#guard evalStatus "[[ a7 == [[:alpha:][:digit:]] ]]" == some 1
+#guard evalStatus "[[ a == '[[:alpha:]][[:digit:]]' ]]" == some 1
+#guard evalStatus "case a7 in [[:alpha:]][[:digit:]]) true ;; *) false ;; esac" == some 0
+#guard evalStatus "case a in [[:alpha:]][[:digit:]]) true ;; *) false ;; esac" == some 1
+#guard evalStatus "case a in [[:alpha:][:digit:]]) true ;; *) false ;; esac" == some 0
+#guard evalStatus "case a7 in [[:alpha:][:digit:]]) true ;; *) false ;; esac" == some 1
