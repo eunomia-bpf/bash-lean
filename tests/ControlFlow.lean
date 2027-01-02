@@ -91,6 +91,17 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "for i in a b; do false; done" == some 1
 #guard (runSrc "for i in a b; do X=$i; done").map (fun p => Env.lookup p.2.2 "X") ==
   some (some "b")
+-- A quoted `${!prefix@}` in a `for` list yields one iteration per
+-- matching name, or zero iterations when nothing matches.
+#guard statusOf "for n in \"${!ZZ_@}\"; do exit 7; done" == some 0
+#guard statusOf "ZZ_A=1; ZZ_B=2; for n in \"${!ZZ_@}\"; do exit 7; done" == some 7
+#guard statusOf "ZZ_A=1; ZZ_B=2; for n in \"x${!ZZ_@}y\"; do exit 7; done" == some 7
+-- A quoted `${!prefix*}` always yields exactly one field.
+#guard statusOf "for n in \"${!ZZ_*}\"; do exit 7; done" == some 7
+#guard statusOf "IFS=:; ZZ_A=1; ZZ_B=2; for n in \"${!ZZ_*}\"; do exit 7; done" == some 7
+-- The same field boundaries reach command arguments.
+#guard statusOf "exit \"${!ZZ_@}\"" == some 0
+#guard statusOf "ZZ_A=1; exit \"${!ZZ_@}\"" == some 2
 #guard statusOf "{ true; }" == some 0
 #guard statusOf "{ false; }" == some 1
 #guard statusOf "(false)" == some 1

@@ -2,6 +2,7 @@ import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.EmptyPattern
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Fields
 
 /-! # Assignments and words of a simple command -/
 
@@ -70,20 +71,43 @@ def operandMayQuote (w : Word) : Bool :=
     | .parameter (.braced _ _ (.defaulting _ _ operand)) => !emptyCasePartsOk operand
     | _ => false
 
+/-- Does a word contain a quoted `${!prefix@}`? Such a word can
+produce several fields, or none, so its field boundaries come
+from `staticFields?` rather than from a single rendered string. -/
+def wordHasQuotedAt : Word → Bool
+  | ⟨_, parts⟩ => parts.any fun p => match p with
+      | .doubleQuoted inner | .localized inner =>
+          inner.any fun q => match q with
+            | .parameter (.names _ .at) => true
+            | _ => false
+      | _ => false
+
+/-- A word with no double-quoted or localized part has no quoted
+`${!prefix@}`. -/
+theorem wordHasQuotedAt_literal {b : ByteArray} :
+    wordHasQuotedAt ⟨⟨0, 0⟩, [.literal b]⟩ = false := rfl
+
 /-- Expand argument words, in order. An unquoted empty expansion yields no
 field; a quoted word always yields one field, possibly empty. If an empty
-expansion can be quoted in an operand, the number of fields is not known. -/
+expansion can be quoted in an operand, the number of fields is not known.
+A word with a quoted `${!prefix@}` yields one field per match, or no
+field when nothing matches, through `staticFields?`. -/
 def expandArgs (env : Env) : List Word → Option (List String)
   | [] => some []
   | w :: ws =>
-    match staticString? env w with
-    | none => none
-    | some s =>
-      match expandArgs env ws with
+    if wordHasQuotedAt w then
+      match staticFields? env w, expandArgs env ws with
+      | some fs, some rest => some (fs ++ rest)
+      | _, _ => none
+    else
+      match staticString? env w with
       | none => none
-      | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then
-            if operandMayQuote w then none else some rest
-          else some (s :: rest)
+      | some s =>
+        match expandArgs env ws with
+        | none => none
+        | some rest =>
+            if s.isEmpty && !wordHasQuotedPart w then
+              if operandMayQuote w then none else some rest
+            else some (s :: rest)
 
 end BashLean.Semantics
