@@ -490,6 +490,5 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
     evalListChains (fuel + 1) state prev ((chain, sep) :: rest) final =
       some (.exit st, state) := by
   simp only [evalListChains, h, flowIsExit, flowStatus, ite_true]
-  cases sep <;> simp_all
 
 end BashLean.Semantics
