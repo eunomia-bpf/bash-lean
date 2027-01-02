@@ -693,3 +693,47 @@ class WordExpansionTransforms(unittest.TestCase):
         self.assertEqual(bash_transform("é", "Q", locale="C"),
                          "$'\\303\\251'")
         self.assertEqual(bash_transform("é", "Q", locale="C.UTF-8"), "'é'")
+
+# (value of V, word, expected character count). The Lean side is the
+# ``staticLength?`` ``#guard`` suite in tests/Redirection.lean. Counts are
+# characters, not bytes: a multibyte UTF-8 character counts once, which is
+# why the table is pinned to a UTF-8 locale (in the C locale Bash counts
+# bytes). ``None`` means V is unset; an unset variable counts as 0.
+LENGTH_CASES = [
+    (None, "héllo", 5),
+    ("", "héllo", 5),
+    ("héllo", "${V}", 5),
+    ("héllo", "$V", 5),
+    ("😀😀", "$V", 2),
+    ("aé!", "a'b'$V", 5),
+    ("hello", "${V:-héllo}", 5),
+    ("x", "${V:-héllo}", 1),
+    (None, "${V:-héllo}", 5),
+    (None, "$V", 0),
+]
+
+
+def bash_length(value, word, locale="C.UTF-8"):
+    # Bash has no ${#word} form, so the character count of a word's
+    # expansion is measured by assigning it and taking ${#W}.
+    prefix = "unset V\n" if value is None else f"V={value!r}\n"
+    env = {k: v for k, v in os.environ.items() if k != "V"}
+    env["LC_ALL"] = locale
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + "W=" + word + '\nprintf \'%s\' "${#W}"\n'],
+        capture_output=True, text=True, check=True, env=env)
+    return int(proc.stdout)
+
+
+class WordExpansionStaticLength(unittest.TestCase):
+    def test_lengths_match_lean_guards(self):
+        for value, word, expected in LENGTH_CASES:
+            with self.subTest(value=value, word=word):
+                self.assertEqual(bash_length(value, word), expected)
+
+    def test_count_is_characters_not_bytes(self):
+        # In the C locale Bash counts bytes, so the UTF-8-pinned table
+        # above does not transfer; Lean counts characters unconditionally.
+        self.assertEqual(bash_length("héllo", "$V", locale="C"), 6)
+        self.assertEqual(bash_length("héllo", "$V", locale="C.UTF-8"), 5)
