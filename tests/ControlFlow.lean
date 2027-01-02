@@ -283,6 +283,38 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "echo a || false" == none
 #guard statusOf "X=new echo $X" == none
 #guard unmodelledBuiltins.all fun name => statusOf name == none
+-- `cd` and `pwd` ride the OS cwd: `cd` moves the process, `pwd`
+-- names the directory it now sits in. The default world has only
+-- the root directory, so only `/` is reachable.
+#guard statusOf "cd /" == some 0
+#guard statusOf "cd ." == some 0
+#guard statusOf "cd .." == some 0
+#guard statusOf "cd /nope" == some 1
+#guard statusOf "cd /nope; cd /" == some 0
+#guard statusOf "cd" == none
+#guard statusOf "cd -" == none
+#guard statusOf "cd / /" == none
+#guard statusOf "cd ~" == none
+#guard statusOf "cd -L /" == none
+#guard statusOf "cd -P /" == none
+-- Prefix assignments reach `cd` and restore afterwards, while a
+-- failed `cd` keeps the previous cwd.
+#guard statusOf "X=1 cd /; [[ $X == 1 ]]" == some 1
+#guard statusOf "cd /nope; cd ." == some 0
+-- The default world opens no descriptors, so a bare `pwd` has no
+-- descriptor 1 to write to and fails closed; a redirection gives
+-- it one, and captures the name of the directory it sits in.
+#guard statusOf "pwd" == none
+#guard statusOf "cd /; pwd" == none
+#guard statusOf "pwd -x" == some 2
+#guard statusOf "pwd extra" == some 2
+#guard statusOf "pwd > out" == some 0
+#guard statusOf "cd /; pwd > out; true" == some 0
+#guard statusOf "cd /; pwd > out; cd /nope" == some 1
+#guard (runSrc "cd /").map (fun p => p.2.1.fs.procs.get p.2.1.pid) ==
+  some (some ⟨0, 0, 0x0012, 0, [], []⟩)
+#guard (runSrc "pwd > out").map (fun p => (p.2.1.fs.inodes.get 1).map Inode.data) ==
+  some (some (.file [47, 10]))
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments

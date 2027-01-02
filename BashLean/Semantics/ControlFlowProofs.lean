@@ -186,7 +186,7 @@ and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "cd" ∧ name ≠ "pwd")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
@@ -197,9 +197,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, h5, h6, hm]
+  simp [h1, h2, h3, h4, h5, h6, h7, h8, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -208,17 +208,57 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
   have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return" := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "cd" ∧ name ≠ "pwd" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
-  simp [h1, h2, h3, h4, h5, h6, hb]
+  simp [h1, h2, h3, h4, h5, h6, h7, h8, hb]
+
+/-! ## `cd` and `pwd` builtins -/
+
+/-- The root directory names itself `"/"`. -/
+theorem cwdName_root (fs : FSState) (h : fs.inodes.get 0 =
+    some ⟨.dir, 0x01ED, 0, 0, .dir (some 0) [], ⟨1, 0⟩, ⟨1, 0⟩, ⟨1, 0⟩, []⟩) :
+    cwdName fs 0 = some "/" := by
+  cases hL : fs.inodes with
+  | nil =>
+    rw [hL] at h
+    exact absurd h (by decide)
+  | cons _ xs => simp [cwdName, cwdPath, hL]
+
+/-- A failed `chdir` reports `1` and leaves the world unchanged. -/
+theorem runCd_error {w : World} {path : String} (hp : path.startsWith "~" = false)
+    (hn : path ≠ "-") (h : w.syscall (.chdir path) = (.error .ENOENT, w)) :
+    runCd w [path] = some (1, w) := by
+  simp [runCd, hp, hn, h]
+
+/-- A successful `chdir` reports `0` and keeps the world it produced. -/
+theorem runCd_ok {w w' : World} {path : String} (hp : path.startsWith "~" = false)
+    (hn : path ≠ "-") (h : w.syscall (.chdir path) = (.ok .okUnit, w')) :
+    runCd w [path] = some (0, w') := by
+  simp [runCd, hp, hn, h]
+
+/-- `cd` with no argument rejects, as `OLDPWD` is not tracked. -/
+theorem runCd_nil (w : World) : runCd w [] = none := rfl
+
+/-- `cd` with two arguments rejects. -/
+theorem runCd_two (w : World) (a b : String) : runCd w [a, b] = none := rfl
+
+/-- `cd -` rejects, as `OLDPWD` is not tracked. -/
+theorem runCd_dash (w : World) : runCd w ["-"] = none := by simp [runCd]
+
+/-- A leading `~` rejects, as the home directory is not tracked. -/
+theorem runCd_tilde (w : World) : runCd w ["~/x"] = none := by simp [runCd]
+
+/-- `pwd` with an argument reports `2` and leaves the world unchanged. -/
+theorem runPwd_args (w : World) (a : String) :
+    runPwd w [a] = some (2, w) := rfl
 
 /-! ## `let` and `return` builtins -/
 
