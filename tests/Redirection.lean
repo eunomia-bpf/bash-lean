@@ -279,6 +279,23 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "\\q\\xZZ\\u")] (trWord .escaped) == some "\\q\\xZZ\\u".toUTF8.toList
 #guard staticWord? [("V", "abc\\")] (trWord .escaped) == some "abc\\".toUTF8.toList
 #guard staticWord? [("V", "a\\0b")] (trWord .escaped) == some "a".toUTF8.toList
+-- @E: an escape producing a NUL byte ends the decoded value and discards
+-- the suffix; a nonzero low byte keeps decoding. A `\c` control whose
+-- byte is 0 (`\c@`, `\c `), `\400` (256), `\u0000` and `\U00000000`
+-- truncate; `\401` is 1, `\377` and `\777` are 255, `\c?` is 127.
+#guard staticWord? [("V", "a\\c@b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\c b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\c?b")] (trWord .escaped) == some "a\x7fb".toUTF8.toList
+#guard staticWord? [("V", "a\\cAb")] (trWord .escaped) == some "a\x01b".toUTF8.toList
+#guard staticWord? [("V", "a\\400b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\401b")] (trWord .escaped) == some "a\x01b".toUTF8.toList
+#guard staticWord? [("V", "a\\377b")] (trWord .escaped) == some [97, 255, 98]
+#guard staticWord? [("V", "a\\777b")] (trWord .escaped) == some [97, 255, 98]
+#guard staticWord? [("V", "a\\u0000b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\U00000000b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\u0001b")] (trWord .escaped) == some "a\x01b".toUTF8.toList
+#guard staticWord? [("V", "a\\x00b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "a\\000b")] (trWord .escaped) == some "a".toUTF8.toList
 #guard staticWord? [("V", "\\x0")] (trWord .escaped) == some []
 #guard staticWord? [("V", "\\1011")] (trWord .escaped) == some "A1".toUTF8.toList
 #guard staticWord? [("V", "\\x4")] (trWord .escaped) == some "\x04".toUTF8.toList

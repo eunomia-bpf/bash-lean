@@ -692,6 +692,45 @@ theorem decodeEscapes_literal_and_nul :
   · have h1 : digitValueOf.go 8 3 [48, 98] 0 = 0 := by decide
     simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
 
+/-- A `\c` control whose byte is `0` (`\c@`, `\c `) ends the decoded
+value, discarding the suffix; a nonzero control keeps decoding. -/
+theorem decodeEscapes_control_zero :
+    decodeEscapes [97, 92, 99, 64, 98] = [97] ∧
+    decodeEscapes [97, 92, 99, 32, 98] = [97] ∧
+    decodeEscapes [97, 92, 99, 63, 98] = [97, 127, 98] ∧
+    decodeEscapes [97, 92, 99, 65, 98] = [97, 1, 98] := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [decodeEscapes, escapeByteE] <;> decide
+
+/-- An octal escape whose low byte is `0` (`\400` is `256`) ends the
+decoded value, discarding the suffix, while a value whose low byte
+is nonzero keeps that byte (`\401` is `1`, `\777` is `255`) and a
+value in `1..255` decodes normally. -/
+theorem decodeEscapes_octal_wrap_zero :
+    decodeEscapes [97, 92, 52, 48, 48, 98] = [97] ∧
+    decodeEscapes [97, 92, 52, 48, 48] = [97] ∧
+    decodeEscapes [97, 92, 52, 48, 49, 98] = [97, 1, 98] ∧
+    decodeEscapes [97, 92, 51, 55, 55, 98] = [97, 255, 98] ∧
+    decodeEscapes [97, 92, 55, 55, 55, 98] = [97, 255, 98] := by
+  have h400 : digitValueOf.go 8 3 [52, 48, 48, 98] 0 = 256 := by decide
+  have h400' : digitValueOf.go 8 3 [52, 48, 48] 0 = 256 := by decide
+  have h401 : digitValueOf.go 8 3 [52, 48, 49, 98] 0 = 257 := by decide
+  have h377 : digitValueOf.go 8 3 [51, 55, 55, 98] 0 = 255 := by decide
+  have h777 : digitValueOf.go 8 3 [55, 55, 55, 98] 0 = 511 := by decide
+  simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue,
+    h400, h400', h401, h377, h777]
+
+/-- A `\u`/`\U` escape whose code point is `0` ends the decoded
+value, discarding the suffix; a nonzero code point keeps decoding. -/
+theorem decodeEscapes_unicode_zero :
+    decodeEscapes [97, 92, 117, 48, 48, 48, 48, 98] = [97] ∧
+    decodeEscapes [97, 92, 85, 48, 48, 48, 48, 48, 48, 48, 48, 98] = [97] ∧
+    decodeEscapes [97, 92, 117, 48, 48, 48, 49, 98] = [97, 1, 98] := by
+  have h1 : digitValueOf.go 16 4 [48, 48, 48, 48, 98] 0 = 0 := by decide
+  have h2 : digitValueOf.go 16 8 [48, 48, 48, 48, 48, 48, 48, 48, 98] 0 = 0 := by decide
+  have h3 : digitValueOf.go 16 4 [48, 48, 48, 49, 98] 0 = 1 := by decide
+  simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, utf8OfCode,
+    h1, h2, h3]
+
 /-- A variable whose text parses as a literal evaluates to that
 literal, wrapped to 64 bits, without changing the environment. -/
 theorem evalArith_var_lit {fuel : Nat} {env : Env} {name text : String} {k : Int}
