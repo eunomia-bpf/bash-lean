@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.CwdBuiltins
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -46,19 +47,16 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
-  and `World.execve` against the same filesystem, so PATH search,
-  search permissions and CLOEXEC handling are the OS model's, and a
-  failed lookup reports `127` with the world unchanged. Immediate
-  redirections are applied with `runRedirs` before the command runs,
-  and their descriptor changes are restored with
-  `restoreShellWorld` once the command has run, keeping the
-  filesystem effects of the opens: Bash applies redirections to a
-  copy of the descriptor table for a simple command, but a created
-  or truncated file stays created or truncated.
+  `false`, `:` and `exit` are modelled directly, `cd` changes the
+  process cwd through the OS `chdir` syscall and `pwd` writes it to
+  descriptor `1`, `let` evaluates its arguments as arithmetic
+  expressions and `return` reports `2` outside a function (this layer
+  defines no functions), and the other builtins
+  (`unmodelledBuiltins`) are rejected. Other names go through
+  `World.pathLookup` and `World.execve`; a failed lookup reports
+  `127` with the world unchanged. Immediate redirections are applied
+  with `runRedirs` before the command runs, and their descriptor
+  changes are restored with `restoreShellWorld` once it has run.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
   changes do not leak back, while filesystem effects it makes stay
@@ -101,10 +99,9 @@ evaluators return `Option (ExitFlow × ShellState)`. `ExitFlow` is
 `normal` for an ordinary completion and `exit` when `exit` ended the
 enclosing shell; every sequencing form propagates `exit` without
 running further commands, and only a subshell converts it back to
-`normal`. The theorems below pin the sequencing laws that follow from
-that shape: the empty list is the identity, a chain after a skipped
-connector does not run, and the status of a chain is the status of
-its last executed pipeline.
+`normal`. The theorems below pin the sequencing laws: the empty list
+is the identity, a chain after a skipped connector does not run,
+and the status of a chain is the status of its last executed pipeline.
 -/
 
 namespace BashLean.Semantics
@@ -240,6 +237,14 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             match exitStatus prev args with
             | some st => some (.exit st, (restoreShellWorld w wSetup, env))
             | none => none
+          | "cd" =>
+            match runCd wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreCwdWorld w wAfter, env))
+            | none => none
+          | "pwd" =>
+            match runPwd wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
           | "let" =>
             -- `let` runs in the prefix-assignment environment and
             -- its mutations persist, but the prefix names go back
@@ -252,8 +257,7 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- enclosing function to return from. Bash 5.2 still
             -- validates the arguments first: too many arguments
             -- report `1`, and a single argument that is not a plain
-            -- integer (or no argument) reports `2`; the shell
-            -- continues in every case.
+            -- integer (or no argument) reports `2`.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
           | _ =>
