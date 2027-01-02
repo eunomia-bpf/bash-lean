@@ -469,15 +469,85 @@ def constVal? : Arith → Option Int
   | .comma _ r => constVal? r
   | _ => none
 
-/-- `some true` when the expression is constant and negative, `some
-false` when it is constant and non-negative, `none` when its value
-is not constant (`2 ** -X`) or its evaluation would error. -/
-def staticallyNeg? (e : Arith) : Option Bool :=
-  (constVal? e).map fun n => n < 0
+/-- The value of an expression as Bash evaluates a skipped `&&`,
+`||` or `?:` branch: every variable reads as `0`, no assignment
+or increment commits, `&&` and `||` still fold only the selected
+side, `?:` folds only the selected arm, a division by zero
+yields its dividend and a remainder by zero yields `0`. A
+nested `**` with a negative folded exponent, or a subexpression
+that does not fold, makes the whole expression `none`.
+Assignments fold to their right-hand side's value with the
+left-hand side read as `0`, and `++`/`--` fold to `0`/`-1`.
+Every step mirrors `evalArith`'s wrapping and truncation. -/
+def foldZero? : Arith → Option Int
+  | .lit n => some (wrap64 n)
+  | .var _ => some 0
+  | .neg e => foldZero? e |>.map fun v => wrap64 (-v)
+  | .pos e => foldZero? e
+  | .not e => foldZero? e |>.map fun v => if v = 0 then 1 else 0
+  | .bitNot e => foldZero? e |>.map bitNot
+  | .add l r => foldZero? l >>= fun a => (foldZero? r).map fun b => wrap64 (a + b)
+  | .sub l r => foldZero? l >>= fun a => (foldZero? r).map fun b => wrap64 (a - b)
+  | .mul l r => foldZero? l >>= fun a => (foldZero? r).map fun b => wrap64 (a * b)
+  | .div l r =>
+      foldZero? l >>= fun a => (foldZero? r).map fun b => wrap64 (if b = 0 then a else tdiv a b)
+  | .mod l r =>
+      foldZero? l >>= fun a => (foldZero? r).map fun b => wrap64 (if b = 0 then 0 else tmod a b)
+  | .pow l r => foldZero? l >>= fun a => foldZero? r >>= fun b => powOpt a b
+  | .shl l r => foldZero? l >>= fun a => (foldZero? r).map fun b => shl a b
+  | .shr l r => foldZero? l >>= fun a => (foldZero? r).map fun b => shr a b
+  | .lt l r => foldZero? l >>= fun a => (foldZero? r).map fun b => if a < b then 1 else 0
+  | .le l r => foldZero? l >>= fun a => (foldZero? r).map fun b => if a ≤ b then 1 else 0
+  | .gt l r => foldZero? l >>= fun a => (foldZero? r).map fun b => if a > b then 1 else 0
+  | .ge l r => foldZero? l >>= fun a => (foldZero? r).map fun b => if a ≥ b then 1 else 0
+  | .eq l r => foldZero? l >>= fun a => (foldZero? r).map fun b => if a = b then 1 else 0
+  | .ne l r => foldZero? l >>= fun a => (foldZero? r).map fun b => if a ≠ b then 1 else 0
+  | .bitAnd l r => foldZero? l >>= fun a => (foldZero? r).map fun b => bitAnd a b
+  | .bitXor l r => foldZero? l >>= fun a => (foldZero? r).map fun b => bitXor a b
+  | .bitOr l r => foldZero? l >>= fun a => (foldZero? r).map fun b => bitOr a b
+  | .land l r =>
+      foldZero? l >>= fun a =>
+        if a = 0 then some 0 else (foldZero? r).map fun b => if b ≠ 0 then 1 else 0
+  | .lor l r =>
+      foldZero? l >>= fun a =>
+        if a ≠ 0 then some 1 else (foldZero? r).map fun b => if b ≠ 0 then 1 else 0
+  | .preInc _ => some 1
+  | .preDec _ => some (-1)
+  | .postInc _ | .postDec _ => some 0
+  | .subscript _ _ => some 0
+  | .preIncSub _ _ => some 1
+  | .preDecSub _ _ => some (-1)
+  | .postIncSub _ _ | .postDecSub _ _ => some 0
+  | .assign _ e | .assignSub _ _ e => foldZero? e |>.map wrap64
+  | .addAssign _ e | .addAssignSub _ _ e => (foldZero? e).map fun b => wrap64 (0 + b)
+  | .subAssign _ e | .subAssignSub _ _ e => (foldZero? e).map fun b => wrap64 (0 - b)
+  | .mulAssign _ e | .mulAssignSub _ _ e => (foldZero? e).map fun b => wrap64 (0 * b)
+  | .divAssign _ e | .divAssignSub _ _ e => (foldZero? e).map fun b => if b = 0 then 0 else wrap64 (tdiv 0 b)
+  | .modAssign _ e | .modAssignSub _ _ e => (foldZero? e).map fun b => if b = 0 then 0 else wrap64 (tmod 0 b)
+  | .shlAssign _ e | .shlAssignSub _ _ e => (foldZero? e).map fun b => shl 0 b
+  | .shrAssign _ e | .shrAssignSub _ _ e => (foldZero? e).map fun b => shr 0 b
+  | .bitAndAssign _ e | .bitAndAssignSub _ _ e => (foldZero? e).map fun b => bitAnd 0 b
+  | .bitXorAssign _ e | .bitXorAssignSub _ _ e => (foldZero? e).map fun b => bitXor 0 b
+  | .bitOrAssign _ e | .bitOrAssignSub _ _ e => (foldZero? e).map fun b => bitOr 0 b
+  | .ternary c t e =>
+      foldZero? c >>= fun v => if v ≠ 0 then foldZero? t else foldZero? e
+  | .comma _ r => foldZero? r
+
+/-- `some true` when the expression folds under the skipped-branch
+rule to a negative value, `some false` when it folds to a
+non-negative value, `none` when it does not fold. -/
+def foldZeroNeg? (e : Arith) : Option Bool :=
+  (foldZero? e).map fun n => n < 0
 
 
+/-- Whether a skipped `&&`, `||` or `?:` branch still errors
+because it contains a `**` whose exponent folds, under the
+skipped-branch rule, to a negative value. The check descends
+through every operator and assignment right-hand side of the
+skipped branch; a subscript index is opaque, since it is
+checked only when evaluated. -/
 def staticallyNegExp : Arith → Bool
-  | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
+  | .pow l r => staticallyNegExp l || staticallyNegExp r || (foldZeroNeg? r = some true)
   | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
   | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
   | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
@@ -487,11 +557,10 @@ def staticallyNegExp : Arith → Bool
   | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
   | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
   | .bitXorAssign _ e | .bitOrAssign _ e => staticallyNegExp e
-  | .assignSub _ idx e | .addAssignSub _ idx e | .subAssignSub _ idx e
-  | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
-  | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
-  | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
-    staticallyNegExp e
+  | .assignSub _ _ e | .addAssignSub _ _ e | .subAssignSub _ _ e
+  | .mulAssignSub _ _ e | .divAssignSub _ _ e | .modAssignSub _ _ e
+  | .shlAssignSub _ _ e | .shrAssignSub _ _ e | .bitAndAssignSub _ _ e
+  | .bitXorAssignSub _ _ e | .bitOrAssignSub _ _ e => staticallyNegExp e
   | .subscript _ _ | .preIncSub _ _ | .preDecSub _ _
   | .postIncSub _ _ | .postDecSub _ _ => false
   | _ => false
