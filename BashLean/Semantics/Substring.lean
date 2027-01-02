@@ -50,30 +50,41 @@ def isBoundWs (c : Char) : Bool :=
 def trimBoundWs (s : String) : String :=
   String.ofList ((s.toList.dropWhile isBoundWs).reverse.dropWhile isBoundWs |>.reverse)
 
+/-- Read a signed integer constant from a character list: leading
+bound whitespace, then any number of unary signs — each separated by
+bound whitespace — applied to an integer constant read by
+`parseNumber` (decimal, leading-zero octal, `0x`/`0X` hex, or
+`base#digits`), then trailing bound whitespace. Signs are unary
+operators in Bash arithmetic, so `--1` is `1`, `+-1` is `-1` and
+`- -2` is `2`; each negation wraps into signed 64 bits, as in
+`$((...))`. A lone sign with no constant, a digit too large for its
+base, a base outside `2..64`, a `base#` with no digits, whitespace
+between digits, or any other shape (operators, names, quotes,
+backslashes) is not a statically determined bound. -/
+def signedBound? : List Char → Option Int
+  | [] => none
+  | c :: rest =>
+    if c == '-' then (signedBound? rest).map fun v => wrap64 (-v)
+    else if c == '+' then signedBound? rest
+    else if isBoundWs c then signedBound? rest
+    else
+      let trimmed := trimBoundWs (String.ofList (c :: rest))
+      if trimmed.isEmpty then none else parseNumber trimmed
+
 /-- Whether a bound's expanded bytes are a statically determined integer
-constant: after trimming bound whitespace (space, tab, newline), an
-optional sign, then bound whitespace again, then an integer constant
-read by `parseNumber` — decimal, leading-zero octal, `0x`/`0X` hex,
-or `base#digits` — and trailing bound whitespace, wrapped into signed
-64 bits, as in arithmetic expansion. Empty or all-whitespace bounds
-are zero, matching Bash's arithmetic reading of a blank offset. A
-digit too large for its base, a base outside `2..64`, a `base#` with
-no digits, whitespace between digits, or any other shape (operators,
-names, quotes, backslashes) is dynamic. -/
+constant: a signed integer constant as in `signedBound?` — bound
+whitespace (space, tab, newline), any number of unary signs, an
+integer constant read by `parseNumber` — decimal, leading-zero octal,
+`0x`/`0X` hex, or `base#digits` — and trailing bound whitespace,
+wrapped into signed 64 bits, as in arithmetic expansion. Empty or
+all-whitespace bounds are zero, matching Bash's arithmetic reading of
+a blank offset. -/
 def intBound? (bs : List UInt8) : Option Int :=
   match String.fromUTF8? bs.toByteArray with
   | none => none
   | some src =>
-    let trimmed := trimBoundWs src
-    if trimmed.isEmpty then some 0
-    else
-      let (neg, rest) :=
-        if trimmed.startsWith "-" then (true, String.ofList (trimmed.toList.drop 1))
-        else if trimmed.startsWith "+" then (false, String.ofList (trimmed.toList.drop 1))
-        else (false, trimmed)
-      let digits := trimBoundWs rest
-      if digits.isEmpty then none
-      else (parseNumber digits).map fun v => if neg then wrap64 (-v) else v
+    if (src.toList.dropWhile isBoundWs).isEmpty then some 0
+    else signedBound? src.toList
 
 /-- Take `n` characters from the front of a string, by character list. -/
 def takeChars (n : Nat) (s : String) : String := String.ofList (s.toList.take n)
@@ -160,27 +171,155 @@ theorem intBound?_empty : intBound? [] = some 0 := by
   rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
   simp [trimBoundWs]
 
-/-- An unsigned bound is the `parseNumber` constant, unwrapped only by
-the grammar itself: `intBound?` delegates to the arithmetic-constant
+/-- An unsigned bound whose first character is not bound whitespace
+or a sign is the `parseNumber` constant, unwrapped only by the
+grammar itself: `intBound?` delegates to the arithmetic-constant
 reader, so hex, `base#digits`, octal and wrapping all agree with
 `$((...))` literals. -/
-theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
+theorem intBound?_of_head {bs : List UInt8} {src digits : String} {c : Char} {rest : List Char}
     (hdec : String.fromUTF8? bs.toByteArray = some src)
-    (ht : trimBoundWs src = digits) (htrim : trimBoundWs digits = digits)
-    (hne : digits ≠ "")
-    (hsign : !digits.startsWith "-" && !digits.startsWith "+") :
+    (hsrc : src.toList = c :: rest)
+    (hc : isBoundWs c = false) (hcNeg : c ≠ '-') (hcPos : c ≠ '+')
+    (ht : trimBoundWs (String.ofList (c :: rest)) = digits)
+    (htrim : trimBoundWs digits = digits) (hne : digits ≠ "") :
     intBound? bs = parseNumber digits := by
-  simp only [intBound?, hdec, ht]
-  have h1 : digits.startsWith "-" = false := by
-    have h := hsign
-    simp only [Bool.and_eq_true] at h
-    cases hb : digits.startsWith "-" <;> simp_all
-  have h2 : digits.startsWith "+" = false := by
-    have h := hsign
-    simp only [Bool.and_eq_true] at h
-    cases hb : digits.startsWith "+" <;> simp_all
-  rw [h1, h2]
-  simp [htrim, hne]
+  simp only [intBound?, hdec]
+  have hne' : ¬ (src.toList.dropWhile isBoundWs).isEmpty := by
+    rw [hsrc]; simp [List.dropWhile, hc]
+  rw [if_neg hne', hsrc]
+  have h1 : (c == '-') = false := by simp [hcNeg]
+  have h2 : (c == '+') = false := by simp [hcPos]
+  have hne2 : digits.isEmpty = false := by
+    cases h : digits.isEmpty with
+    | false => rfl
+    | true => exact absurd (String.isEmpty_iff.mp h) hne
+  show (if (c == '-') = true then (signedBound? rest).map fun v => wrap64 (-v)
+    else if (c == '+') = true then signedBound? rest
+    else if isBoundWs c = true then signedBound? rest
+    else if (trimBoundWs (String.ofList (c :: rest))).isEmpty = true then none
+    else parseNumber (trimBoundWs (String.ofList (c :: rest)))) = parseNumber digits
+  rw [h1, h2, hc, ht, hne2]
+  simp only [Bool.false_eq_true, if_false]
+
+/-- `parseNumber "1"`: the single-digit decimal constant behind the
+sign-folding facts below. Proved by unfolding, as `parseNumber`'s
+string-level match does not reduce by computation. -/
+theorem parseNumber_one_bound : parseNumber "1" = some 1 := by
+  have hsplit : "1".splitOn "#" = ["1"] := by
+    show "1".splitOnAux "#" 0 0 0 [] = ["1"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "1" 0 = false from rfl]
+    rw [show (String.Pos.Raw.get "1" 0 == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "1".splitOnAux "#" 0 (String.Pos.Raw.next "1" (String.Pos.Raw.unoffsetBy 0 0)) 0 [] = ["1"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "1" (String.Pos.Raw.next "1" (String.Pos.Raw.unoffsetBy 0 0)) = true from rfl]
+    show [String.Pos.Raw.extract "1" 0 (String.Pos.Raw.next "1" (String.Pos.Raw.unoffsetBy 0 0))].reverse = ["1"]
+    rw [show String.Pos.Raw.extract "1" 0 (String.Pos.Raw.next "1" (String.Pos.Raw.unoffsetBy 0 0)) = "1" from rfl]
+    rfl
+  have h1 : ("1".startsWith "0x" || "1".startsWith "0X") = false := by simp
+  have h2 : ("1".length ≥ 2 && "1".startsWith "0") = false := by simp
+  have hlist : "1".toList = ['1'] := rfl
+  have hd : digitValue 10 '1' = some 1 := by unfold digitValue; decide
+  have hl : digitValueList 10 0 ['1'] = some 1 := by
+    show (match digitValue 10 '1' with
+      | some d => if d < 10 then digitValueList 10 (0 * 10 + d) [] else none
+      | none => none) = some 1
+    rw [hd]
+    show (if (1 : Int) < 10 then digitValueList 10 (0 * 10 + 1) [] else none) = some 1
+    rw [show (0 : Int) * 10 + 1 = 1 from rfl]
+    show (if (1 : Int) < 10 then some 1 else none) = some 1
+    decide
+  unfold parseNumber
+  rw [hsplit]
+  show (if "1".startsWith "0x" || "1".startsWith "0X" then
+        let ds := "1".drop 2
+        if ds.isEmpty then some 0 else (digitValueList 16 0 ds.toString.toList).map wrap64
+      else if "1".length ≥ 2 && "1".startsWith "0" then
+        (digitValueList 8 0 "1".toList).map wrap64
+      else (digitValueList 10 0 "1".toList).map wrap64) = some 1
+  rw [h1, h2, hlist, hl]
+  show some (wrap64 1) = some 1
+  rw [wrap64_of_range (by decide) (by decide)]
+
+/-- `parseNumber "2"`, as above. -/
+theorem parseNumber_two_bound : parseNumber "2" = some 2 := by
+  have hsplit : "2".splitOn "#" = ["2"] := by
+    show "2".splitOnAux "#" 0 0 0 [] = ["2"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "2" 0 = false from rfl]
+    rw [show (String.Pos.Raw.get "2" 0 == String.Pos.Raw.get "#" 0) = false from rfl]
+    show "2".splitOnAux "#" 0 (String.Pos.Raw.next "2" (String.Pos.Raw.unoffsetBy 0 0)) 0 [] = ["2"]
+    unfold String.splitOnAux
+    rw [show String.Pos.Raw.atEnd "2" (String.Pos.Raw.next "2" (String.Pos.Raw.unoffsetBy 0 0)) = true from rfl]
+    show [String.Pos.Raw.extract "2" 0 (String.Pos.Raw.next "2" (String.Pos.Raw.unoffsetBy 0 0))].reverse = ["2"]
+    rw [show String.Pos.Raw.extract "2" 0 (String.Pos.Raw.next "2" (String.Pos.Raw.unoffsetBy 0 0)) = "2" from rfl]
+    rfl
+  have h1 : ("2".startsWith "0x" || "2".startsWith "0X") = false := by simp
+  have h2 : ("2".length ≥ 2 && "2".startsWith "0") = false := by simp
+  have hlist : "2".toList = ['2'] := rfl
+  have hd : digitValue 10 '2' = some 2 := by unfold digitValue; decide
+  have hl : digitValueList 10 0 ['2'] = some 2 := by
+    show (match digitValue 10 '2' with
+      | some d => if d < 10 then digitValueList 10 (0 * 10 + d) [] else none
+      | none => none) = some 2
+    rw [hd]
+    show (if (2 : Int) < 10 then digitValueList 10 (0 * 10 + 2) [] else none) = some 2
+    rw [show (0 : Int) * 10 + 2 = 2 from rfl]
+    show (if (2 : Int) < 10 then some 2 else none) = some 2
+    decide
+  unfold parseNumber
+  rw [hsplit]
+  show (if "2".startsWith "0x" || "2".startsWith "0X" then
+        let ds := "2".drop 2
+        if ds.isEmpty then some 0 else (digitValueList 16 0 ds.toString.toList).map wrap64
+      else if "2".length ≥ 2 && "2".startsWith "0" then
+        (digitValueList 8 0 "2".toList).map wrap64
+      else (digitValueList 10 0 "2".toList).map wrap64) = some 2
+  rw [h1, h2, hlist, hl]
+  show some (wrap64 2) = some 2
+  rw [wrap64_of_range (by decide) (by decide)]
+
+/-- Repeated unary signs fold over the constant, with whitespace
+between signs allowed: `--1` and `- -1` are `1`, `+-1` and `-+1`
+are `-1`, and `++1` is `1`. -/
+theorem signedBound?_signs :
+    signedBound? "---1".toList = some (-1) ∧
+    signedBound? "--1".toList = some 1 ∧
+    signedBound? "- -1".toList = some 1 ∧
+    signedBound? "+-1".toList = some (-1) ∧
+    signedBound? "-+1".toList = some (-1) ∧
+    signedBound? "++1".toList = some 1 ∧
+    signedBound? " - 2 ".toList = some (-2) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simp [signedBound?, trimBoundWs, isBoundWs, parseNumber_one_bound]
+    rw [wrap64_of_range (by decide) (by decide)]
+    rw [wrap64_of_range (by decide) (by decide)]
+    rw [wrap64_of_range (by decide) (by decide)]
+    decide
+  · simp [signedBound?, trimBoundWs, isBoundWs, parseNumber_one_bound]
+    rw [wrap64_of_range (by decide) (by decide)]
+    rw [wrap64_of_range (by decide) (by decide)]
+    decide
+  · simp [signedBound?, trimBoundWs, isBoundWs, parseNumber_one_bound]
+    rw [wrap64_of_range (by decide) (by decide)]
+    rw [wrap64_of_range (by decide) (by decide)]
+    decide
+  · simp [signedBound?, trimBoundWs, isBoundWs, parseNumber_one_bound]
+    rw [wrap64_of_range (by decide) (by decide)]
+  · simp [signedBound?, trimBoundWs, isBoundWs, parseNumber_one_bound]
+    rw [wrap64_of_range (by decide) (by decide)]
+  · simp [signedBound?, trimBoundWs, isBoundWs, parseNumber_one_bound]
+  · simp [signedBound?, trimBoundWs, isBoundWs, parseNumber_two_bound]
+    rw [wrap64_of_range (by decide) (by decide)]
+
+/-- A lone sign, or a sign followed only by whitespace, has no
+constant and rejects. -/
+theorem signedBound?_lone_sign :
+    signedBound? "-".toList = none ∧ signedBound? "+".toList = none ∧
+    signedBound? "- ".toList = none ∧ signedBound? " -".toList = none := by
+  exact ⟨by simp [signedBound?], by simp [signedBound?],
+    by simp [signedBound?, isBoundWs],
+    by simp [signedBound?, isBoundWs]⟩
 
 /-- Bound whitespace is exactly space, tab and newline: `trimBoundWs`
 strips those from both ends and leaves a carriage return, vertical
