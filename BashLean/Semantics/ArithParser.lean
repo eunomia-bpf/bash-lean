@@ -475,19 +475,51 @@ is not constant (`2 ** -X`) or its evaluation would error. -/
 def staticallyNeg? (e : Arith) : Option Bool :=
   (constVal? e).map fun n => n < 0
 
-/-- `true` when the expression contains a `**` whose exponent is
-constant and negative (`2 ** -1`, `2 ** -+1`, `2 ** (1 - 2)`, even
-inside a branch `&&`, `||` or `?:` never evaluates). Bash reports
-these at parse time, before any short-circuiting. A named exponent
-is not flagged: its value is only known when evaluated. -/
-def staticallyNegExp : Arith → Bool
-  | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
-  | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
+/-- `true` when the expression contains any `**` with a constant
+negative exponent, at any depth: used only for positions Bash
+rejects before evaluation, where the exponent is never reached. -/
+def containsNegExp : Arith → Bool
+  | .neg e | .pos e | .not e | .bitNot e => containsNegExp e
+  | .pow l r => containsNegExp l || containsNegExp r || (staticallyNeg? r = some true)
   | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
   | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
   | .bitAnd l r | .bitXor l r | .bitOr l r | .land l r | .lor l r
+  | .comma l r => containsNegExp l || containsNegExp r
+  | .ternary c t e => containsNegExp c || containsNegExp t || containsNegExp e
+  | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
+  | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
+  | .bitXorAssign _ e | .bitOrAssign _ e => containsNegExp e
+  | .assignSub _ idx e | .addAssignSub _ idx e | .subAssignSub _ idx e
+  | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
+  | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
+  | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
+    containsNegExp idx || containsNegExp e
+  | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
+  | .postIncSub _ idx | .postDecSub _ idx => containsNegExp idx
+  | _ => false
+
+/-- `true` when the expression contains a `**` with a constant
+negative exponent in a position Bash rejects before any
+evaluation: inside a branch of `?:`, or anywhere inside the
+right operand of `&&` or `||` when the left operand is a
+constant that decides the operator (`0 && …`, `1 || …`). Bash
+reports these at parse time, so an assignment inside the
+rejected branch never runs, while an assignment before the
+operator still persists (it is evaluated first). A `**` in a
+sequential position is left to the evaluator, so `B=2, 2 ** -1`
+still records `B=2` when it fails, and `1 && (B=2, 2 ** -1)`
+records `B=2` before failing. A named exponent is not flagged:
+its value is only known when evaluated. -/
+def staticallyNegExp : Arith → Bool
+  | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
+  | .pow l r => staticallyNegExp l || staticallyNegExp r
+  | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
+  | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
+  | .bitAnd l r | .bitXor l r | .bitOr l r
   | .comma l r => staticallyNegExp l || staticallyNegExp r
-  | .ternary c t e => staticallyNegExp c || staticallyNegExp t || staticallyNegExp e
+  | .land l r => staticallyNegExp l || (constVal? l = some 0 && containsNegExp r)
+  | .lor l r => staticallyNegExp l || (constVal? l = some 1 && containsNegExp r)
+  | .ternary c t e => staticallyNegExp c || containsNegExp t || containsNegExp e
   | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
   | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
   | .bitXorAssign _ e | .bitOrAssign _ e => staticallyNegExp e

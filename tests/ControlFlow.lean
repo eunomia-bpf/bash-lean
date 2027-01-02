@@ -77,6 +77,15 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "if false; then false; elif true; then false; fi" == some 1
 #guard statusOf "(( 1 + 1 ))" == some 0
 #guard statusOf "(( 0 ))" == some 1
+-- An arithmetic error reports status 1 but keeps the environment
+-- reached at the failure: an assignment before it persists.
+#guard statusOf "B=9; (( B=2, 1 / 0 ))" == some 1
+#guard (runSrc "B=9; (( B=2, 1 / 0 ))").map (fun p => p.2.2) == some [("B", "2")]
+#guard statusOf "B=9; (( B=2, 2 ** -1 ))" == some 1
+#guard (runSrc "B=9; (( B=2, 2 ** -1 ))").map (fun p => p.2.2) == some [("B", "2")]
+#guard (runSrc "B=9; (( 1/0, B=2 ))").map (fun p => p.2.2) == some [("B", "9")]
+#guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => p.2.2) == some [("B", "9")]
+#guard (runSrc "B=9; (( 1 && (B=2, 2 ** -1) ))").map (fun p => p.2.2) == some [("B", "2")]
 #guard statusOf "[[ -n x ]]" == some 0
 #guard statusOf "[[ -z x ]]" == some 1
 #guard statusOf "[[ x = x ]]" == some 0

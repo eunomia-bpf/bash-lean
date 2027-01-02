@@ -5,14 +5,24 @@ namespace BashLean.Semantics
 
 open BashLean.OS
 
+/-- The outcome of evaluating an arithmetic expression. On success
+the value and the environment reached. On failure only the
+environment reached at the failure: assignments and increments
+made before the failing sub-expression persist, as in Bash, where
+`(( B=2, 1 / 0 ))` reports status `1` and leaves `B=2`. -/
+inductive ArithResult where
+  | ok (p : Int × Env)
+  | err (env : Env)
+deriving Repr, DecidableEq
+
 mutual
 /-- The scalar element of `name` at an already-evaluated index, in
 the environment produced by evaluating the index: index `0` reads
 the scalar variable, every other index reads as `0` (the `Env`
 holds no distinct array elements). -/
 def scalarRead (fuel : Nat) (env : Env) (name : String) (idx : Int) :
-    Option (Int × Env) :=
-  if idx = 0 then lookupArith fuel env name else some (0, env)
+    ArithResult :=
+  if idx = 0 then lookupArith fuel env name else .ok (0, env)
 
 /-- Write `v` into the scalar element of `name` at an
 already-evaluated index, in the environment produced by evaluating
@@ -22,461 +32,462 @@ every other index names a distinct array element that the scalar
 def scalarWrite (env : Env) (name : String) (idx v : Int) : Int × Env :=
   if idx = 0 then (v, Env.set env name (toString v)) else (v, env)
 /-- Evaluate an arithmetic expression, threading the `Env` so
-assignments persist. Returns `none` on division by zero or a
-negative exponent. Fuel bounds both expression depth and the
+assignments persist. On division by zero or a negative
+exponent it returns `err` with the environment reached at the
+failure. Fuel bounds both expression depth and the
 recursion through variable values. -/
-def evalArith : Nat → Env → Arith → Option (Int × Env)
-  | _, env, .lit n => some (wrap64 n, env)
-  | 0, _, _ => none
+def evalArith : Nat → Env → Arith → ArithResult
+  | _, env, .lit n => .ok (wrap64 n, env)
+  | 0, env, _ => .err env
   | fuel + 1, env, .var name => lookupArith fuel env name
   | fuel + 1, env, .neg e =>
     match evalArith fuel env e with
-    | some (v, env2) => some (wrap64 (-v), env2)
-    | none => none
+    | .ok (v, env2) => .ok (wrap64 (-v), env2)
+    | .err env' => .err env'
   | fuel + 1, env, .pos e => evalArith fuel env e
   | fuel + 1, env, .not e =>
     match evalArith fuel env e with
-    | some (v, env2) => some (if v = 0 then 1 else 0, env2)
-    | none => none
+    | .ok (v, env2) => .ok (if v = 0 then 1 else 0, env2)
+    | .err env' => .err env'
   | fuel + 1, env, .bitNot e =>
     match evalArith fuel env e with
-    | some (v, env2) => some (bitNot v, env2)
-    | none => none
+    | .ok (v, env2) => .ok (bitNot v, env2)
+    | .err env' => .err env'
   | fuel + 1, env, .add l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (wrap64 (a + b), env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (wrap64 (a + b), env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .sub l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (wrap64 (a - b), env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (wrap64 (a - b), env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .mul l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (wrap64 (a * b), env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (wrap64 (a * b), env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .div l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => if b = 0 then none else some (wrap64 (tdiv a b), env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => if b = 0 then .err env3 else .ok (wrap64 (tdiv a b), env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .mod l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => if b = 0 then none else some (wrap64 (tmod a b), env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => if b = 0 then .err env3 else .ok (wrap64 (tmod a b), env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .pow l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         match powOpt a b with
-        | some v => some (v, env3)
-        | none => none
-      | none => none
-    | none => none
+        | some v => .ok (v, env3)
+        | none => .err env3
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .shl l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (shl a b, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (shl a b, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .shr l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (shr a b, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (shr a b, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .lt l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (if a < b then 1 else 0, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (if a < b then 1 else 0, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .le l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (if a ≤ b then 1 else 0, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (if a ≤ b then 1 else 0, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .gt l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (if a > b then 1 else 0, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (if a > b then 1 else 0, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .ge l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (if a ≥ b then 1 else 0, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (if a ≥ b then 1 else 0, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .eq l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (if a = b then 1 else 0, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (if a = b then 1 else 0, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .ne l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (if a ≠ b then 1 else 0, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (if a ≠ b then 1 else 0, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitAnd l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (bitAnd a b, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (bitAnd a b, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitXor l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (bitXor a b, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (bitXor a b, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitOr l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 r with
-      | some (b, env3) => some (bitOr a b, env3)
-      | none => none
-    | none => none
+      | .ok (b, env3) => .ok (bitOr a b, env3)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .land l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
-      if a = 0 then some (0, env2)
+    | .ok (a, env2) =>
+      if a = 0 then .ok (0, env2)
       else
         match evalArith fuel env2 r with
-        | some (b, env3) => some (if b ≠ 0 then 1 else 0, env3)
-        | none => none
-    | none => none
+        | .ok (b, env3) => .ok (if b ≠ 0 then 1 else 0, env3)
+        | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .lor l r =>
     match evalArith fuel env l with
-    | some (a, env2) =>
-      if a ≠ 0 then some (1, env2)
+    | .ok (a, env2) =>
+      if a ≠ 0 then .ok (1, env2)
       else
         match evalArith fuel env2 r with
-        | some (b, env3) => some (if b ≠ 0 then 1 else 0, env3)
-        | none => none
-    | none => none
+        | .ok (b, env3) => .ok (if b ≠ 0 then 1 else 0, env3)
+        | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .preInc name =>
     match lookupArith fuel env name with
-    | some (v, env2) =>
+    | .ok (v, env2) =>
       let v2 := wrap64 (v + 1)
-      some (v2, Env.set env2 name (toString v2))
-    | none => none
+      .ok (v2, Env.set env2 name (toString v2))
+    | .err env' => .err env'
   | fuel + 1, env, .preDec name =>
     match lookupArith fuel env name with
-    | some (v, env2) =>
+    | .ok (v, env2) =>
       let v2 := wrap64 (v - 1)
-      some (v2, Env.set env2 name (toString v2))
-    | none => none
+      .ok (v2, Env.set env2 name (toString v2))
+    | .err env' => .err env'
   | fuel + 1, env, .postInc name =>
     match lookupArith fuel env name with
-    | some (v, env2) =>
+    | .ok (v, env2) =>
       let v2 := wrap64 (v + 1)
-      some (v, Env.set env2 name (toString v2))
-    | none => none
+      .ok (v, Env.set env2 name (toString v2))
+    | .err env' => .err env'
   | fuel + 1, env, .postDec name =>
     match lookupArith fuel env name with
-    | some (v, env2) =>
+    | .ok (v, env2) =>
       let v2 := wrap64 (v - 1)
-      some (v, Env.set env2 name (toString v2))
-    | none => none
+      .ok (v, Env.set env2 name (toString v2))
+    | .err env' => .err env'
   | fuel + 1, env, .subscript name idx =>
     match evalArith fuel env idx with
-    | some (i, env2) => scalarRead fuel env2 name i
-    | none => none
+    | .ok (i, env2) => scalarRead fuel env2 name i
+    | .err env' => .err env'
   | fuel + 1, env, .preIncSub name idx =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (scalarWrite env3 name i (wrap64 (v + 1)))
-      | none => none
-    | none => none
+      | .ok (v, env3) => .ok (scalarWrite env3 name i (wrap64 (v + 1)))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .preDecSub name idx =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (scalarWrite env3 name i (wrap64 (v - 1)))
-      | none => none
-    | none => none
+      | .ok (v, env3) => .ok (scalarWrite env3 name i (wrap64 (v - 1)))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .postIncSub name idx =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (v, (scalarWrite env3 name i (wrap64 (v + 1))).2)
-      | none => none
-    | none => none
+      | .ok (v, env3) => .ok (v, (scalarWrite env3 name i (wrap64 (v + 1))).2)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .postDecSub name idx =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (v, (scalarWrite env3 name i (wrap64 (v - 1))).2)
-      | none => none
-    | none => none
+      | .ok (v, env3) => .ok (v, (scalarWrite env3 name i (wrap64 (v - 1))).2)
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .assign name e =>
     match evalArith fuel env e with
-    | some (v, env2) =>
+    | .ok (v, env2) =>
       let v2 := wrap64 v
-      some (v2, Env.set env2 name (toString v2))
-    | none => none
+      .ok (v2, Env.set env2 name (toString v2))
+    | .err env' => .err env'
   | fuel + 1, env, .addAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := wrap64 (a + b)
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .subAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := wrap64 (a - b)
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .mulAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := wrap64 (a * b)
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .divAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
-        if b = 0 then none
+      | .ok (b, env3) =>
+        if b = 0 then .err env3
         else
           let v := wrap64 (tdiv a b)
-          some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+          .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .modAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
-        if b = 0 then none
+      | .ok (b, env3) =>
+        if b = 0 then .err env3
         else
           let v := wrap64 (tmod a b)
-          some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+          .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .shlAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := shl a b
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .shrAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := shr a b
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitAndAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := bitAnd a b
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitXorAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := bitXor a b
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitOrAssign name e =>
     match lookupArith fuel env name with
-    | some (a, env2) =>
+    | .ok (a, env2) =>
       match evalArith fuel env2 e with
-      | some (b, env3) =>
+      | .ok (b, env3) =>
         let v := bitOr a b
-        some (v, Env.set env3 name (toString v))
-      | none => none
-    | none => none
+        .ok (v, Env.set env3 name (toString v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .assignSub name idx e =>
     -- The right-hand side is evaluated before the index.
     match evalArith fuel env e with
-    | some (v, env2) =>
+    | .ok (v, env2) =>
       match evalArith fuel env2 idx with
-      | some (i, env3) => some (scalarWrite env3 name i (wrap64 v))
-      | none => none
-    | none => none
+      | .ok (i, env3) => .ok (scalarWrite env3 name i (wrap64 v))
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .addAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (wrap64 (a + b)))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (wrap64 (a + b)))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .subAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (wrap64 (a - b)))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (wrap64 (a - b)))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .mulAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (wrap64 (a * b)))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (wrap64 (a * b)))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .divAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) =>
-          if b = 0 then none
-          else some (scalarWrite env4 name i (wrap64 (tdiv a b)))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) =>
+          if b = 0 then .err env3
+          else .ok (scalarWrite env4 name i (wrap64 (tdiv a b)))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .modAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) =>
-          if b = 0 then none
-          else some (scalarWrite env4 name i (wrap64 (tmod a b)))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) =>
+          if b = 0 then .err env3
+          else .ok (scalarWrite env4 name i (wrap64 (tmod a b)))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .shlAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (shl a b))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (shl a b))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .shrAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (shr a b))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (shr a b))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitAndAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (bitAnd a b))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (bitAnd a b))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitXorAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (bitXor a b))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (bitXor a b))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .bitOrAssignSub name idx e =>
     match evalArith fuel env idx with
-    | some (i, env2) =>
+    | .ok (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (a, env3) =>
+      | .ok (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (bitOr a b))
-        | none => none
-      | none => none
-    | none => none
+        | .ok (b, env4) => .ok (scalarWrite env4 name i (bitOr a b))
+        | .err env' => .err env'
+      | .err env' => .err env'
+    | .err env' => .err env'
   | fuel + 1, env, .ternary cond thenE elseE =>
     match evalArith fuel env cond with
-    | some (c, env2) =>
+    | .ok (c, env2) =>
       if c ≠ 0 then evalArith fuel env2 thenE else evalArith fuel env2 elseE
-    | none => none
+    | .err env' => .err env'
   | fuel + 1, env, .comma l r =>
     match evalArith fuel env l with
-    | some (_, env2) => evalArith fuel env2 r
-    | none => none
+    | .ok (_, env2) => evalArith fuel env2 r
+    | .err env' => .err env'
 
 /-- Evaluate a variable's text recursively, bounded by fuel. Unset,
 empty and unparseable values evaluate to `0`, as in Bash. Running out
-of fuel rejects with `none`, so a self-referential variable errors
-instead of reading as `0`. -/
-def evalVarText : Nat → Env → String → Option (Int × Env)
-  | 0, _, _ => none
+of fuel errors with the environment as it stands, so a
+self-referential variable errors instead of reading as `0`. -/
+def evalVarText : Nat → Env → String → ArithResult
+  | 0, env, _ => .err env
   | fuel + 1, env, text =>
     match parseArith text with
-    | none => none
+    | none => .err env
     | some e => evalArith fuel env e
 
 /-- The current value of a variable, as an integer, by recursive
 evaluation of its text. -/
-def lookupArith : Nat → Env → String → Option (Int × Env)
+def lookupArith : Nat → Env → String → ArithResult
   | fuel, env, name =>
     match Env.lookup env name with
-    | none => some (0, env)
+    | none => .ok (0, env)
     | some text => evalVarText fuel env text
 
 end
@@ -487,100 +498,116 @@ variables instead of looping. -/
 def defaultFuel : Nat := 1000
 
 /-- Evaluate a parsed arithmetic expression with `defaultFuel`. -/
-def evalArithDefault (env : Env) (e : Arith) : Option (Int × Env) :=
+def evalArithDefault (env : Env) (e : Arith) : ArithResult :=
   evalArith defaultFuel env e
 
-/-- Parse and evaluate an arithmetic expansion body in one step. -/
-def evalArithText (env : Env) (src : String) : Option (Int × Env) :=
+/-- Parse and evaluate an arithmetic expansion body in one step.
+The failure branch keeps the environment reached at the failure
+when the expression parsed, so callers can preserve side effects
+made before the error; an unparseable body fails with the input
+environment. -/
+def evalArithText (env : Env) (src : String) : ArithResult :=
   match parseArith src with
   | some e => evalArithDefault env e
-  | none => none
+  | none => .err env
 
 /-- The result of an expansion as decimal text, with the updated
 environment. This is what `$(( ... ))` splices into the word. -/
 def evalArithTextString (env : Env) (src : String) : Option (String × Env) :=
-  (evalArithText env src).map fun (v, env2) => (toString v, env2)
+  match evalArithText env src with
+  | .ok (v, env2) => some (toString v, env2)
+  | .err _ => none
 
 theorem evalArith_lit (fuel : Nat) (env : Env) (n : Int) :
-    evalArith fuel env (.lit n) = some (wrap64 n, env) := by simp [evalArith]
+    evalArith fuel env (.lit n) = .ok (wrap64 n, env) := by simp [evalArith]
 
 theorem evalArith_var_unset (fuel : Nat) (env : Env) (name : String)
     (h : Env.lookup env name = none) :
-    evalArith (fuel + 1) env (.var name) = some (0, env) := by
+    evalArith (fuel + 1) env (.var name) = .ok (0, env) := by
   simp [evalArith, lookupArith, h]
 
 theorem evalArith_add {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {a b : Int}
-    (hl : evalArith fuel env l = some (a, env2))
-    (hr : evalArith fuel env2 r = some (b, env3)) :
-    evalArith (fuel + 1) env (.add l r) = some (wrap64 (a + b), env3) := by
+    (hl : evalArith fuel env l = .ok (a, env2))
+    (hr : evalArith fuel env2 r = .ok (b, env3)) :
+    evalArith (fuel + 1) env (.add l r) = .ok (wrap64 (a + b), env3) := by
   simp only [evalArith, hl, hr]
 
 theorem evalArith_mul {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {a b : Int}
-    (hl : evalArith fuel env l = some (a, env2))
-    (hr : evalArith fuel env2 r = some (b, env3)) :
-    evalArith (fuel + 1) env (.mul l r) = some (wrap64 (a * b), env3) := by
+    (hl : evalArith fuel env l = .ok (a, env2))
+    (hr : evalArith fuel env2 r = .ok (b, env3)) :
+    evalArith (fuel + 1) env (.mul l r) = .ok (wrap64 (a * b), env3) := by
   simp only [evalArith, hl, hr]
 
 theorem evalArith_div_zero {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {a : Int}
-    (hl : evalArith fuel env l = some (a, env2))
-    (hr : evalArith fuel env2 r = some (0, env3)) :
-    evalArith (fuel + 1) env (.div l r) = none := by
+    (hl : evalArith fuel env l = .ok (a, env2))
+    (hr : evalArith fuel env2 r = .ok (0, env3)) :
+    evalArith (fuel + 1) env (.div l r) = .err env3 := by
   simp only [evalArith, hl, hr]
   simp
 
 theorem evalArith_mod_zero {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {a : Int}
-    (hl : evalArith fuel env l = some (a, env2))
-    (hr : evalArith fuel env2 r = some (0, env3)) :
-    evalArith (fuel + 1) env (.mod l r) = none := by
+    (hl : evalArith fuel env l = .ok (a, env2))
+    (hr : evalArith fuel env2 r = .ok (0, env3)) :
+    evalArith (fuel + 1) env (.mod l r) = .err env3 := by
   simp only [evalArith, hl, hr]
   simp
 
 theorem evalArith_div {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {a b : Int}
     (hb : b ≠ 0)
-    (hl : evalArith fuel env l = some (a, env2))
-    (hr : evalArith fuel env2 r = some (b, env3)) :
-    evalArith (fuel + 1) env (.div l r) = some (wrap64 (tdiv a b), env3) := by
+    (hl : evalArith fuel env l = .ok (a, env2))
+    (hr : evalArith fuel env2 r = .ok (b, env3)) :
+    evalArith (fuel + 1) env (.div l r) = .ok (wrap64 (tdiv a b), env3) := by
   simp only [evalArith, hl, hr]
   simp [hb]
 
 theorem evalArith_neg {fuel : Nat} {env env2 : Env} {e : Arith} {v : Int}
-    (h : evalArith fuel env e = some (v, env2)) :
-    evalArith (fuel + 1) env (.neg e) = some (wrap64 (-v), env2) := by
+    (h : evalArith fuel env e = .ok (v, env2)) :
+    evalArith (fuel + 1) env (.neg e) = .ok (wrap64 (-v), env2) := by
   simp only [evalArith, h]
 
 theorem evalArith_land_nonzero {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {a b : Int}
-    (hl : evalArith fuel env l = some (a, env2)) (h0 : a ≠ 0)
-    (hr : evalArith fuel env2 r = some (b, env3)) :
-    evalArith (fuel + 1) env (.land l r) = some (if b ≠ 0 then 1 else 0, env3) := by
+    (hl : evalArith fuel env l = .ok (a, env2)) (h0 : a ≠ 0)
+    (hr : evalArith fuel env2 r = .ok (b, env3)) :
+    evalArith (fuel + 1) env (.land l r) = .ok (if b ≠ 0 then 1 else 0, env3) := by
   simp only [evalArith, hl, hr]
   simp [h0]
 
 theorem evalArith_land_zero {fuel : Nat} {env env2 : Env} {l r : Arith}
-    (hl : evalArith fuel env l = some (0, env2)) :
-    evalArith (fuel + 1) env (.land l r) = some (0, env2) := by
+    (hl : evalArith fuel env l = .ok (0, env2)) :
+    evalArith (fuel + 1) env (.land l r) = .ok (0, env2) := by
   simp only [evalArith, hl]
   simp
 
 theorem evalArith_assign {fuel : Nat} {env env2 : Env} {name : String} {e : Arith} {v : Int}
-    (h : evalArith fuel env e = some (v, env2)) :
+    (h : evalArith fuel env e = .ok (v, env2)) :
     evalArith (fuel + 1) env (.assign name e) =
-      some (wrap64 v, Env.set env2 name (toString (wrap64 v))) := by
+      .ok (wrap64 v, Env.set env2 name (toString (wrap64 v))) := by
   simp only [evalArith, h]
 
 theorem evalArith_pow_neg_exp {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {a b : Int}
     (hb : b < 0)
-    (hl : evalArith fuel env l = some (a, env2))
-    (hr : evalArith fuel env2 r = some (b, env3)) :
-    evalArith (fuel + 1) env (.pow l r) = none := by
+    (hl : evalArith fuel env l = .ok (a, env2))
+    (hr : evalArith fuel env2 r = .ok (b, env3)) :
+    evalArith (fuel + 1) env (.pow l r) = .err env3 := by
   simp only [evalArith, hl, hr]
   simp [powOpt, hb]
+
+/-- A division by zero in the right operand of a comma keeps the
+environment the left operand reached: the assignment before the
+failure persists, as in Bash's `(( B=2, 1 / 0 ))`. -/
+theorem evalArith_comma_div_zero {fuel : Nat} {env env2 env3 : Env}
+    {l r : Arith} {v : Int}
+    (hl : evalArith fuel env l = .ok (v, env2))
+    (hr : evalArith fuel env2 r = .err env3) :
+    evalArith (fuel + 1) env (.comma l r) = .err env3 := by
+  simp only [evalArith, hl, hr]
 
 /-- A subscript at index `0` reads the scalar variable. -/
 theorem evalArith_subscript_zero {fuel : Nat} {env env2 : Env} {name : String}
     {idx : Arith} {a : Int}
-    (hi : evalArith fuel env idx = some (0, env2))
-    (hv : lookupArith fuel env2 name = some (a, env2)) :
-    evalArith (fuel + 1) env (.subscript name idx) = some (a, env2) := by
+    (hi : evalArith fuel env idx = .ok (0, env2))
+    (hv : lookupArith fuel env2 name = .ok (a, env2)) :
+    evalArith (fuel + 1) env (.subscript name idx) = .ok (a, env2) := by
   simp only [evalArith, hi, scalarRead, hv]
   simp
 
@@ -588,8 +615,8 @@ theorem evalArith_subscript_zero {fuel : Nat} {env env2 : Env} {name : String}
 environment produced by the index untouched. -/
 theorem evalArith_subscript_nonzero {fuel : Nat} {env env2 : Env} {name : String}
     {idx : Arith} {i : Int} (hi : i ≠ 0)
-    (hidx : evalArith fuel env idx = some (i, env2)) :
-    evalArith (fuel + 1) env (.subscript name idx) = some (0, env2) := by
+    (hidx : evalArith fuel env idx = .ok (i, env2)) :
+    evalArith (fuel + 1) env (.subscript name idx) = .ok (0, env2) := by
   simp only [evalArith, hidx, scalarRead, hi]
   simp
 
@@ -597,10 +624,10 @@ theorem evalArith_subscript_nonzero {fuel : Nat} {env env2 : Env} {name : String
 variable, evaluating the right-hand side before the index. -/
 theorem evalArith_assignSub_zero {fuel : Nat} {env env2 env3 : Env} {name : String}
     {idx e : Arith} {v : Int}
-    (he : evalArith fuel env e = some (v, env2))
-    (hi : evalArith fuel env2 idx = some (0, env3)) :
+    (he : evalArith fuel env e = .ok (v, env2))
+    (hi : evalArith fuel env2 idx = .ok (0, env3)) :
     evalArith (fuel + 1) env (.assignSub name idx e) =
-      some (wrap64 v, Env.set env3 name (toString (wrap64 v))) := by
+      .ok (wrap64 v, Env.set env3 name (toString (wrap64 v))) := by
   simp only [evalArith, he, hi, scalarWrite]
   simp
 
@@ -608,9 +635,9 @@ theorem evalArith_assignSub_zero {fuel : Nat} {env env2 env3 : Env} {name : Stri
 but leaves the environment unchanged. -/
 theorem evalArith_assignSub_nonzero {fuel : Nat} {env env2 env3 : Env} {name : String}
     {idx e : Arith} {v i : Int} (hi : i ≠ 0)
-    (he : evalArith fuel env e = some (v, env2))
-    (hidx : evalArith fuel env2 idx = some (i, env3)) :
-    evalArith (fuel + 1) env (.assignSub name idx e) = some (wrap64 v, env3) := by
+    (he : evalArith fuel env e = .ok (v, env2))
+    (hidx : evalArith fuel env2 idx = .ok (i, env3)) :
+    evalArith (fuel + 1) env (.assignSub name idx e) = .ok (wrap64 v, env3) := by
   simp only [evalArith, he, hidx, scalarWrite, hi]
   simp
 
