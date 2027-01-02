@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.Echo
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -53,6 +54,13 @@ What is modelled:
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
+  `false`, `:` and `exit` are modelled directly, `echo` writes its operands
+  to descriptor `1` through the OS write path, `let` evaluates its arguments
+  as arithmetic expressions, and `return` reports `2` outside a function (this
+  layer defines no functions). The other builtins (`unmodelledBuiltins`) are rejected.
+  Every other command name goes through `World.pathLookup` and `World.execve` against
+  the same filesystem, so PATH search, search permissions and CLOEXEC handling are
+  the OS model's, and a failed lookup reports `127` with the world unchanged. Immediate
   redirections are applied with `runRedirs` before the command runs,
   and their descriptor changes are restored with
   `restoreShellWorld` once the command has run, keeping the
@@ -247,6 +255,9 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             let (st, envAfter) := evalLetArgs envRun args
             let envFinal := restorePrefix env envAfter assignments
             some (.normal st, (restoreShellWorld w wSetup, envFinal))
+          | "echo" => match runEcho wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
+            | none => none
           | "return" =>
             -- No function definition is modelled, so there is no
             -- enclosing function to return from. Bash 5.2 still

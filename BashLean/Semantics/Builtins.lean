@@ -9,7 +9,7 @@ namespace BashLean.Semantics
 /-- The builtins of Bash 5.2 (`enable -a`) that the evaluator does not model. -/
 def unmodelledBuiltins : List String :=
   [".", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen",
-    "complete", "compopt", "continue", "declare", "dirs", "disown", "echo", "enable", "eval",
+    "complete", "compopt", "continue", "declare", "dirs", "disown", "enable", "eval",
     "exec", "export", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill",
     "local", "logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray",
     "readonly", "set", "shift", "shopt", "source", "suspend", "test", "times", "trap",

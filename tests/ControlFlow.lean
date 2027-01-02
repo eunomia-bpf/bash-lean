@@ -14,6 +14,19 @@ def runSrc (src : String) : Option FlowResult :=
 
 def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowStatus p.1)
 
+/-- Raw bytes of the file at `path` after running `src`, or `none`
+when the run or the file is absent. -/
+def fileData (r : Option FlowResult) (path : String) : Option (List UInt8) :=
+  match r with
+  | none => none
+  | some p =>
+    match p.2.1.resolve path with
+    | .ok (_, _, node) =>
+      match node.data with
+      | .file bytes => some bytes
+      | _ => none
+    | .error _ => none
+
 #guard statusOf "true" == some 0
 #guard statusOf "false" == some 1
 #guard statusOf ":" == some 0
@@ -280,8 +293,24 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
 -- A builtin that is not modelled rejects: 127 would select a wrong branch.
 #guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard statusOf "echo a || false" == none
-#guard statusOf "X=new echo $X" == none
+#guard (runSrc "X=new echo $X").map (fun p => flowStatus p.1) == some 1
+-- `echo` writes through the OS: a redirection captures its bytes,
+-- and the shell environment is unchanged. The default world has
+-- no descriptor 1, so empty output still reports 0 while nonempty
+-- output reports 1; those cases live in `runSrc` guards below.
+#guard statusOf "echo hi > out" == some 0
+#guard statusOf "echo -e 'a\\cb' later > out" == some 0
+#guard statusOf "echo hi > out; [[ -s out ]]" == some 0
+#guard (runSrc "X=1; echo $X > out").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard fileData (runSrc "echo hi > out") "out" == some [104, 105, 10]
+#guard fileData (runSrc "echo -e 'a\\cb' later > out") "out" == some [97]
+#guard fileData (runSrc "v=hi; echo $v > out") "out" == some [104, 105, 10]
+#guard fileData (runSrc "echo -n hi > out") "out" == some [104, 105]
+#guard statusOf "echo -n >&-" == some 0
+#guard statusOf "echo -n '' >&-" == some 0
+#guard statusOf "echo >&-" == some 1
+#guard statusOf "echo hi >&-" == some 1
+#guard (runSrc "echo a || false").map (fun p => flowStatus p.1) == some 1
 #guard unmodelledBuiltins.all fun name => statusOf name == none
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
@@ -345,9 +374,10 @@ def parsedButUnsupported (src : String) : Bool :=
 -- The words expand before the prefix assignments.
 #guard statusOf "X=true; X=false $X" == some 0
 #guard statusOf "X=3; X=4 exit $X" == some 3
--- A quoted builtin name, and a name from an expansion, reject too.
-#guard statusOf "\"echo\" a" == none
-#guard statusOf "C=echo; $C a" == none
+-- A quoted builtin name, and a name from an expansion, still run
+-- through the modelled `echo`.
+#guard statusOf "\"echo\" hi > out" == some 0
+#guard statusOf "C=echo; $C hi > out" == some 0
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
