@@ -1,5 +1,6 @@
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.EmptyPattern
 import BashLean.Semantics.StaticWord
 
 /-! # Assignments and words of a simple command -/
@@ -61,7 +62,17 @@ def expandPrefix (fuel : Nat) (env : Env) : List (Located (Assignment Word)) →
       | none => none
       | some env' => expandPrefix fuel env' rest
 
-/-- Expand argument words, in order. An unquoted empty expansion yields no field; a quoted word always yields one field, possibly empty. -/
+/-- Can the operand of `${X:-…}`, `${X:+…}`, `${X-…}` or `${X+…}` give a quoted
+empty field? The expanded bytes do not show which operand was selected, so this
+is true for each operand that is not plain. -/
+def operandMayQuote (w : Word) : Bool :=
+  w.parts.any fun p => match p with
+    | .parameter (.braced _ _ (.defaulting _ _ operand)) => !emptyCasePartsOk operand
+    | _ => false
+
+/-- Expand argument words, in order. An unquoted empty expansion yields no
+field; a quoted word always yields one field, possibly empty. If an empty
+expansion can be quoted in an operand, the number of fields is not known. -/
 def expandArgs (env : Env) : List Word → Option (List String)
   | [] => some []
   | w :: ws =>
@@ -71,7 +82,8 @@ def expandArgs (env : Env) : List Word → Option (List String)
       match expandArgs env ws with
       | none => none
       | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then some rest
+          if s.isEmpty && !wordHasQuotedPart w then
+            if operandMayQuote w then none else some rest
           else some (s :: rest)
 
 end BashLean.Semantics
