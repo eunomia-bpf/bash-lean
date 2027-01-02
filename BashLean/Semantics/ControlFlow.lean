@@ -7,6 +7,7 @@ import BashLean.Semantics.Conditional
 import BashLean.Semantics.FileTest
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
+import BashLean.Semantics.ArithForHeader
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Parser.Parser
 
@@ -443,45 +444,24 @@ def evalIterateValues (fuel : Nat) (state : ShellState) (prev : UInt8)
           | none => none
           | some (restFlow, finalState) => some (restFlow, finalState)
 
-/-- Evaluate one arithmetic field of a `for (( … ))` header. An
-absent field is a no-op; a present field must expand statically and
-evaluate, threading the environment. -/
-def evalArithField (env : Env) (field : Option Word) : Option Env :=
-  match field with
-  | none => some env
-  | some w =>
-    match staticString? env w with
-    | none => none
-    | some src =>
-      match evalArithText env src with
-      | .err _ => none
-      | .ok _ env' => some env'
-
-/-- Whether an arithmetic field evaluates to a nonzero value, for
-the `for (( … ))` test. An absent test always passes. -/
-def arithFieldNonzero (env : Env) (field : Option Word) : Option (Bool × Env) :=
-  match field with
-  | none => some (true, env)
-  | some w =>
-    match staticString? env w with
-    | none => none
-    | some src =>
-      match evalArithText env src with
-      | .err _ => none
-      | .ok v env' => some (v != 0, env')
-
 /-- Run a `for (( init; test; step )) body` loop. The init runs
 once; each iteration tests, runs the body, then runs the step. The
-status is the body's last status, or `0` when the body never runs. -/
+status is the body's last status, or `0` when the body never runs.
+An arithmetic error in any header field reports status `1` and
+keeps the environment reached at the failure, as in Bash: an init
+or test error skips the body, a step error retains the body and
+the step assignments completed before the failure, and the loop
+ends normally so the enclosing command list continues. -/
 def evalArithFor (fuel : Nat) (state : ShellState) (prev : UInt8)
     (init test step : Option Word) (body : CommandList) :
     Option FlowResult :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    match evalArithField state.2 init with
-    | none => none
-    | some envInit =>
+    match evalArithForField state.2 init with
+    | .rejected => none
+    | .err envInit => some (.normal 1, (state.1, envInit))
+    | .ok envInit =>
       evalArithForRound fuel (state.1, envInit) prev test step body
 
 /-- One round of a `for (( … ))` loop after the init. -/
@@ -498,23 +478,24 @@ def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    match arithFieldNonzero state.2 test with
-    | none => none
-    | some (go, envTest) =>
-      if !go then some (.normal last, (state.1, envTest))
-      else
-        match evalList fuel (state.1, envTest) prev body with
-        | none => none
-        | some (flow, bodyState) =>
-          if flowIsExit flow then some (flow, bodyState)
-          else
-            match evalArithField bodyState.2 step with
+    match evalArithForTest state.2 test with
+    | .rejected => none
+    | .err envTest => some (.normal 1, (state.1, envTest))
+    | .stop envTest => some (.normal last, (state.1, envTest))
+    | .go envTest =>
+      match evalList fuel (state.1, envTest) prev body with
+      | none => none
+      | some (flow, bodyState) =>
+        if flowIsExit flow then some (flow, bodyState)
+        else
+          match evalArithForField bodyState.2 step with
+          | .rejected => none
+          | .err envStep => some (.normal 1, (bodyState.1, envStep))
+          | .ok envStep =>
+            match evalArithForRoundLast fuel (bodyState.1, envStep) (flowStatus flow) test
+                step body (flowStatus flow) with
             | none => none
-            | some envStep =>
-              match evalArithForRoundLast fuel (bodyState.1, envStep) (flowStatus flow) test
-                  step body (flowStatus flow) with
-              | none => none
-              | some (restFlow, finalState) => some (restFlow, finalState)
+            | some (restFlow, finalState) => some (restFlow, finalState)
 
 /-- Whether any pattern of an arm matches the subject. -/
 def caseArmMatches (env : Env) (subject : List UInt8)
