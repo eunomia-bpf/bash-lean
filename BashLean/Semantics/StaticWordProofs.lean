@@ -226,39 +226,27 @@ theorem expandReplace_of_literal {env : Env} {n v : String}
     exact Or.inl ⟨repl, by simp [expandReplace, lookupVar, varName?,
       fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts, hre, hok, hparts']⟩
 
-/-- A glob metacharacter in the pattern rejects removal. -/
+/-- A glob metacharacter in a nonempty pattern rejects removal. -/
 theorem expandRemove_glob_none {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
     (h : Env.lookup env n = some v)
     (hp : expandParts env pattern = some pat)
+    (hne : pat ≠ [])
     (hbad : literalBytesOk pat = false) :
     expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
+  have hne' : pat.isEmpty = false := by cases pat <;> simp_all
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hne', hbad]
 
-/-- A glob metacharacter in the pattern rejects replacement. -/
+/-- A glob metacharacter in a nonempty pattern rejects replacement. -/
 theorem expandReplace_glob_none {env : Env} {n v : String}
     {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
     {pat : List UInt8} (h : Env.lookup env n = some v)
     (hp : expandParts env pattern = some pat)
+    (hne : pat ≠ [])
     (hbad : literalBytesOk pat = false) :
     expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
-
-/-- An empty pattern rejects removal. -/
-theorem expandRemove_empty_none {env : Env} {n v : String}
-    {side : Side} {longest : Bool} {pattern : List WordPart}
-    (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
-
-/-- An empty pattern rejects replacement. -/
-theorem expandReplace_empty_none {env : Env} {n v : String}
-    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
-    (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
+  have hne' : pat.isEmpty = false := by cases pat <;> simp_all
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hne', hbad]
 
 /-- The resolved lookup: an indirect `${!REF}` reads the variable
 named by `REF`'s value. -/
@@ -549,11 +537,13 @@ theorem expandIndirect_changeCase_pattern {env : Env} {n target v : String}
     {upper all : Bool} {pattern : List WordPart} {toks : List GlobTok}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v) (hp : compilePattern env pattern = some toks)
+    (hne : toks ≠ [])
     (hs : caseSupported (some toks) v.toByteArray.toList = true) :
     expandIndirect env (.variable n.toUTF8 none) (.changeCase upper all (some pattern)) =
       some (applyCase upper all (some toks) v.toUTF8.toList) := by
+  have hne' : toks.isEmpty = false := by cases toks <;> simp_all
   simp [expandIndirect, resolveIndirect, expandChangeCase, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hp, hs]
+    fromUTF8?_toByteArray, h, hname, hv, hp, hne', hs]
 
 /-- Toggle case applies to the resolved value, with no pattern. -/
 theorem expandIndirect_toggleCase_none {env : Env} {n target v : String}
@@ -570,11 +560,13 @@ theorem expandIndirect_toggleCase_pattern {env : Env} {n target v : String}
     {all : Bool} {pattern : List WordPart} {toks : List GlobTok}
     (h : Env.lookup env n = some target) (hname : isVarName target = true)
     (hv : Env.lookup env target = some v) (hp : compilePattern env pattern = some toks)
+    (hne : toks ≠ [])
     (hs : caseSupported (some toks) v.toByteArray.toList = true) :
     expandIndirect env (.variable n.toUTF8 none) (.toggleCase all (some pattern)) =
       some (toggleApply all (some toks) v.toUTF8.toList) := by
+  have hne' : toks.isEmpty = false := by cases toks <;> simp_all
   simp [expandIndirect, resolveIndirect, expandToggleCase, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hp, hs]
+    fromUTF8?_toByteArray, h, hname, hv, hp, hne', hs]
 
 /-- An unset referrer rejects every indirect operator. -/
 theorem expandIndirect_unset_referrer {env : Env} {n : String}
