@@ -403,3 +403,26 @@ def extStatusOf (src : String) : Option UInt8 :=
 -- succeeds with status zero.
 #guard extStatusOf "case abc in *(a)) false ;; esac" == some 0
 #guard extStatusOf "case aaa in *(a)) false ;; esac" == some 1
+
+-- Redirection effects survive descriptor restoration. A created
+-- file stays visible to the next command, a later failing
+-- redirection keeps the earlier create, and a subshell keeps its
+-- filesystem writes while its environment does not leak back.
+#guard statusOf ": > ./out; : < ./out" == some 0
+#guard statusOf ": > ./out; : > ./nope/missing" == some 1
+#guard statusOf ": > ./out; : < ./out" == some 0
+#guard statusOf ": > ./out; false" == some 1
+#guard statusOf "(X=2; : > ./subout); : < ./subout" == some 0
+#guard (runSrc "(X=2; : > ./subout); : < ./subout").map (fun p => Env.lookup p.2.2 "X") == some none
+#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard (runSrc ": > ./out").map (fun p => p.2.1.fs.nextIno) == some 2
+#guard (runSrc ": > ./out; : > ./out").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard (runSrc "(X=2; : > ./subout)").map (fun p => p.2.1.fs.procs.length) == some 1
+#guard (runSrc "(X=2; : > ./subout)").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard (runSrc ": > ./out; X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard (runSrc ": > ./out; X=1").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard statusOf "{ : > ./grp; }; : < ./grp" == some 0
+#guard statusOf ": > ./out; : > ./out < /nonexistent" == some 1
+#guard statusOf ": > ./out; : > ./out < /nonexistent; : < ./out" == some 0
