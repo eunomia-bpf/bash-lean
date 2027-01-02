@@ -1,4 +1,5 @@
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.Subshell
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
@@ -314,18 +315,16 @@ def evalCompoundBody (fuel : Nat) (state : ShellState) (prev : UInt8)
     match form with
     | .braceGroup body => evalList fuel state prev body
     | .subshell body =>
-      -- Fork the child. The child's environment changes and its
-      -- process-local view are discarded by the caller, but the
-      -- filesystem writes it makes stay in the shared inode table,
-      -- and the status is the child's last status.
-      match state.1.fork with
-      | (.ok _, wChild) =>
+      -- Fork and switch into the child (`switchToChild`), run the
+      -- body there, then exit the child (`exitSubshell`) so the
+      -- body lands in the child's record and the caller's view is
+      -- restored. A fork or switch failure reports `1`.
+      match switchToChild state with
+      | none => some (.normal 1, state)
+      | some (_childPid, wChild) =>
         match evalList fuel (wChild, state.2) prev body with
         | none => none
-        | some (flow, childState) => some (.normal (flowStatus flow), childState)
-      | (.error _, _) => some (.normal 1, state)
-      | (.blocked, _) => none
-      | (.unsupported _, _) => none
+        | some childResult => some (exitSubshell state.1.pid state.2 childResult)
     | .ifThen branches otherwise => evalIf fuel state prev branches otherwise
     | .loop kind condition body => evalLoop fuel state prev kind condition body
     | .iterate kind name source body => evalIterate fuel state prev kind name source body

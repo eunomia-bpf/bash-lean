@@ -458,6 +458,23 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf ": > ./out; : > ./out < /nonexistent" == some 1
 #guard statusOf ": > ./out; : > ./out < /nonexistent; : < ./out" == some 0
 
+-- A subshell runs in its child PID and exits through the OS child-exit
+-- path: the caller PID and process table are back afterwards, the
+-- child's own descriptor changes stay in the child, and its file
+-- effects stay shared.
+#guard statusOf "(: > ./out)" == some 0
+#guard statusOf "(: > ./out); : < ./out" == some 0
+#guard statusOf "(: > ./out < /nonexistent)" == some 1
+#guard statusOf "(: > ./out; : > ./out < /nonexistent); : < ./out" == some 0
+#guard statusOf "( (: > ./nested) ); : < ./nested" == some 0
+#guard (runSrc "(exit 7)").map (fun p => (flowStatus p.1, p.2.1.pid)) == some (7, 1)
+#guard (runSrc "(X=2; : > ./subout)").map (fun p => p.2.1.pid) == some 1
+#guard (runSrc "( (: > ./nested) )").map (fun p => p.2.1.fs.procs.length) == some 1
+#guard (runSrc "(: > ./out)").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrc "(: > ./out)").map (fun p => p.2.1.fs.inodes.length) == some 2
+#guard statusOf "(false); true" == some 0
+
 -- Numeric comparisons: an arithmetic error in either operand is
 -- false (status 1), not numeric zero, and the environment reached
 -- at the error persists; a successful increment persists for the

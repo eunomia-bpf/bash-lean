@@ -45,6 +45,7 @@ import BashLean.Semantics.ArithParseChainProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ConditionalProofs
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.Subshell
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs
 
