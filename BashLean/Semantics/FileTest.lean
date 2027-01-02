@@ -15,9 +15,9 @@ as in Bash, rather than rejecting the conditional.
 The model's inode kinds are only regular files, directories and
 symlinks, so `-b`, `-c`, `-p`, `-S` and `-t` always answer `false`.
 `-N` (modified since read) needs atime/ctime history the model does
-not track, so it also answers `false`. `-v` and `-R` are variable
-tests handled by the conditional layer, and `-o` needs shell option
-state the evaluator does not model; those still reject.
+not track, so it also answers `false`. `-v` and `-o` are answered
+from the environment and the tracked options by the conditional
+layer; `-R` still rejects.
 -/
 
 namespace BashLean.Semantics

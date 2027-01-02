@@ -587,3 +587,34 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "[[ x = * ]]" == some 0
 -- A brace-free conditional operand still evaluates normally.
 #guard statusOf "[[ p1 = p1 ]]" == some 0
+
+-- `[[ -v name ]]` tests plain-name bindings in the current
+-- environment, empty values included; non-names answer false.
+#guard statusOf "x=1; [[ -v x ]]" == some 0
+#guard statusOf "x=; [[ -v x ]]" == some 0
+#guard statusOf "[[ -v unsetname ]]" == some 1
+#guard statusOf "x=1; [[ -v y ]]" == some 1
+#guard statusOf "[[ -v \"\" ]]" == some 1
+#guard statusOf "[[ -v 1x ]]" == some 1
+#guard statusOf "[[ -v \"x y\" ]]" == some 1
+#guard statusOf "[[ -v \"x-y\" ]]" == some 1
+#guard statusOf "[[ -v \"a[0]\" ]]" == some 1
+#guard statusOf "[[ -v \"1\" ]]" == some 1
+#guard statusOf "_ok=1; [[ -v _ok ]]" == some 0
+#guard statusOf "x1=1; [[ -v x1 ]]" == some 0
+#guard statusOf "x=1; [[ ! -v x ]]" == some 1
+#guard statusOf "[[ -v $UNSET ]]" == some 1
+-- `[[ -o name ]]` answers only for the options the evaluator
+-- tracks: `braceexpand` starts on, every other name is false.
+#guard statusOf "[[ -o braceexpand ]]" == some 0
+#guard statusOf "[[ -o nounset ]]" == some 1
+#guard statusOf "[[ -o bogus ]]" == some 1
+#guard statusOf "[[ -o errexit ]]" == some 1
+#guard statusOf "[[ -o vi ]]" == some 1
+#guard statusOf "[[ -o emacs ]]" == some 1
+#guard statusOf "[[ -o \"\" ]]" == some 1
+#guard statusOf "[[ -o \"brace expand\" ]]" == some 1
+#guard statusOf "[[ -o BRACEEXPAND ]]" == some 1
+#guard statusOf "[[ ! -o braceexpand ]]" == some 1
+#guard statusOf "[[ -o braceexpand && -v x ]]" == some 1
+#guard statusOf "x=1; [[ -o braceexpand && -v x ]]" == some 0

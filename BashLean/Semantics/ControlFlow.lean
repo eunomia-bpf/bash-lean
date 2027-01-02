@@ -606,8 +606,10 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     | .ok v env' => some (.normal (if v == 0 then 1 else 0), (w, env'))
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
-is expanded; regexes and `-R` / `-o` options reject. File tests are
-answered from the world's filesystem by `fileTest` / `fileTest2`. -/
+is expanded; regexes and `-R` reject. `-v` and `-o` are answered
+by `variableSet` / `shellOption` in the generic conditional layer.
+File tests are answered from the world's filesystem by `fileTest` /
+`fileTest2`. -/
 def evalConditional (fuel : Nat) (state : ShellState) (prev : UInt8)
     (expr : Conditional Word) : Option FlowResult :=
   match evalConditionalBool fuel state.1 state.2 expr with
@@ -654,7 +656,8 @@ def evalConditionalBool (fuel : Nat) (world : World) (env : Env)
         match op, staticString? env w with
         | .emptyString, some s => some (s == "", env)
         | .nonemptyString, some s => some (s != "", env)
-        | .variableSet, some n => some ((Env.lookup env n).isSome, env)
+        | .variableSet, some n => some (variableSet env n, env)
+        | .option, some n => some (shellOption n, env)
         | _, _ => none
     | .binary .matchSingle lhs rhs =>
       match matchPattern env lhs rhs with

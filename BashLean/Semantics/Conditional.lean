@@ -441,4 +441,20 @@ def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) :
         | .ge => a ≥ b
         | _ => false, env'')
 
+/-- `[[ -v name ]]`: whether the expanded operand names a plain
+variable bound in the current environment. The operand must be a
+plain variable name (`isVarName`): an empty value still counts as
+bound, while empty, digit-led, space-containing and subscripted
+names answer false, since `Env` holds no arrays or positional
+parameters. The environment is never changed. -/
+def variableSet (env : Env) (name : String) : Bool :=
+  isVarName name && (Env.lookup env name).isSome
+
+/-- `[[ -o name ]]`: whether the expanded operand names a shell
+option this evaluator tracks as on. The evaluator models no
+construct that turns an option off, so `braceexpand` — on at
+startup — is true, and every other name, off or unknown, is
+false. The environment is never changed. -/
+def shellOption (name : String) : Bool := name == "braceexpand"
+
 end BashLean.Semantics
