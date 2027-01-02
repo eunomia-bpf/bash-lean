@@ -14,6 +14,29 @@ def runSrc (src : String) : Option FlowResult :=
 
 def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowStatus p.1)
 
+/-- A world whose `/out` already holds the bytes `ORIGINAL`, so a
+redirection's truncation (not just its creation) is observable. -/
+def seededWorld : World :=
+  match OS.run {} (.syscall (.open "/out" { access := .wronly, creat := true })) with
+  | (.ok (.okFd fd), _, w1) =>
+      match OS.run w1 (.syscall (.write fd "ORIGINAL".toUTF8.toList)) with
+      | (.ok _, _, w2) =>
+          match OS.run w2 (.syscall (.close fd)) with
+          | (.ok _, _, w3) => w3
+          | _ => {}
+      | _ => {}
+  | _ => {}
+
+/-- The bytes currently stored at a path, or `none` when the path
+does not resolve to a regular file. -/
+def fileBytes (w : World) (path : String) : Option (List UInt8) :=
+  match w.resolve path with
+  | .ok (_, _, node) =>
+      match node.data with
+      | .file bs => some bs
+      | _ => none
+  | _ => none
+
 /-- Run a source string in a given world, as `runSrc` does from the
 default world. -/
 def runSrcIn (w : World) (src : String) : Option FlowResult :=
@@ -589,6 +612,29 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "{ : > ./grp; }; : < ./grp" == some 0
 #guard statusOf ": > ./out; : > ./out < /nonexistent" == some 1
 #guard statusOf ": > ./out; : > ./out < /nonexistent; : < ./out" == some 0
+
+-- Truncation of a pre-existing file is a filesystem effect, so it
+-- survives descriptor restoration, in source order: a failing later
+-- redirection keeps the earlier truncation, a failing earlier one
+-- leaves the file untouched, and compound commands and subshells
+-- behave the same. Bash 5.2 truncates in all three cases below
+-- except the reversed one, which leaves `ORIGINAL` in place.
+#guard fileBytes seededWorld "/out" == some "ORIGINAL".toUTF8.toList
+#guard (runSrcIn seededWorld "true >out").map (fun p => (flowStatus p.1, fileBytes p.2.1 "/out")) ==
+  some (0, some [])
+#guard (runSrcIn seededWorld "true >out <missing").map (fun p => (flowStatus p.1, fileBytes p.2.1 "/out")) ==
+  some (1, some [])
+#guard (runSrcIn seededWorld "true <missing >out").map (fun p => (flowStatus p.1, fileBytes p.2.1 "/out")) ==
+  some (1, some "ORIGINAL".toUTF8.toList)
+#guard (runSrcIn seededWorld "{ true; } >out").map (fun p => (flowStatus p.1, fileBytes p.2.1 "/out")) ==
+  some (0, some [])
+#guard (runSrcIn seededWorld "(true >out)").map (fun p => (flowStatus p.1, fileBytes p.2.1 "/out")) ==
+  some (0, some [])
+#guard (runSrcIn seededWorld "true >out >/missing-dir/file").map
+    (fun p => (flowStatus p.1, fileBytes p.2.1 "/out")) == some (1, some [])
+#guard (runSrcIn seededWorld "true >out <missing").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrcIn seededWorld "X=1; true >out").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
 
 -- Numeric comparisons: an arithmetic error in either operand is
 -- false (status 1), not numeric zero, and the environment reached
