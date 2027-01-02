@@ -130,6 +130,20 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "case abc in [a]??) false ;; esac" == some 1
 #guard statusOf "case abc in [d]??) true ;; esac" == some 0
 #guard statusOf "case abc in [d]??) false ;; esac" == some 0
+-- `?` and bracket classes consume one UTF-8 character, not one byte:
+-- `é` is two bytes, so `?` matches it and `??` does not. The
+-- bytewise reading would give the opposite answers.
+#guard statusOf "case é in ?) true ;; esac" == some 0
+#guard statusOf "case é in ?) false ;; esac" == some 1
+#guard statusOf "case é in ??) true ;; esac" == some 0
+#guard statusOf "case é in ??) false ;; esac" == some 0
+#guard statusOf "case é in *) true ;; esac" == some 0
+#guard statusOf "case aé in ??) true ;; esac" == some 0
+#guard statusOf "case aé in ?) true ;; esac" == some 0
+#guard statusOf "case éé in ??) true ;; esac" == some 0
+#guard statusOf "case éé in ?) true ;; esac" == some 0
+#guard statusOf "case a in ?) true ;; esac" == some 0
+#guard statusOf "case a in ??) true ;; esac" == some 0
 #guard runSrc "case abc in $x) true ;; esac" == none
 #guard runSrc "case abc in *(a)) true ;; esac" == none
 #guard runSrc "true | true" == none
@@ -213,6 +227,24 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=hello; [[ $X = [a-z]ello ]]" == some 0
 #guard statusOf "X=hello; [[ $X = h* || $X = zz ]]" == some 0
 #guard statusOf "X=hello; [[ $X =~ ^h ]]" == none
+-- A non-ASCII subject is matched by character: `?` consumes
+-- the whole two-byte `é`, `??` needs a second character, and
+-- a bracket class matches the whole character.
+#guard statusOf "X=é; [[ $X = ? ]]" == some 0
+#guard statusOf "X=é; [[ $X = ?? ]]" == some 1
+#guard statusOf "X=é; [[ $X = * ]]" == some 0
+#guard statusOf "X=é; [[ $X = [é] ]]" == some 0
+#guard statusOf "X=é; [[ $X = [^é] ]]" == some 1
+#guard statusOf "X=é; [[ $X = [^a-z] ]]" == some 0
+#guard statusOf "X=é; [[ $X = [a-ÿ] ]]" == some 0
+#guard statusOf "X=aé; [[ $X = ?? ]]" == some 0
+#guard statusOf "X=aé; [[ $X = ? ]]" == some 1
+#guard statusOf "X=aé; [[ $X = ?é ]]" == some 0
+#guard statusOf "X=aé; [[ $X = é? ]]" == some 1
+#guard statusOf "X=éé; [[ $X = ?? ]]" == some 0
+#guard statusOf "X=éé; [[ $X = ? ]]" == some 1
+#guard statusOf "X=a; [[ $X = ? ]]" == some 0
+#guard statusOf "X=a; [[ $X = ?? ]]" == some 1
 
 -- `[[ ]]` numeric comparisons evaluate operands as arithmetic:
 -- hex, octal, base#digits, expressions, and non-numeric or unset

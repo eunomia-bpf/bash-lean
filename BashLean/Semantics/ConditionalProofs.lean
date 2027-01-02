@@ -62,11 +62,24 @@ theorem compileCondPattern_param_star {env : Env} {n : String}
 
 theorem matchPattern_star {env : Env} {subject : String}
     (hs : staticString? env
-        ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩ = some subject) :
+        ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩ = some subject)
+    (hvalid : utf8Chars subject.toUTF8.toList ≠ none) :
     matchPattern env
         ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩
         ⟨⟨0, 0⟩, [.star]⟩ = some true := by
-  simp only [matchPattern, hs, compileCondPattern_star, casePatternMatches_all]
+  simp only [matchPattern, hs, compileCondPattern_star]
+  unfold casePatternMatchesAny
+  by_cases hascii : subject.toUTF8.toList.all (· < 128) = true
+  · rw [if_pos hascii, casePatternMatches_all]
+  · rw [if_neg hascii]
+    unfold casePatternMatchesUTF8
+    cases hdec : utf8Chars subject.toUTF8.toList with
+    | none => exact absurd hdec hvalid
+    | some chars =>
+        have hlen : subject.toUTF8.toList.length <
+            [GlobTok.all].length + subject.toUTF8.toList.length + 1 := by omega
+        simp only
+        rw [globMatchUTF8Fuel_all subject.toUTF8.toList hlen]
 
 /-- A literal `5` operand evaluates to `5` without changing `Env`. -/
 theorem arithOperand_lit (env : Env) :

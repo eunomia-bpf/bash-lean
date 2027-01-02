@@ -606,8 +606,10 @@ def casePatternsMatches (env : Env) (subject : List UInt8) :
       match compileCasePattern w.parts with
       | none => none
       | some toks =>
-        if casePatternMatches toks subject then some true
-        else casePatternsMatches env subject ws
+        match casePatternMatchesAny toks subject with
+        | none => none
+        | some true => some true
+        | some false => casePatternsMatches env subject ws
 
 /-- Run `(( expr ))` as a command. The expression expands statically
 and evaluates; the status is `0` for a nonzero value and `1` for
