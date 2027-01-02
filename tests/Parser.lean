@@ -578,4 +578,38 @@ def issue (src : String) : Option Problem :=
     w.parts | return false
   return a == "a".toUTF8 && b == "b".toUTF8 && c == "c".toUTF8
 
+-- A bare `!` / `time` prefix is a complete pipeline only at a list
+-- terminator (end of input, `;` or a newline). Before `&` or `)` it
+-- still needs a command, as GNU Bash 5.2 rejects these.
+def rejected (src : String) : Bool :=
+  match parseScript {} src.toUTF8 with
+  | .failed _ => true
+  | .parsed _ _ => false
+
+#guard rejected "! &"
+#guard rejected "(!)"
+#guard rejected "(time)"
+#guard rejected "( ! )"
+#guard rejected "! | true"
+
+-- The terminator forms stay valid: `( ! ; )`, a lone `!`, a prefix
+-- before `;`, and `time` at end of input.
+#guard parses "( ! ; )" fun s => Id.run do
+  let [⟨_, .compound (.subshell body) _⟩] := s.body.commands | return false
+  let [⟨chain, .semicolon⟩] := body.terminated | return false
+  let .prefixOnly _ := chain.first | return false
+  return body.final.isNone
+#guard parses "!" fun s =>
+  match s.body.final with
+  | some ⟨.prefixOnly _, []⟩ => s.body.terminated.isEmpty
+  | _ => false
+#guard parses "! ; true" fun s => Id.run do
+  let [⟨chain, .semicolon⟩] := s.body.terminated | return false
+  match chain.first with
+  | .prefixOnly _ => s.body.final.isSome
+  | _ => false
+#guard parses "time" fun s =>
+  match s.body.final with
+  | some ⟨.prefixOnly _, []⟩ => s.body.terminated.isEmpty
+  | _ => false
 end ParserTests
