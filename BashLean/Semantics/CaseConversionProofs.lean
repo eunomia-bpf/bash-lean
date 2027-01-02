@@ -18,24 +18,24 @@ namespace BashLean.Semantics
 theorem expandChangeCase_unset {env : Env} {n : String}
     {upper all : Bool} {pattern : Option (List WordPart)}
     (h : Env.lookup env n = none) :
-    expandChangeCase env (.variable n.toUTF8 none) upper all pattern = some [] := by
-  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, h]
+    expandChangeCase env (some (Env.lookup env n)) upper all pattern = some [] := by
+  simp [expandChangeCase, h]
 
 theorem expandToggleCase_unset {env : Env} {n : String}
     {all : Bool} {pattern : Option (List WordPart)}
     (h : Env.lookup env n = none) :
-    expandToggleCase env (.variable n.toUTF8 none) all pattern = some [] := by
-  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, h]
+    expandToggleCase env (some (Env.lookup env n)) all pattern = some [] := by
+  simp [expandToggleCase, h]
 
 /-- A set ASCII variable with no pattern converts the whole value when
 `all` is true. -/
 theorem expandChangeCase_none_all {env : Env} {n v : String}
     {upper : Bool} (h : Env.lookup env n = some v)
     (hv : caseSupported none v.toUTF8.toList = true) :
-    expandChangeCase env (.variable n.toUTF8 none) upper true none =
+    expandChangeCase env (some (Env.lookup env n)) upper true none =
       some ((if upper then upperChar else lowerChar) v.toUTF8.toList) := by
   rw [expandChangeCase.eq_def]
-  simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, hv, ite_true]
+  simp only [h, hv, ite_true]
   rw [applyCase_none_all]
 
 /-- A set ASCII variable with no pattern toggles the whole value when
@@ -43,9 +43,9 @@ theorem expandChangeCase_none_all {env : Env} {n v : String}
 theorem expandToggleCase_none_all {env : Env} {n v : String}
     (h : Env.lookup env n = some v)
     (hv : caseSupported none v.toUTF8.toList = true) :
-    expandToggleCase env (.variable n.toUTF8 none) true none =
+    expandToggleCase env (some (Env.lookup env n)) true none =
       some (toggleApply true none v.toUTF8.toList) := by
   rw [expandToggleCase.eq_def]
-  simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, hv, ite_true]
+  simp only [h, hv, ite_true]
 
 end BashLean.Semantics

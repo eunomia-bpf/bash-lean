@@ -2,39 +2,39 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Subscript
 
 /-!
 # Static word expansion
 
-The statically determined fragment of word expansion: literals, backslash
-escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
-operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, and the literal
-pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
-`${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
+The statically determined fragment of word expansion: literals, backslash escapes, single quotes, ANSI-C quoting, continuations, bare
+`$NAME` / `${NAME}` / `${#NAME}` lookups, the non-assigning,
+non-aborting default
+operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and `${NAME:+word}` with recursively expanded operands, and the literal
+pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
 expand statically to byte strings without glob metacharacters, quoting
 characters, backslashes or substitution syntax, and the case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
-`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), and the
-substring operators `${NAME:offset[:length]}` (see
-`BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), the prefix name lists
-`${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
-variables (ASCII values only; see `expandTransform`). Every other
-construct — command or process substitution, arithmetic, globs, tilde,
+`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`),
+and the substring operators `${NAME:offset[:length]}` (see
+`BashLean.Semantics.Substring`), and indirect expansions `${!NAME}`
+whose value names the variable to expand (see `resolveIndirect`), the
+prefix name lists `${!prefix*}` and `${!prefix@}` (see `expandNames`),
+and the transforms `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and
+`${NAME@Q}` (ASCII only; see `expandTransform`). Every other construct —
+command or process substitution, arithmetic, globs, tilde,
 brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
 `${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+positional and special parameters, all-elements subscripts `${NAME[@]}`
+and `${NAME[*]}` — is rejected with `none`
+rather than approximated. Scalar subscripts `${NAME[idx]}` are handled
+generically through `paramValue` (see `BashLean.Semantics.Subscript`):
+on a scalar, index `0` or `-1` selects the value and every other index
+selects nothing. This is the boundary at which the redirection and
+pipeline layer below takes over: a redirect operand is only acted on when its expansion is statically determined.
 -/
 
 namespace BashLean.Semantics
@@ -48,20 +48,11 @@ def varName? : Parameter (List WordPart) → Option String
 
 /-- Expand a statically determined parameter. Only plain named variables
 occur; anything else is not statically determined. -/
-def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
-  | .variable name none =>
-    match String.fromUTF8? name with
-    | some n => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
-    | none => none
-  | _ => none
-
-/-- Look up a plain named variable: `some (Env.lookup env n)` when the
-parameter is a named variable with a decodable name, `none` for every
-other parameter shape. -/
-def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option String) :=
-  match varName? p with
-  | some n => some (Env.lookup env n)
+def expandParam (val : Option (Option String)) : Option (List UInt8) :=
+  match val with
   | none => none
+  | some none => some []
+  | some (some v) => some v.toUTF8.toList
 
 mutual
 /-- The nonempty pieces of an operand after Bash removes its double quotes. -/
@@ -239,7 +230,9 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
     | .error _ => none
   | .doubleQuoted parts => whenQuotedOk parts (expandParts env parts)
   | .localized parts => whenQuotedOk parts (expandParts env parts)
-  | .parameter (.bare p) => expandParam env p
+  | .parameter (.bare p) => match paramValue p env with
+    | none => none
+    | some val => expandParam (some val)
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | .parameter (.names stem mode) => expandNames env stem mode
   | _ => none
@@ -265,10 +258,10 @@ operand containing dynamic parts does not reject the word. The assigning
 operators `=` / `:=` mutate the environment and the error operators `?` /
 `:?` abort the shell, so neither has a pure expansion and both return
 `none`. -/
-def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool →
+def expandDefaulting : Env → Option (Option String) → DefaultOp → Bool →
     List WordPart → Option (List UInt8)
-  | env, p, op, testNull, operand =>
-    match lookupVar p env with
+  | env, val, op, testNull, operand =>
+    match val with
     | none => none
     | some val =>
       match op with
@@ -312,10 +305,10 @@ def literalPartsOk : List WordPart → Bool
 
 /-- Expand pattern removal `${NAME#pat}` / `${NAME##pat}` / `${NAME%pat}` /
 `${NAME%%pat}` for a named variable. -/
-def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
+def expandRemove : Env → Option (Option String) → Side → Bool → List WordPart →
     Option (List UInt8)
-  | env, p, side, _, pattern =>
-    match lookupVar p env with
+  | env, val, side, _, pattern =>
+    match val with
     | none => none
     | some val =>
       match val with
@@ -333,10 +326,10 @@ termination_by _ _ _ _ pattern => sizeOf pattern + 1
 /-- Expand replacement `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` for a named variable. An
 absent replacement deletes the matched bytes. -/
-def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List WordPart →
+def expandReplace : Env → Option (Option String) → ReplaceMode → List WordPart →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, mode, pattern, replacement =>
-    match lookupVar p env with
+  | env, val, mode, pattern, replacement =>
+    match val with
     | none => none
     | some val =>
       match val with
@@ -401,7 +394,9 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
       | none => none
       | some rest => some (bs.map GlobTok.lit ++ rest)
   | .parameter (.bare p) :: ps =>
-    match expandParam env p with
+    match (match paramValue p env with
+      | none => none
+      | some val => expandParam (some val)) with
     | none => none
     | some bs =>
       match compileBytes bs with
@@ -438,10 +433,10 @@ termination_by ps => sizeOf ps
 /-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
 `${NAME,,pat}` for a named variable. Values and patterns outside
 `caseSupported`, including an empty pattern, reject the word. -/
-def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
+def expandChangeCase : Env → Option (Option String) → Bool → Bool →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, upper, all, pattern =>
-    match lookupVar p env with
+  | env, val, upper, all, pattern =>
+    match val with
     | none => none
     | some val =>
       match val with
@@ -459,10 +454,10 @@ termination_by _ _ _ _ pattern => sizeOf pattern + 1
 
 /-- Expand `${NAME~pat}` / `${NAME~~pat}` for a named variable,
 toggling the case of matching characters. -/
-def expandToggleCase : Env → Parameter (List WordPart) → Bool →
+def expandToggleCase : Env → Option (Option String) → Bool →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, all, pattern =>
-    match lookupVar p env with
+  | env, val, all, pattern =>
+    match val with
     | none => none
     | some val =>
       match val with
@@ -631,23 +626,20 @@ shell's prompt, quoting and word-splitting state, so they return
 `none`, as do non-ASCII values. An unset variable expands to empty
 for every transform, matching Bash, where only a set-but-empty value
 quotes as `''` under `@Q`. -/
-def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
+def expandTransform (val : Option (Option String)) (n : String) (t : Transform) :
     Option (List UInt8) :=
-  match varName? p with
+  match val with
   | none => none
-  | some n =>
-    match Env.lookup env n with
-    | none => some []
-    | some v =>
-      let bs := v.toUTF8.toList
-      if !asciiBytes bs then none
+  | some none => some []
+  | some (some v) =>
+      if !asciiBytes v.toUTF8.toList then none
       else match t with
-        | .upper => some (applyCase true true none bs)
-        | .lower => some (applyCase false true none bs)
-        | .upperFirst => some (applyCase true false none bs)
-        | .quoted => some (quoteBytes bs)
-        | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
-        | .escaped => some (decodeEscapes bs)
+        | .upper => some (applyCase true true none v.toUTF8.toList)
+        | .lower => some (applyCase false true none v.toUTF8.toList)
+        | .upperFirst => some (applyCase true false none v.toUTF8.toList)
+        | .quoted => some (quoteBytes v.toUTF8.toList)
+        | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes v.toUTF8.toList)
+        | .escaped => some (decodeEscapes v.toUTF8.toList)
         | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form
@@ -659,20 +651,37 @@ removal and replacement forms handled by `expandRemove` and
 def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | env, true, p, op => expandIndirect env p op
-  | env, false, p, .value => expandParam env p
-  | env, false, p, .length =>
-    match varName? p with
-    | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+  | env, false, p, .value => match paramValue p env with
     | none => none
-  | env, false, p, .defaulting op testNull operand => expandDefaulting env p op testNull operand
-  | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
-  | env, false, p, .replace mode pattern replacement =>
-    expandReplace env p mode pattern replacement
-  | env, false, p, .changeCase upper all pattern => expandChangeCase env p upper all pattern
-  | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
-  | env, false, p, .substring offset length => expandSubstring env p offset length
-  | env, false, p, .transform t => expandTransform env p t
-termination_by _ _ _ op => sizeOf op + 2
+    | some val => expandParam (some val)
+  | env, false, p, .length => match paramValue p env with
+    | none => none
+    | some none => some "0".toUTF8.toList
+    | some (some v) => some ((toString v.length).toUTF8.toList)
+  | env, false, p, .defaulting op testNull operand => match paramValue p env with
+    | none => none
+    | some val => expandDefaulting env (some val) op testNull operand
+  | env, false, p, .remove side longest pattern => match paramValue p env with
+    | none => none
+    | some val => expandRemove env (some val) side longest pattern
+  | env, false, p, .replace mode pattern replacement => match paramValue p env with
+    | none => none
+    | some val => expandReplace env (some val) mode pattern replacement
+  | env, false, p, .changeCase upper all pattern => match paramValue p env with
+    | none => none
+    | some val => expandChangeCase env (some val) upper all pattern
+  | env, false, p, .toggleCase all pattern => match paramValue p env with
+    | none => none
+    | some val => expandToggleCase env (some val) all pattern
+  | env, false, p, .substring offset length => match paramValue p env with
+    | none => none
+    | some val => expandSubstring env (some val) offset length
+  | env, false, p, .transform t => match paramValue p env with
+    | none => none
+    | some val => match paramName? p with
+      | none => none
+      | some n => expandTransform (some val) n t
+termination_by _ _ p op => sizeOf p + sizeOf op + 2
 
 /-- Resolve an indirect expansion `${!NAME…}` to the parameter the
 operator applies to. The referrer must be a plain named variable whose
@@ -699,46 +708,46 @@ not a second copy. Every operator the direct form expands is handled
 here, including substring, case conversion and toggle. -/
 def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
-  | env, p, .value =>
+  | env, p, op =>
     match resolveIndirect env p with
-    | some q => expandParam env q
     | none => none
-  | env, p, .length =>
-    match resolveIndirect env p with
-    | some q =>
-      match varName? q with
-      | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
-      | none => none
-    | none => none
-  | env, p, .defaulting op testNull operand =>
-    match resolveIndirect env p with
-    | some q => expandDefaulting env q op testNull operand
-    | none => none
-  | env, p, .remove side longest pattern =>
-    match resolveIndirect env p with
-    | some q => expandRemove env q side longest pattern
-    | none => none
-  | env, p, .replace mode pattern replacement =>
-    match resolveIndirect env p with
-    | some q => expandReplace env q mode pattern replacement
-    | none => none
-  | env, p, .transform t =>
-    match resolveIndirect env p with
-    | some q => expandTransform env q t
-    | none => none
-  | env, p, .substring offset length =>
-    match resolveIndirect env p with
-    | some q => expandSubstring env q offset length
-    | none => none
-  | env, p, .changeCase upper all pattern =>
-    match resolveIndirect env p with
-    | some q => expandChangeCase env q upper all pattern
-    | none => none
-  | env, p, .toggleCase all pattern =>
-    match resolveIndirect env p with
-    | some q => expandToggleCase env q all pattern
-    | none => none
+    | some q => match op with
+      | .value => expandParam (paramLookup q env)
+      | .length => match paramLookup q env with
+        | none => none
+        | some none => some "0".toUTF8.toList
+        | some (some v) => some ((toString v.length).toUTF8.toList)
+      | .defaulting op testNull operand => expandDefaulting env (paramLookup q env) op testNull operand
+      | .remove side longest pattern => expandRemove env (paramLookup q env) side longest pattern
+      | .replace mode pattern replacement => expandReplace env (paramLookup q env) mode pattern replacement
+      | .transform t => match varName? q with
+        | none => none
+        | some n => expandTransform (paramLookup q env) n t
+      | .substring offset length => expandSubstring env (paramLookup q env) offset length
+      | .changeCase upper all pattern => expandChangeCase env (paramLookup q env) upper all pattern
+      | .toggleCase all pattern => expandToggleCase env (paramLookup q env) all pattern
 termination_by _ _ op => sizeOf op + 1
+
+/-- The value an operator reads from a parameter, following a scalar
+subscript when present: index `0` or `-1` selects the variable's
+value, every other index selects nothing, and a non-static index or
+an all-elements subscript rejects. Index parts are a proper subterm. -/
+def paramValue : Parameter (List WordPart) → Env → Option (Option String)
+  | .variable name (some (.index parts)), env =>
+    match paramName? (.variable name (some (.index parts))) with
+    | none => none
+    | some _ =>
+      match expandParts env parts with
+      | none => none
+      | some bs => subscriptIndexValue env bs name
+  | .variable _ (some (.all _)), _ => none
+  | p, env => paramLookup p env
+termination_by p _ => sizeOf p
+decreasing_by
+  have h : sizeOf (Parameter.variable name (some (Subscript.index parts))) = 1 + sizeOf name + sizeOf (some (Subscript.index parts)) := rfl
+  have h2 : sizeOf (some (Subscript.index parts) : Option (Subscript (List WordPart))) = 1 + sizeOf (Subscript.index parts) := rfl
+  have h3 : sizeOf (Subscript.index parts) = 1 + sizeOf parts := rfl
+  omega
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
 expand recursively and must read as statically determined integers
@@ -747,10 +756,10 @@ counts from the end, and a negative length drops that many characters
 from the end of the value. A start before the value, or an end before
 the start, rejects the word, matching Bash's error; an absent length
 runs to the end. An unset variable expands to empty. -/
-def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
+def expandSubstring : Env → Option (Option String) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
-  | env, p, offset, length =>
-    match if boundsOk offset length then lookupVar p env else none with
+  | env, val, offset, length =>
+    match if boundsOk offset length then val else none with
     | none => none
     | some val =>
       match val with
@@ -772,6 +781,7 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
                 | none => none
                 | some len => substringOf off (some len) v
 termination_by _ _ offset length => sizeOf offset + sizeOf length + 1
+
 end
 
 /-- Expand a statically determined word to bytes, or `none` when any part

@@ -193,6 +193,50 @@ def trWord (t : Transform) : Word :=
 def indirectWord (op : ParamOp (List WordPart)) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "REF".toUTF8 none) op)]⟩
 
+/-- A `${V[idx]…}` subscript word on variable `V`. -/
+def subWord (idx : List WordPart) (op : ParamOp (List WordPart)) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 (some (.index idx))) op)]⟩
+
+def litIdx (s : String) : List WordPart := [.literal s.toUTF8]
+
+-- Scalar subscripts: index `0` and `-1` select the value, every other
+-- index selects nothing (empty, or unset for the defaulting operators).
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") .value) == some "hello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "-1") .value) == some "hello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1") .value) == some []
+#guard staticWord? [("V", "hello")] (subWord (litIdx "10") .value) == some []
+#guard staticWord? [("V", "hello")] (subWord (litIdx "-2") .value) == some []
+#guard staticWord? [("V", "hello")] (subWord (litIdx "010") .value) == some []
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1+1") .value) == some []
+#guard staticWord? [("V", "hello")] (subWord [.parameter (.bare (.variable "x".toUTF8 none))] .value) == some "hello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord [] .value) == some "hello".toUTF8.toList
+#guard staticWord? [] (subWord (litIdx "0") .value) == some []
+#guard staticWord? [] (subWord (litIdx "1") .value) == some []
+#guard staticWord? [("V", "")] (subWord (litIdx "0") .value) == some []
+-- Impure or failing indices reject the word.
+#guard staticWord? [("V", "hello")] (subWord (litIdx "x=1") .value) == none
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1/0") .value) == none
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") .length) == some "5".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1") .length) == some "0".toUTF8.toList
+#guard staticWord? [] (subWord (litIdx "0") .length) == some "0".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1") (.defaulting .useDefault true [.literal "d".toUTF8])) == some "d".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.defaulting .useDefault true [.literal "d".toUTF8])) == some "hello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1") (.defaulting .useAlternate true [.literal "a".toUTF8])) == some []
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.defaulting .useAlternate true [.literal "a".toUTF8])) == some "a".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.remove .start false [.literal "h".toUTF8])) == some "ello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1") (.remove .start false [.literal "h".toUTF8])) == some []
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.replace .first [.literal "l".toUTF8] (some [.literal "L".toUTF8]))) == some "heLlo".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.substring [.literal "1".toUTF8] (some [.literal "2".toUTF8]))) == some "el".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.changeCase true false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.toggleCase true none)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.transform .quoted)) == some "'hello'".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.transform .upper)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("V", "hello")] (subWord (litIdx "1") (.transform .quoted)) == some []
+#guard staticWord? [("V", "hello")] (subWord (litIdx "0") (.transform .assignment)) == some "V='hello'".toUTF8.toList
+-- All-elements subscripts stay rejected.
+#guard staticWord? [("V", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 (some (.all .at))) .value)]⟩ == none
+#guard staticWord? [("V", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 (some (.all .star))) .value)]⟩ == none
+
 -- Indirect: one level of resolution, through the direct expanders.
 #guard staticWord? [("REF", "X"), ("X", "hello")] (indirectWord .value) == some "hello".toUTF8.toList
 #guard staticWord? [("REF", "X")] (indirectWord .value) == some []
