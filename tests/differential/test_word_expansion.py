@@ -299,6 +299,24 @@ SUBSTRING_CASES = [
     ("hello", "1", "0", ""),
     ("hello", " 1 ", " 3 ", "ell"),
     ("hello", " +1 ", None, "ello"),
+    # Unary signs fold like arithmetic: any number of signs, whitespace
+    # between them; a lone sign is an error (expected None).
+    ("hello", "--1", None, "ello"),
+    ("hello", "---1", None, "o"),
+    ("hello", "- -1", None, "ello"),
+    ("hello", "+-1", None, "o"),
+    ("hello", "-+1", None, "o"),
+    ("hello", "++1", None, "ello"),
+    ("hello", " - 2 ", None, "lo"),
+    ("hello", "--0x1", None, "ello"),
+    ("hello", "0", "--2", "he"),
+    ("hello", " - --1 ", None, "o"),
+    ("hello", "-- --1", None, "ello"),
+    ("hello", "1", "--1", "e"),
+    ("hello", "-", None, None),
+    ("hello", "+", None, None),
+    ("hello", " - ", None, None),
+    ("hello", "0", "-", None),
     ("hello", "", "2", "he"),
     ("hello", "  ", None, "hello"),
     ("hello", "1", "", ""),
@@ -385,7 +403,16 @@ SUBSTRING_CASES = [
 
 def bash_substring(value, offset, length):
     prefix = "unset X\n" if value is None else f"X={value!r}\n"
+    # A space after the colon: without it, a leading '-' would be read
+    # as the `:-` default operator and a '+' as the `:+` one, so the
+    # bound would never reach arithmetic evaluation. An empty offset
+    # keeps the plain form: `${X: }` is a bad substitution in Bash,
+    # while the Lean side reads an empty bound as `0`.
     expr = "${X:" + offset + ("" if length is None else ":" + length) + "}"
+    if offset and (offset[0] in "-+"):
+        expr = "${X: " + offset + ("" if length is None else ":" + length) + "}"
+    if length and (length[0] in "-+"):
+        expr = "${X:" + offset + ": " + length + "}"
     proc = subprocess.run(
         ["bash", "--noprofile", "--norc", "-c",
          prefix + f"printf '%s' \"{expr}\"\n"],

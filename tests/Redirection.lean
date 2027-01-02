@@ -547,6 +547,36 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
     == some "el".toUTF8.toList
 #guard staticWord? [("X", "hello")] (substrWord (bound "\t\n ") none)
     == some "hello".toUTF8.toList
+-- Unary signs fold like arithmetic: any number of signs, whitespace
+-- between them; a lone sign rejects (probed against GNU Bash).
+#guard staticWord? [("X", "hello")] (substrWord (bound "--1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "---1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "- -1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "+-1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "-+1") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "++1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " - 2 ") none)
+    == some "lo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "--0x1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "--2")))
+    == some "he".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " - --1 ") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "-- --1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "--1")))
+    == some "e".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "-") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "+") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound " - ") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "-"))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "\r1") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1\r") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "\u000B1") none) == none
