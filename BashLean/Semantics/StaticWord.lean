@@ -11,31 +11,25 @@ The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
 `${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
 operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, and the literal
-pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
-`${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
-`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
-expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, and the case-conversion
-operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
-`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), and the
-substring operators `${NAME:offset[:length]}` (see
-`BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), the prefix name lists
-`${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
-variables (ASCII values only; see `expandTransform`). Every other
-construct — command or process substitution, arithmetic, globs, tilde,
-brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
-and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
-exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
-`${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+`${NAME:+word}` with recursively expanded operands, the pattern removal
+and replacement operators `${NAME#pat}`, `${NAME##pat}`, `${NAME%pat}`,
+`${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`, `${NAME/#pat/repl}`
+and `${NAME/%pat/repl}` whose patterns compile as globs (`*`, `?`,
+bracket classes; see `GlobPattern` for the matcher) and whose replacements
+compile with an unquoted `&` standing for the matched text, the
+case-conversion operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`,
+`${NAME,,pat}`, `${NAME~pat}` and `${NAME~~pat}` (see
+`BashLean.Semantics.CaseConversion` for the bytewise maps), the substring
+operators `${NAME:offset[:length]}` (see `BashLean.Semantics.Substring`),
+indirect expansions `${!NAME}` (see `resolveIndirect`), the prefix name
+lists `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the
+transforms `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain
+named variables (ASCII values only; see `expandTransform`). Every other
+construct — command or process substitution, arithmetic, tilde, brace
+expansion, the assigning defaults and the aborting `${NAME?word}` forms,
+the other transforms, positional and special parameters, subscripts —
+is rejected with `none` rather than approximated. This is the boundary at
+which the redirection and pipeline layer takes over.
 -/
 
 namespace BashLean.Semantics

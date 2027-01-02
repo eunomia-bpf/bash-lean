@@ -546,8 +546,10 @@ def namesWord (stem : String) (mode : AllElements) : Word :=
 #guard patExpand "cmd ${X#h}" [("X", "hello")] == some "ello".toUTF8.toList
 #guard patExpand "cmd ${X##h}" == some "ello".toUTF8.toList
 #guard patExpand "cmd ${X%%o}" == some "hell".toUTF8.toList
-#guard patExpand "cmd ${X#*}" == none
-#guard patExpand "cmd ${X#\"h\"}" == none
+#guard patExpand "cmd ${X#*}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X##*}" == some "".toUTF8.toList
+#guard patExpand "cmd ${X#\"h\"}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X#\\h}" == some "ello".toUTF8.toList
 #guard patExpand "cmd ${X#he}" [] == some []
 #guard patExpand "cmd ${X%na}" [("X", "banana")] == some "bana".toUTF8.toList
 #guard patExpand "cmd ${X#ba}" [("X", "banana")] == some "nana".toUTF8.toList
@@ -790,6 +792,84 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X//n/}" [("X", "banana")] == some "baaa".toUTF8.toList
 #guard patExpand "cmd ${X#h}" [("X", "ah")] == some "ah".toUTF8.toList
 #guard patExpand "cmd ${X%h}" [("X", "ha")] == some "ha".toUTF8.toList
+
+-- Glob patterns in removal and replacement, matching GNU Bash.
+#guard patExpand "cmd ${X#h*}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X##h*}" == some "".toUTF8.toList
+#guard patExpand "cmd ${X%l*}" == some "hel".toUTF8.toList
+#guard patExpand "cmd ${X%%l*}" == some "he".toUTF8.toList
+#guard patExpand "cmd ${X##*}" == some "".toUTF8.toList
+#guard patExpand "cmd ${X%%*}" == some "".toUTF8.toList
+#guard patExpand "cmd ${X#?}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X%?}" == some "hell".toUTF8.toList
+#guard patExpand "cmd ${X%*o}" == some "hell".toUTF8.toList
+#guard patExpand "cmd ${X#*b}" [("X", "abc")] == some "c".toUTF8.toList
+#guard patExpand "cmd ${X##*b}" [("X", "abc")] == some "c".toUTF8.toList
+#guard patExpand "cmd ${X%*b}" [("X", "abc")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X%%*b}" [("X", "abc")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X%*}" [("X", "abc")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X#*}" [("X", "abc")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X/[ab]*/X}" [("X", "abc")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//[ab]/-}" [("X", "abc")] == some "--c".toUTF8.toList
+#guard patExpand "cmd ${X//[^a]/-}" [("X", "abc")] == some "a--".toUTF8.toList
+#guard patExpand "cmd ${X//l*/X}" == some "heX".toUTF8.toList
+#guard patExpand "cmd ${X//o*/X}" == some "hellX".toUTF8.toList
+#guard patExpand "cmd ${X//?*/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*l/X}" == some "Xo".toUTF8.toList
+#guard patExpand "cmd ${X//h*/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*o/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*e/X}" == some "Xllo".toUTF8.toList
+#guard patExpand "cmd ${X//he*/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*lo/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*ll*/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//**/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/#h*/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/%l*/X}" == some "heX".toUTF8.toList
+#guard patExpand "cmd ${X/#*/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/%*/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/#he*lo/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/%he*lo/X}" == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/h?/X}" == some "Xllo".toUTF8.toList
+#guard patExpand "cmd ${X//h?/X}" == some "Xllo".toUTF8.toList
+#guard patExpand "cmd ${X/#*a/X}" [("X", "abc")] == some "Xbc".toUTF8.toList
+#guard patExpand "cmd ${X/%*b/X}" [("X", "abc")] == some "abc".toUTF8.toList
+#guard patExpand "cmd ${X/#*b/X}" [("X", "abc")] == some "Xc".toUTF8.toList
+#guard patExpand "cmd ${X//*/X}" [("X", "ab")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//?/X}" [("X", "ab")] == some "XX".toUTF8.toList
+#guard patExpand "cmd ${X//?*/X}" [("X", "ab")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*?/X}" [("X", "ab")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//a*/X}" [("X", "ab")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*a/X}" [("X", "ab")] == some "Xb".toUTF8.toList
+#guard patExpand "cmd ${X//*/X}" [("X", "a")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*/X}" [("X", "")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/*/X}" [("X", "")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//?/X}" [("X", "")] == some "".toUTF8.toList
+#guard patExpand "cmd ${X/?/X}" [("X", "")] == some "".toUTF8.toList
+#guard patExpand "cmd ${X//a*/X}" [("X", "abcabc")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/*b/X}" [("X", "abcabc")] == some "Xc".toUTF8.toList
+#guard patExpand "cmd ${X//*b/X}" [("X", "abcabc")] == some "Xc".toUTF8.toList
+#guard patExpand "cmd ${X//a*/X}" [("X", "ba")] == some "bX".toUTF8.toList
+#guard patExpand "cmd ${X//*a/X}" [("X", "ba")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//a*/X}" [("X", "aaa")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//a*a/X}" [("X", "ababa")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X//*a/X}" [("X", "ababa")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/*a/X}" [("X", "ababa")] == some "X".toUTF8.toList
+#guard patExpand "cmd ${X/l/&}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X/l/\\&}" == some "he&lo".toUTF8.toList
+#guard patExpand "cmd ${X//l/\\&}" == some "he&&o".toUTF8.toList
+#guard patExpand "cmd ${X/l/*}" == some "he*lo".toUTF8.toList
+#guard patExpand "cmd ${X/l/\\*}" == some "he*lo".toUTF8.toList
+#guard patExpand "cmd ${X/l/\"L\"}" == some "heLlo".toUTF8.toList
+#guard patExpand "cmd ${X/l/'L'}" == some "heLlo".toUTF8.toList
+#guard patExpand "cmd ${X/\\h/H}" == some "Hello".toUTF8.toList
+-- An unquoted expansion is re-parsed as glob syntax; a quoted one is
+-- literal bytes.
+#guard patExpand "cmd ${X#\\he}" == some "llo".toUTF8.toList
+#guard patExpand "cmd ${X#\"$P\"}" [("X", "hello"), ("P", "h*")] == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X#$P}" [("X", "hello"), ("P", "h*")] == some "ello".toUTF8.toList
+-- POSIX classes, extglobs and other dynamic patterns stay rejected.
+#guard patExpand "cmd ${X/[:alpha:]/X}" [("X", "abc")] == some "Xbc".toUTF8.toList
+#guard patExpand "cmd ${X#@(*)}" == some "hello".toUTF8.toList
 
 -- Planning: file redirections, duplication order and fail-closed cases.
 #guard planFile [] .output .implicitFd .write (lit "/tmp/out") ==
