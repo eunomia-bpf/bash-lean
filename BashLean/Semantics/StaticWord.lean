@@ -2,6 +2,8 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.TransformQuoting
+import BashLean.Semantics.ArithExpand
 
 /-!
 # Static word expansion
@@ -24,14 +26,16 @@ substring operators `${NAME:offset[:length]}` (see
 slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
-variables (ASCII values only; see `expandTransform`). Every other
-construct — command or process substitution, arithmetic, globs, tilde,
-brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
-and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
-exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
-`${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
+`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}` and
+`${NAME@A}` on plain named variables (ASCII values only; see
+`expandTransform`), and pure arithmetic expansions `$(( ... ))` and
+`$[...]` (see `expandArith`). Every other construct — command or process
+substitution, mutating arithmetic, globs, tilde, brace expansion, the
+assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
+`${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
+expansion exists), the other transforms (`${NAME@P}`, `${NAME@a}`,
+`${NAME@K}`, `${NAME@k}`), positional and special parameters,
+subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
 when its expansion is statically determined.
@@ -242,8 +246,9 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | .parameter (.names stem mode) => expandNames env stem mode
+  | .arithmetic _ parts => expandArith env parts
   | _ => none
-termination_by p => sizeOf p
+termination_by p  => (sizeOf p, 0)
 
 /-- Expand a sequence of statically determined word parts, in order. -/
 def expandParts (env : Env) : List WordPart → Option (List UInt8)
@@ -255,7 +260,25 @@ def expandParts (env : Env) : List WordPart → Option (List UInt8)
       match expandParts env ps with
       | none => none
       | some rest => some (v ++ rest)
-termination_by ps => sizeOf ps
+termination_by ps  => (sizeOf ps, 0)
+
+/-- Expand a pure arithmetic part `$(( ... ))` or `$[...]`. The body
+parts expand recursively to the arithmetic source text, which is
+parsed and evaluated by `expandArithWord`; a mutating expression, an
+evaluation error, or a variable whose text mutates `Env` when
+evaluated rejects with `none`. -/
+def expandArith (env : Env) : List WordPart → Option (List UInt8)
+  | parts =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match String.fromUTF8? bs.toByteArray with
+      | none => none
+      | some src =>
+        match expandArithWord env src with
+        | some (v, env2) => if env2 == env then some v.toUTF8.toList else none
+        | none => none
+termination_by parts => (sizeOf parts, 1)
 
 /-- Expand a defaulting parameter `${NAME…word}`. Without a colon, only an
 unset variable triggers the default or suppresses the alternate; with a
@@ -283,7 +306,7 @@ def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool 
                     else expandParts env operand
         | none => some []
       | .assignDefault | .errorIfUnset => none
-termination_by _ _ _ _ operand => sizeOf operand + 1
+termination_by _ _ _ _ operand  => (sizeOf operand + 1, 0)
 
 /-- Whether a pattern or replacement byte string is a plain literal: no
 glob metacharacters, quoting characters, backslashes or substitution
@@ -328,7 +351,7 @@ def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List 
                       | .finish => removeSuffix bs v.toUTF8.toList)
                      else none
         | none => none
-termination_by _ _ _ _ pattern => sizeOf pattern + 1
+termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand replacement `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` for a named variable. An
@@ -354,7 +377,7 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
                         | none => none
                       else none
         | none => none
-termination_by _ _ _ pattern replacement => sizeOf pattern + sizeOf replacement + 1
+termination_by _ _ _ pattern replacement  => (sizeOf pattern + sizeOf replacement + 1, 0)
 
 /-- Compile a case-conversion pattern operand into glob tokens.
 Literals, continuations, escapes and quoted pieces are literal bytes;
@@ -433,7 +456,7 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     | none => none
     | some rest => (bracketTok parts).map (· :: rest)
   | _ :: _ => none
-termination_by ps => sizeOf ps
+termination_by ps  => (sizeOf ps, 0)
 
 /-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
 `${NAME,,pat}` for a named variable. Values and patterns outside
@@ -455,7 +478,7 @@ def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
           | some toks => if caseSupported (some toks) v.toUTF8.toList
                          then some (applyCase upper all (some toks) v.toUTF8.toList) else none
           | none => none
-termination_by _ _ _ _ pattern => sizeOf pattern + 1
+termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand `${NAME~pat}` / `${NAME~~pat}` for a named variable,
 toggling the case of matching characters. -/
@@ -476,150 +499,8 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
           | some toks => if caseSupported (some toks) v.toUTF8.toList
                          then some (toggleApply all (some toks) v.toUTF8.toList) else none
           | none => none
-termination_by _ _ _ pattern => sizeOf pattern + 1
+termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
-/-- Whether every byte is ASCII. The `@U`/`@L`/`@u`/`@Q` transforms
-depend on the locale for non-ASCII values, which `Env` does not
-determine, so non-ASCII values reject with `none`, as
-`caseSupported` does for case conversion. -/
-def asciiBytes (bs : List UInt8) : Bool := bs.all (· < 128)
-
-/-- The three-digit octal digits of a byte value, most significant first. -/
-def octDigit (d : Nat) : UInt8 := (48 + d).toUInt8
-
-def octal3 (n : Nat) : List UInt8 := [octDigit (n / 64), octDigit ((n / 8) % 8), octDigit (n % 8)]
-
-/-- Escape one byte inside a `$'…'` ANSI-C string: the named escapes
-Bash prints, `\'` and `\\`, and a three-digit octal escape for every
-other non-printable byte. Printable bytes pass through. -/
-def quoteByteAnsi (b : UInt8) : List UInt8 :=
-  match b with
-  | 7 => [92, 97] | 8 => [92, 98] | 9 => [92, 116] | 10 => [92, 110]
-  | 11 => [92, 118] | 12 => [92, 102] | 13 => [92, 114] | 27 => [92, 69]
-  | 39 => [92, 39] | 92 => [92, 92]
-  | _ => if 32 ≤ b && b ≤ 126 then [b] else 92 :: octal3 b.toNat
-
-/-- Is a byte printable ASCII? -/
-def isPrintableByte (b : UInt8) : Bool := 32 ≤ b && b ≤ 126
-
-/-- Single-quoted form: every embedded quote becomes `'\''`, other bytes
-pass through unchanged. -/
-def plainQuoted (bytes : List UInt8) : List UInt8 :=
-  39 :: bytes.flatMap (fun b => if b = 39 then [39, 92, 39, 39] else [b]) ++ [39]
-
-/-- `$'…'` form with each byte escaped by `quoteByteAnsi`. -/
-def ansiQuoted (bytes : List UInt8) : List UInt8 :=
-  [36, 39] ++ bytes.flatMap quoteByteAnsi ++ [39]
-
-/-- Re-quote an ASCII value byte-wise as GNU Bash 5.2 does for
-`${NAME@Q}`: a single-quoted string when every byte is printable
-ASCII, otherwise a `$'…'` ANSI-C string. A value that is exactly one
-single quote is the exception: Bash prints `\'` there, not the
-close-escape-reopen form. -/
-def quoteBytes (bytes : List UInt8) : List UInt8 :=
-  if bytes == [39] then [92, 39]
-  else if bytes.all isPrintableByte then plainQuoted bytes else ansiQuoted bytes
-
-/-- The value of a hexadecimal digit byte, or `16` when `b` is not one. -/
-def hexValue (b : UInt8) : Nat :=
-  let n := b.toNat
-  if 48 ≤ n && n ≤ 57 then n - 48
-  else if 65 ≤ n && n ≤ 70 then n - 65 + 10
-  else if 97 ≤ n && n ≤ 102 then n - 97 + 10
-  else 16
-
-
-/-- The single-byte escapes of ANSI-C quoting for `${NAME@E}`. -/
-def escapeByteE : UInt8 → Option UInt8
-  | 97 => some 7 | 98 => some 8 | 101 => some 27 | 69 => some 27
-  | 102 => some 12 | 110 => some 10 | 114 => some 13 | 116 => some 9
-  | 118 => some 11 | 92 => some 92 | 39 => some 39 | 34 => some 34
-  | 63 => some 63 | _ => none
-
-/-- Encode a Unicode code point as UTF-8 bytes, including the
-surrogate range, which Bash prints as its three-byte form. -/
-def utf8OfCode (n : Nat) : List UInt8 :=
-  if n < 128 then [n.toUInt8]
-  else if n < 2048 then [(192 + n / 64).toUInt8, (128 + n % 64).toUInt8]
-  else if n < 65536 then
-    [(224 + n / 4096).toUInt8, (128 + (n / 64) % 64).toUInt8,
-     (128 + n % 64).toUInt8]
-  else
-    [(240 + n / 262144).toUInt8, (128 + (n / 4096) % 64).toUInt8,
-     (128 + (n / 64) % 64).toUInt8, (128 + n % 64).toUInt8]
-
-/-- How many digits of `base` (8 or 16) occur at the head of `bs`,
-capped at `limit`. -/
-def digitCount : Nat → Nat → List UInt8 → Nat
-  | _, 0, _ => 0
-  | _, _, [] => 0
-  | base, limit, b :: bs =>
-    let d := if base = 8 then
-      if b.toNat < 48 || 56 < b.toNat then 8 else b.toNat - 48
-      else hexValue b
-    if d < base then digitCount base (limit - 1) bs + 1 else 0
-
-/-- The value of up to `limit` digits of `base` at the head of `bs`,
-reading most-significant first and stopping at the first non-digit. -/
-def digitValueOf (base limit : Nat) (bs : List UInt8) : Nat :=
-  let rec go : Nat → List UInt8 → Nat → Nat
-    | 0, _, acc => acc
-    | _, [], acc => acc
-    | k, b :: rest, acc =>
-      let d := if base = 8 then
-        if b.toNat < 48 || 56 < b.toNat then 8 else b.toNat - 48
-        else hexValue b
-      if d < base then go (k - 1) rest (acc * base + d) else acc
-  go limit bs 0
-
-/-- Decode ANSI-C escapes in a byte string for `${NAME@E}`, following
-the same rules as `decodeAnsiC` on the value's bytes: named escapes,
-`\cX` control bytes, up to three octal digits, up to two hexadecimal
-digits, and `\u`/`\U` code points (encoded as UTF-8, surrogates
-included). An escape with no valid digit stays literal, as does a
-trailing backslash or an unknown escape letter; a NUL byte ends the
-value, and everything after it is dropped. -/
-def decodeEscapes : List UInt8 → List UInt8
-  | [] => []
-  | b :: bs =>
-    if b != 92 then if b == 0 then [] else b :: decodeEscapes bs
-    else match bs with
-      | [] => [92]
-      | c :: cs =>
-        match escapeByteE c with
-        | some e => if e == 0 then [] else e :: decodeEscapes cs
-        | none =>
-          if c == 99 then
-            match cs with
-            | [] => [92, 99]
-            | x :: xs =>
-              let ctrl := if x == 63 then 127 else x &&& 31
-              ctrl :: decodeEscapes
-                (if x == 92 && xs.head? == some 92 then xs.tail else xs)
-          else if c == 120 then
-            let k := digitCount 16 2 cs
-            if k == 0 then 92 :: c :: decodeEscapes cs
-            else if digitValueOf 16 2 cs == 0 then []
-            else (digitValueOf 16 2 cs).toUInt8 :: decodeEscapes (cs.drop k)
-          else if c == 117 || c == 85 then
-            let k := digitCount 16 (if c == 117 then 4 else 8) cs
-            if k == 0 then 92 :: c :: decodeEscapes cs
-            else utf8OfCode (digitValueOf 16 (if c == 117 then 4 else 8) cs) ++
-              decodeEscapes (cs.drop k)
-          else if c.toNat < 48 || 56 < c.toNat then
-            92 :: c :: decodeEscapes cs
-          else
-            let k := digitCount 8 3 (c :: cs)
-            if digitValueOf 8 3 (c :: cs) == 0 then []
-            else (digitValueOf 8 3 (c :: cs)).toUInt8 :: decodeEscapes ((c :: cs).drop k)
-termination_by bs => bs.length
-decreasing_by
-  all_goals
-    simp only [List.length_cons, List.length_drop]
-    first
-      | (split <;> cases xs <;> simp_all <;> omega)
-      | (split <;> omega)
-      | omega
 
 /-- Expand a transform `${NAME@…}`. Only plain named variables with an
 ASCII value are statically determined, with an unset variable treated
@@ -672,7 +553,7 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, false, p, .toggleCase all pattern => expandToggleCase env p all pattern
   | env, false, p, .substring offset length => expandSubstring env p offset length
   | env, false, p, .transform t => expandTransform env p t
-termination_by _ _ _ op => sizeOf op + 2
+termination_by _ _ _ op  => (sizeOf op + 2, 0)
 
 /-- Resolve an indirect expansion `${!NAME…}` to the parameter the
 operator applies to. The referrer must be a plain named variable whose
@@ -738,7 +619,7 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     match resolveIndirect env p with
     | some q => expandToggleCase env q all pattern
     | none => none
-termination_by _ _ op => sizeOf op + 1
+termination_by _ _ op  => (sizeOf op + 1, 0)
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
 expand recursively and must read as statically determined integers
@@ -771,7 +652,7 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
                 match intBound? lbs with
                 | none => none
                 | some len => substringOf off (some len) v
-termination_by _ _ offset length => sizeOf offset + sizeOf length + 1
+termination_by _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
 end
 
 /-- Expand a statically determined word to bytes, or `none` when any part
