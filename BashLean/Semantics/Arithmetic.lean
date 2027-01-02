@@ -19,12 +19,13 @@ inductive ArithResult where
   deriving Repr, DecidableEq
 
 mutual
-/-- Gate a branch that evaluation would skip: a statically negative
-`2 ** <constant>` exponent inside it still errors, with the
-environment as it stands, but the branch's other effects never
-run. The gate only descends through the skipped branch's own
-operators and assignment right-hand sides; a subscript index is
-opaque, since the index is checked only when it is evaluated. -/
+/-- Gate a branch that evaluation would skip: a `**` exponent
+inside it that folds, under the skipped-branch rule, to a
+negative value still errors, with the environment as it stands,
+but the branch's other effects never run. The gate only descends
+through the skipped branch's own operators and assignment
+right-hand sides; a subscript index is opaque, since the index
+is checked only when it is evaluated. -/
 def gateNegExp (env : Env) (e : Arith) : ArithResult :=
   if staticallyNegExp e then .err env else .ok 0 env
 
@@ -703,5 +704,71 @@ theorem evalArith_assignSub_nonzero {fuel : Nat} {env env2 env3 : Env} {name : S
     (hidx : evalArith fuel env2 idx = .ok i env3) :
     evalArith (fuel + 1) env (.assignSub name idx e) = .ok (wrap64 v) env3 := by
   simp [evalArith, he, hidx, scalarWrite, hi]
+
+/-- The skipped-branch fold reads every variable as `0`,
+whatever the environment holds. -/
+theorem foldZero?_var (name : String) : foldZero? (.var name) = some 0 := rfl
+
+/-- The skipped-branch fold negates the folded value of `~`,
+so `~B` folds to `-1` and flags a negative exponent. -/
+theorem foldZero?_bitNot_var (name : String) :
+    foldZero? (.bitNot (.var name)) = some (bitNot 0) := rfl
+
+/-- A compound assignment in a skipped branch folds with the
+left-hand side read as `0`, so `X -= 1` folds to `-1` and
+flags a negative exponent while `X += 1` folds to `1`. -/
+theorem foldZero?_subAssign_lit (name : String) (n : Int) :
+    foldZero? (.subAssign name (.lit n)) =
+      some (wrap64 (0 - wrap64 n)) := rfl
+
+theorem foldZero?_addAssign_lit (name : String) (n : Int) :
+    foldZero? (.addAssign name (.lit n)) =
+      some (wrap64 (0 + wrap64 n)) := rfl
+
+/-- A division by zero in the skipped-branch fold yields the
+dividend, so `X / 0` folds to `0` but `X / 0 - 1` folds to
+`-1` and flags a negative exponent. -/
+theorem foldZero?_div_zero (l : Arith) (a : Int) (hl : foldZero? l = some a) :
+    foldZero? (.div l (.lit 0)) = some (wrap64 a) := by
+  simp [foldZero?, hl, wrap64]
+
+theorem foldZero?_sub_div_zero (l r : Arith) (a b : Int)
+    (hl : foldZero? l = some a) (hr : foldZero? r = some b) :
+    foldZero? (.sub (.div l (.lit 0)) r) = some (wrap64 (wrap64 a - b)) := by
+  simp [foldZero?, hl, hr, wrap64]
+
+/-- A `**` in a skipped branch errors when its exponent folds
+to a negative value, even when the exponent reads a variable:
+the gate does not evaluate the branch. -/
+theorem gateNegExp_neg_var (env : Env) (name : String) :
+    gateNegExp env (.pow (.lit 2) (.bitNot (.var name))) = .err env := by
+  simp [gateNegExp, staticallyNegExp, foldZeroNeg?, foldZero?, bitNot, wrap64]
+  decide
+
+/-- A `**` in a skipped branch succeeds when its exponent folds
+to a non-negative value, even when the exponent reads a
+variable whose real value would make it negative. -/
+theorem gateNegExp_nonneg_var (env : Env) (name : String) :
+    gateNegExp env (.pow (.lit 2) (.neg (.var name))) = .ok 0 env := by
+  simp [gateNegExp, staticallyNegExp, foldZeroNeg?, foldZero?, wrap64]
+
+/-- A skipped `||` right operand errors when it contains a
+`**` whose exponent folds to a negative value, forwarding the
+environment reached by the left operand unchanged. -/
+theorem evalArith_lor_nonzero_negExp {fuel : Nat} {env env2 : Env} {l r : Arith}
+    {a : Int} (hl : evalArith fuel env l = .ok a env2) (h0 : a ≠ 0)
+    (hr : staticallyNegExp r = true) :
+    evalArith (fuel + 1) env (.lor l r) = .err env2 := by
+  simp [evalArith, hl, h0, gateNegExp, hr]
+
+/-- A skipped `||` right operand succeeds when it contains no
+flagged `**`, even when it reads variables whose real values
+would make an exponent negative; the environment reached by
+the left operand is returned unchanged. -/
+theorem evalArith_lor_nonzero_ok {fuel : Nat} {env env2 : Env} {l r : Arith}
+    {a : Int} (hl : evalArith fuel env l = .ok a env2) (h0 : a ≠ 0)
+    (hr : staticallyNegExp r = false) :
+    evalArith (fuel + 1) env (.lor l r) = .ok 1 env2 := by
+  simp [evalArith, hl, h0, gateNegExp, hr]
 
 end BashLean.Semantics

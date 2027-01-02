@@ -360,6 +360,67 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard value "0 && 2 ** (1/0)" = some 0
 #guard value "1 ? 2 : 2 ** (1-2)" = none
 #guard value "0 && 2 ** ((1-2) ** 2)" = some 0
+
+-- A skipped `&&`, `||` or `?:` branch still errors on a `**`
+-- exponent that folds, with every variable read as `0`, to a
+-- negative value; no assignment or increment in the skipped
+-- branch commits. Division and remainder by zero in the fold
+-- yield the dividend, `&&`/`||`/`?:` fold only the selected
+-- side, and a subscript index stays opaque.
+#guard inEnv [("B", "2")] "1 || 2 ** ~B" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B - 1)" = none
+#guard inEnv [("B", "2")] "1 ? 1 : 2 ** --B" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B=-1)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** -B" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "0 && 2 ** ~B" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B - 2)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** ++B" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "1 || 2 ** (B-- - 1)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B+1)" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "1 || 2 ** (B+= -2)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B-=1)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B*=2)" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "1 || 2 ** (B/=0)" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "1 || 2 ** (B%=0)" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "1 || 2 ** (B&= -1)" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "1 || 2 ** (B|= -1)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B^= -1)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B[0] = -1)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** (B[2 ** -1] = 5)" = some (1, [("B", "2")])
+#guard inEnv [("B", "2")] "1 || 2 ** (B[0] += 2 ** -1)" = none
+#guard inEnv [("B", "2")] "1 || 2 ** --B[0]" = none
+#guard inEnv [("B", "2")] "1 || 2 ** ++B[0]" = some (1, [("B", "2")])
+#guard value "1 || 2 ** (1/0 - 1)" = some 1
+#guard value "1 || 2 ** (1/0 - 2)" = none
+#guard value "1 || 2 ** (2/0 - 2)" = some 1
+#guard value "1 || 2 ** (2/0 - 3)" = none
+#guard value "1 || 2 ** (3%0)" = some 1
+#guard value "1 || 2 ** (3%0 - 1)" = none
+#guard value "1 || 2 ** (5/0 - 5)" = some 1
+#guard value "1 || 2 ** (5/0 - 6)" = none
+#guard value "1 || 2 ** (1/0 * -1)" = none
+#guard value "1 || 2 ** (1/0 * 2)" = some 1
+#guard value "1 || 2 ** ((1/0) ? -1 : 1)" = none
+#guard value "1 || 2 ** ((1/0) ? 1 : -1)" = some 1
+#guard value "1 || 2 ** (3%0 ? 1 : -1)" = none
+#guard value "1 || 2 ** ((X=5) ? -1 : 1)" = none
+#guard value "1 || 2 ** ((X=0) ? -1 : 1)" = some 1
+#guard value "1 || 2 ** (1 ? -1 : 1)" = none
+#guard value "1 || 2 ** (0 ? -1 : 1)" = some 1
+#guard value "1 || 2 ** (1 && -1)" = some 1
+#guard value "1 || 2 ** (1 || -1)" = some 1
+#guard value "1 || 2 ** ((2 ** -1) && 1)" = none
+#guard value "1 || 2 ** ((2 ** -1) ? 1 : 2)" = none
+#guard value "1 || 2 ** ((1, -1))" = none
+#guard value "1 || 2 ** (2 ** (1/0 - 1))" = some 1
+#guard value "1 || 2 ** (2 ** (1/0))" = some 1
+#guard value "1 || 2 ** (X[1/0])" = some 1
+#guard value "1 || 2 ** (X[2 ** -1])" = some 1
+#guard value "0 && (1 && 2 ** -1)" = none
+#guard value "1 || (0 ? 2 ** -1 : 3)" = none
+#guard value "1 || (1 ? 3 : 2 ** -1)" = none
+#guard value "1 || 2 ** (1 ? 2 : -1)" = some 1
+#guard value "1 || 2 ** (0 ? 1 : -1)" = none
 #guard parseArith "2 ** (1-2)" = some (.pow (.lit 2) (.sub (.lit 1) (.lit 2)))
 #guard parseArith "2 ** (1+1)" = some (.pow (.lit 2) (.add (.lit 1) (.lit 1)))
 
