@@ -2,6 +2,7 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.ReplChunk
 
 /-!
 # Static word expansion
@@ -13,9 +14,11 @@ operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
 `${NAME:+word}` with recursively expanded operands, and the literal
 pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
 `${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
-`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
-expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, and the case-conversion
+`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern compiles to
+literal bytes (quoted and escaped pieces stay literal, unquoted
+expansions must expand to non-glob bytes) and whose replacement expands
+normally with an unquoted `&` standing for the matched text, and the
+case-conversion
 operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
 `${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
 for the bytewise maps and single-character glob matcher), and the
@@ -109,13 +112,6 @@ end
 def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
     Option (List UInt8) :=
   if quotedPartsOk parts then bytes else none
-
-/-- A literal pattern's match at the head of the value. -/
-def hasPrefix (pat value : List UInt8) : Bool :=
-  match pat, value with
-  | [], _ => true
-  | _ :: _, [] => false
-  | b :: ps, c :: cs => b == c && hasPrefix ps cs
 
 /-- Remove a literal pattern as a prefix of `value`. A literal pattern matches
 only itself, so `${NAME#pat}` and `${NAME##pat}` both remove it once. -/
@@ -294,21 +290,63 @@ def literalBytesOk : List UInt8 → Bool
   | [] => true
   | b :: bs => !([42, 63, 91, 93, 92, 39, 34, 36, 96].contains b) && literalBytesOk bs
 
-/-- Whether a replacement is a plain literal. Bash 5.2 replaces an unquoted `&`
-with the matched text, so `&` is rejected too. -/
-def replacementBytesOk (bs : List UInt8) : Bool :=
-  literalBytesOk bs && !bs.contains 38
-
-/-- Whether a pattern or replacement operand is built only from unquoted
-literals and continuations: a quoted or escaped piece expands to the same
-bytes as the plain literal, but Bash keeps the quote or backslash in the
-pattern and matches that byte, so such operands are rejected rather than
-matched literally. -/
-def literalPartsOk : List WordPart → Bool
-  | [] => true
-  | .literal _ :: ps => literalPartsOk ps
-  | .continuation :: ps => literalPartsOk ps
-  | _ :: _ => false
+/-- A literal pattern byte string, compiled from pattern operand parts.
+Bash reads the pattern as glob syntax except where quoting or an escape
+marks bytes literal: a double-quoted, single-quoted or ANSI-C-quoted
+piece contributes its expanded bytes verbatim, an escaped byte is one
+literal byte, and an unquoted expansion's bytes are read as glob syntax
+again. The statically determined fragment keeps only literal patterns:
+an unquoted literal byte or an unquoted expansion byte that is a glob
+metacharacter or a quoting/backslash/substitution byte rejects, as does
+any part this fragment does not expand. -/
+def compilePatternBytes : Env → List WordPart → Option (List UInt8)
+  | _, [] => some []
+  | env, .literal b :: ps =>
+    if literalBytesOk b.toList then
+      match compilePatternBytes env ps with
+      | some rest => some (b.toList ++ rest)
+      | none => none
+    else none
+  | env, .escaped b :: ps =>
+    match compilePatternBytes env ps with
+    | some rest => some (b :: rest)
+    | none => none
+  | env, .continuation :: ps => compilePatternBytes env ps
+  | env, .singleQuoted b :: ps =>
+    match compilePatternBytes env ps with
+    | some rest => some (b.toList ++ rest)
+    | none => none
+  | env, .ansiCQuoted spelling :: ps =>
+    match decodeAnsiC spelling with
+    | .error _ => none
+    | .ok b =>
+      match compilePatternBytes env ps with
+      | some rest => some (b.toList ++ rest)
+      | none => none
+  | env, .doubleQuoted parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compilePatternBytes env ps with
+      | some rest => some (bs ++ rest)
+      | none => none
+  | env, .localized parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compilePatternBytes env ps with
+      | some rest => some (bs ++ rest)
+      | none => none
+  | env, .parameter exp :: ps =>
+    match expandPart env (.parameter exp) with
+    | none => none
+    | some bs => if literalBytesOk bs then
+        match compilePatternBytes env ps with
+        | some rest => some (bs ++ rest)
+        | none => none
+      else none
+  | _, _ :: _ => none
+termination_by _ ps => sizeOf ps
 
 /-- Expand pattern removal `${NAME#pat}` / `${NAME##pat}` / `${NAME%pat}` /
 `${NAME%%pat}` for a named variable. -/
@@ -321,14 +359,63 @@ def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List 
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
-        | some bs => if !bs.isEmpty && literalBytesOk bs && literalPartsOk pattern
-                     then some (match side with
+        match compilePatternBytes env pattern with
+        | some bs => if !bs.isEmpty then some (match side with
                       | .start => removePrefix bs v.toUTF8.toList
                       | .finish => removeSuffix bs v.toUTF8.toList)
                      else none
         | none => none
 termination_by _ _ _ _ pattern => sizeOf pattern + 1
+
+/-- Compile a replacement operand into chunks. Bash expands the operand
+normally, so quoted and escaped pieces and expansions contribute their
+bytes verbatim; an unquoted `&` in a literal piece stands for the matched
+text. Any part this fragment does not expand rejects the operand. -/
+def compileReplacement : Env → List WordPart → Option (List ReplChunk)
+  | _, [] => some []
+  | env, .literal b :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some ((b.toList.flatMap fun c => if c == 38 then [.matched] else [.bytes [c]]) ++ rest)
+  | env, .escaped b :: ps =>
+    match compileReplacement env ps with
+    | some rest => some (.bytes [b] :: rest)
+    | none => none
+  | env, .continuation :: ps => compileReplacement env ps
+  | env, .singleQuoted b :: ps =>
+    match compileReplacement env ps with
+    | some rest => some (.bytes b.toList :: rest)
+    | none => none
+  | env, .ansiCQuoted spelling :: ps =>
+    match decodeAnsiC spelling with
+    | .error _ => none
+    | .ok b =>
+      match compileReplacement env ps with
+      | some rest => some (.bytes b.toList :: rest)
+      | none => none
+  | env, .doubleQuoted parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | some rest => some (.bytes bs :: rest)
+      | none => none
+  | env, .localized parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | some rest => some (.bytes bs :: rest)
+      | none => none
+  | env, .parameter exp :: ps =>
+    match expandPart env (.parameter exp) with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | some rest => some (.bytes bs :: rest)
+      | none => none
+  | _, _ :: _ => none
+termination_by _ ps => sizeOf ps
 
 /-- Expand replacement `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` for a named variable. An
@@ -342,17 +429,15 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
-        | some pat => if !pat.isEmpty && literalBytesOk pat && literalPartsOk pattern
-                      then match replacement with
-                      | none => some (replaceMode mode pat [] v.toUTF8.toList)
+        match compilePatternBytes env pattern with
+        | some pat => if !pat.isEmpty then
+                      match replacement with
+                      | none => some (replaceModeC mode pat [] v.toUTF8.toList)
                       | some replParts =>
-                        match expandParts env replParts with
-                        | some repl => if replacementBytesOk repl && literalPartsOk replParts
-                                       then some (replaceMode mode pat repl v.toUTF8.toList)
-                                       else none
+                        match compileReplacement env replParts with
+                        | some chunks => some (replaceModeC mode pat chunks v.toUTF8.toList)
                         | none => none
-                      else none
+                    else none
         | none => none
 termination_by _ _ _ pattern replacement => sizeOf pattern + sizeOf replacement + 1
 
