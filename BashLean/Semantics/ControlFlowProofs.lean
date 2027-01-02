@@ -96,6 +96,75 @@ theorem evalSimple_redirect_assign_error {fuel : Nat} {w wSetup : World} {env en
   constructor <;> simp [evalSimple, OneOrMore.toList, redirections, leadingAssignments,
     List.filterMap_cons, SimplePartF.redirection?, expandArgs, expandPrefix, h, hr]
 
+/-- A command whose redirection succeeds runs in the setup world
+and reports its own status, but the caller keeps its descriptor
+table: the returned world is `restoreShellWorld` of the input over
+the setup world, so only shared filesystem effects survive. -/
+theorem evalSimple_true_redirect_ok {fuel : Nat} {w wSetup : World} {env : Env}
+    {prev : UInt8} {r : Redirection}
+    (hr : runRedirs w env [r] = (.ok (), wSetup)) :
+    evalSimple (fuel + 1) (w, env) prev
+        ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, [.redirection r]⟩ =
+      some (.normal 0, (restoreShellWorld w wSetup, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, leadingAssignments, expandPrefix,
+    staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, hr,
+    fromUTF8?_toByteArray_toList, SimplePartF.redirection?, List.filterMap]
+
+/-- A command whose redirection fails reports `1` without running,
+but the world of the failed `runRedirs` is kept through
+`restoreShellWorld`: the effects of redirections that succeeded
+before the failure survive, and only the descriptor table is
+restored. -/
+theorem evalSimple_redirect_error_keeps_setup {fuel : Nat} {w wSetup : World} {env : Env}
+    {prev : UInt8} {r : Redirection} {e : Errno}
+    (hr : runRedirs w env [r] = (.error e, wSetup)) :
+    evalSimple (fuel + 1) (w, env) prev
+        ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, [.redirection r]⟩ =
+      some (.normal 1, (restoreShellWorld w wSetup, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, leadingAssignments,
+    staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs, hr,
+    fromUTF8?_toByteArray_toList, SimplePartF.redirection?, List.filterMap]
+
+/-- A compound command whose redirection fails reports `1` without
+running its body, keeping the setup world through
+`restoreShellWorld`. -/
+theorem evalCompound_redirect_error {fuel : Nat} {w wSetup : World} {env : Env}
+    {prev : UInt8} {form : Compound} {r : Redirection} {e : Errno}
+    (hr : runRedirs w env [r] = (.error e, wSetup)) :
+    evalCompound fuel (w, env) prev form [r] =
+      some (.normal 1, (restoreShellWorld w wSetup, env)) := by
+  simp [evalCompound, hr]
+
+/-- A compound command whose redirection succeeds runs its body in
+the setup world and returns the body result, with the caller's
+descriptor table restored over the body's world. The subshell case
+is stated separately, since it also discards the environment. -/
+theorem evalCompound_ok {fuel : Nat} {w wSetup wAfter : World} {env envAfter : Env}
+    {prev : UInt8} {body : CommandList} {rs : List Redirection} {flow : ExitFlow}
+    (hr : runRedirs w env rs = (.ok (), wSetup))
+    (hbody : evalCompoundBody fuel (wSetup, env) prev (.braceGroup body) =
+      some (flow, (wAfter, envAfter))) :
+    evalCompound fuel (w, env) prev (.braceGroup body) rs =
+      some (flow, (restoreShellWorld w wAfter, envAfter)) := by
+  simp only [evalCompound, hr, hbody]
+
+/-- A subshell keeps the child's filesystem effects but discards
+its environment and descriptor changes: the result is the child's
+status as a normal status, the caller's environment, and the
+caller's descriptor table over the child's world. -/
+theorem evalCompound_subshell {fuel : Nat} {w wSetup wAfter : World} {env envAfter : Env}
+    {prev : UInt8} {flow : ExitFlow} {rs : List Redirection} {body : CommandList}
+    (hr : runRedirs w env rs = (.ok (), wSetup))
+    (hbody : evalCompoundBody fuel (wSetup, env) prev (.subshell body) =
+      some (flow, (wAfter, envAfter))) :
+    evalCompound fuel (w, env) prev (.subshell body) rs =
+      some (.normal (flowStatus flow), (restoreShellWorld w wAfter, env)) := by
+  simp only [evalCompound, hr, hbody]
+
 /-- `true` reports `0` in the same state. -/
 theorem evalSimple_true (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, []⟩ =

@@ -408,6 +408,66 @@ def runRedirs (w : World) (env : Env) (rs : List Redirection) :
     Result Unit × World :=
   rs.foldl (fun acc r => andThen acc (runRedir · env r)) (.ok (), w)
 
+/-- A failed step is returned unchanged by `andThen`, so a failed
+redirection keeps the world the earlier successful redirections
+produced instead of rolling back to the pre-command world. -/
+theorem andThen_failed (res : Result Unit) (w : World) (step : World → Result Unit × World)
+    (h : res ≠ .ok ()) : andThen (res, w) step = (res, w) := by
+  cases res <;> simp_all [andThen]
+
+/-- `andThen` on success runs the step in the world the previous
+step produced. -/
+theorem andThen_ok (w : World) (step : World → Result Unit × World) :
+    andThen (.ok (), w) step = step w := rfl
+
+/-- Once the fold has failed, no later redirection runs and the
+world stays the one the failure produced. -/
+theorem foldl_andThen_failed {res : Result Unit} (h : res ≠ .ok ()) (w : World)
+    (env : Env) (rs : List Redirection) :
+    List.foldl (fun acc r => andThen acc (runRedir · env r)) (res, w) rs = (res, w) := by
+  induction rs generalizing w with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [List.foldl_cons]
+    rw [andThen_failed res w _ h]
+    exact ih w
+
+/-- Running no redirections succeeds in the input world. -/
+theorem runRedirs_nil (w : World) (env : Env) : runRedirs w env [] = (.ok (), w) := rfl
+
+/-- A single redirection runs in the input world. -/
+theorem runRedirs_single (w : World) (env : Env) (r : Redirection) :
+    runRedirs w env [r] = runRedir w env r := by
+  simp only [runRedirs, List.foldl_cons, List.foldl_nil, andThen_ok]
+
+/-- A first redirection that succeeds leaves a world in which the
+remaining redirections run, so a later failure cannot discard the
+earlier success. -/
+theorem runRedirs_cons_ok {w w' : World} {env : Env} {r : Redirection} {rs : List Redirection}
+    (h : runRedir w env r = (.ok (), w')) :
+    runRedirs w env (r :: rs) = runRedirs w' env rs := by
+  simp only [runRedirs, List.foldl_cons, andThen_ok, h]
+
+/-- A failing first redirection stops the sequence: the rest do not
+run and the world is the one that redirection produced. -/
+theorem runRedirs_cons_failed {w w' : World} {env : Env} {r : Redirection}
+    {rs : List Redirection} {res : Result Unit} (h : res ≠ .ok ())
+    (hr : runRedir w env r = (res, w')) :
+    runRedirs w env (r :: rs) = (res, w') := by
+  simp only [runRedirs, List.foldl_cons, andThen_ok, hr]
+  exact foldl_andThen_failed h w' env rs
+
+/-- A sequence whose first redirection succeeds and whose next one
+fails ends in the failure, with the world of the first success
+preserved: the failing step returns its input world unchanged in
+the `andThen` fold. -/
+theorem runRedirs_ok_then_failed {w w' w'' : World} {env : Env}
+    {r r' : Redirection} {rs : List Redirection} {res : Result Unit}
+    (h : res ≠ .ok ()) (h1 : runRedir w env r = (.ok (), w'))
+    (h2 : runRedir w' env r' = (res, w'')) :
+    runRedirs w env (r :: r' :: rs) = (res, w'') := by
+  rw [runRedirs_cons_ok h1, runRedirs_cons_failed h h2]
+
 /-- Restore the shell's process-local view of `after` onto the
 pre-command world `before`, keeping every shared filesystem effect.
 

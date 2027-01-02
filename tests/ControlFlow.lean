@@ -712,3 +712,47 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; (( 1 ? B=2 : )); [[ $B == 2 ]]" == some 0
 #guard statusOf "B=5; (( 1 ? B=2 )); [[ $B == 2 ]]" == some 0
 
+-- Redirection effects survive descriptor restoration, byte for byte.
+-- Start from a world whose `out` holds `old\n`: `true >out`
+-- truncates it, `true >out <missing` still truncates it but reports
+-- 1, and `true <missing >out` leaves it alone, since the first
+-- redirection fails before the second runs. Compound commands and
+-- subshells keep the same behaviour, and the caller's descriptor
+-- table is restored in every case.
+def seedOutWorld : World :=
+  let (r, _, w1) := OS.run {} (.syscall (.open "out" { access := .wronly, creat := true, trunc := true }))
+  match r with
+  | .ok (.okFd fd) =>
+    let (r2, _, w2) := OS.run w1 (.syscall (.write fd [111, 108, 100, 10]))
+    match r2 with
+    | .ok (.okNat 4) =>
+      let (r3, _, w3) := OS.run w2 (.syscall (.close fd))
+      match r3 with
+      | .ok _ => w3
+      | _ => {}
+    | _ => {}
+  | _ => {}
+
+def worldBytes (w : World) (path : String) : Option (List UInt8) :=
+  match w.resolve path with
+  | .ok (_, _, node) =>
+    match node.data with
+    | .file bs => some bs
+    | _ => none
+  | .error _ => none
+
+def runSeeded (src : String) : Option (UInt8 × Option (List UInt8)) :=
+  (runSrcIn seedOutWorld src).map fun p => (flowStatus p.1, worldBytes p.2.1 "out")
+
+#guard worldBytes seedOutWorld "out" == some [111, 108, 100, 10]
+#guard runSeeded "true >out" == some (0, some [])
+#guard runSeeded "true >out <missing" == some (1, some [])
+#guard runSeeded "true <missing >out" == some (1, some [111, 108, 100, 10])
+#guard runSeeded "true >out >/missing/dir/file" == some (1, some [])
+#guard runSeeded "{ true; } >out" == some (0, some [])
+#guard runSeeded "(true >out)" == some (0, some [])
+#guard (runSrc "true >out").map (fun p => worldBytes p.2.1 "out") == some (some [])
+#guard (runSrcIn seedOutWorld "true >out").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrcIn seedOutWorld "true >out <missing").map (fun p => p.2.1.fdEntry 1) == some none
+
