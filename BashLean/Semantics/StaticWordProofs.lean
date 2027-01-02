@@ -482,22 +482,6 @@ theorem matchingNames_nodup (env : Env) (stem : String) :
     (matchingNames env stem).Nodup :=
   dedupNames_nodup _
 
-/-- An unset `IFS` joins `${!prefix*}` with a space. -/
-theorem starSeparator_unset (env : Env) (h : Env.lookup env "IFS" = none) :
-    starSeparator env = [32] := by
-  simp [starSeparator, h]
-
-/-- An empty `IFS` joins `${!prefix*}` with no separator. -/
-theorem starSeparator_empty (env : Env) (h : Env.lookup env "IFS" = some "") :
-    starSeparator env = [] := by
-  simp [starSeparator, h]
-
-/-- A nonempty `IFS` joins `${!prefix*}` with its first character. -/
-theorem starSeparator_first (env : Env) (v : String) (c : Char) (cs : List Char)
-    (h : Env.lookup env "IFS" = some v) (hv : v.toList = c :: cs) (hne : v ≠ "") :
-    starSeparator env = [c.toNat.toUInt8] := by
-  simp [starSeparator, h, hv, hne]
-
 /-- A valid nonempty stem expands `@` as the space-joined prefix list. -/
 theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
     (hname : isVarName stem = true) :
@@ -510,7 +494,7 @@ theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
     cases he : stem.isEmpty with
     | false => rfl
     | true => exact absurd (String.isEmpty_iff.mp he) hne
-  simp [hempty, hname]
+  simp [hempty, hname, allElementsSeparator]
 
 /-- The empty stem matches nothing and rejects, as in Bash. -/
 theorem expandNames_empty_stem (env : Env) :
@@ -693,6 +677,83 @@ theorem decodeEscapes_unicode :
   have h3 : digitValueOf.go 16 8 [48, 48, 48, 49, 70, 54, 48, 48, 92, 117, 68, 56, 48, 48] 0 = 128512 := by decide
   have h4 : digitValueOf.go 16 4 [68, 56, 48, 48] 0 = 55296 := by decide
   simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, utf8OfCode, h1, h2, h3, h4]
+
+/-- `~` expands to `HOME` when set. -/
+theorem expandTilde_home {env : Env} {home : String}
+    (h : Env.lookup env "HOME" = some home) :
+    expandTilde env ByteArray.empty = some home.toUTF8.toList := by
+  have e : ByteArray.empty.isEmpty = true := rfl
+  unfold expandTilde
+  rw [e, h]
+  rfl
+
+/-- `~` rejects when `HOME` is unset: the user-database fallback is not
+modelled by `Env`. -/
+theorem expandTilde_home_unset {env : Env}
+    (h : Env.lookup env "HOME" = none) :
+    expandTilde env ByteArray.empty = none := by
+  have e : ByteArray.empty.isEmpty = true := rfl
+  unfold expandTilde
+  rw [e, h]
+  rfl
+
+/-- `~+` expands to `PWD` when set. -/
+theorem expandTilde_plus {env : Env} {pwd : String}
+    (h : Env.lookup env "PWD" = some pwd) :
+    expandTilde env "+".toUTF8 = some pwd.toUTF8.toList := by
+  have e1 : ("+".toUTF8).isEmpty = false := by decide
+  have e2 : ("+".toUTF8 == "+".toUTF8) = true := by decide
+  unfold expandTilde
+  rw [e1, e2, h]
+  rfl
+
+/-- `~+` falls back to the literal `~+` when `PWD` is unset. -/
+theorem expandTilde_plus_unset {env : Env}
+    (h : Env.lookup env "PWD" = none) :
+    expandTilde env "+".toUTF8 = some "~+".toUTF8.toList := by
+  have e1 : ("+".toUTF8).isEmpty = false := by decide
+  have e2 : ("+".toUTF8 == "+".toUTF8) = true := by decide
+  unfold expandTilde
+  rw [e1, e2, h]
+  rfl
+
+/-- `~-` expands to `OLDPWD` when set. -/
+theorem expandTilde_minus {env : Env} {old : String}
+    (h : Env.lookup env "OLDPWD" = some old) :
+    expandTilde env "-".toUTF8 = some old.toUTF8.toList := by
+  have e1 : ("-".toUTF8).isEmpty = false := by decide
+  have e2 : ("-".toUTF8 == "+".toUTF8) = false := by decide
+  have e3 : ("-".toUTF8 == "-".toUTF8) = true := by decide
+  unfold expandTilde
+  rw [e1, e2, e3, h]
+  rfl
+
+/-- `~-` falls back to the literal `~-` when `OLDPWD` is unset. -/
+theorem expandTilde_minus_unset {env : Env}
+    (h : Env.lookup env "OLDPWD" = none) :
+    expandTilde env "-".toUTF8 = some "~-".toUTF8.toList := by
+  have e1 : ("-".toUTF8).isEmpty = false := by decide
+  have e2 : ("-".toUTF8 == "+".toUTF8) = false := by decide
+  have e3 : ("-".toUTF8 == "-".toUTF8) = true := by decide
+  unfold expandTilde
+  rw [e1, e2, e3, h]
+  rfl
+
+/-- A named stem needs a user database `Env` does not model. -/
+theorem expandTilde_named_none (env : Env) :
+    expandTilde env "user".toUTF8 = none := by
+  have e1 : ("user".toUTF8).isEmpty = false := by decide
+  have e2 : ("user".toUTF8 == "+".toUTF8) = false := by decide
+  have e3 : ("user".toUTF8 == "-".toUTF8) = false := by decide
+  unfold expandTilde
+  rw [e1, e2, e3]
+  rfl
+
+/-- A word starting with `~` expands through `expandTilde`. -/
+theorem staticWord?_tilde_home {env : Env} {home : String}
+    (h : Env.lookup env "HOME" = some home) :
+    staticWord? env ⟨⟨0, 0⟩, [.tilde ByteArray.empty]⟩ = some home.toUTF8.toList := by
+  simp [staticWord?, expandParts, expandPart, expandTilde_home h]
 
 /-- Unknown escapes and digit-less numeric escapes stay literal, and a
 NUL byte truncates the value. -/

@@ -150,9 +150,27 @@ theorem hereStringBytes_home (env : Env) (s : Span) (xs ys : List WordPart)
     hereStringBytes env ⟨s, xs ++ .tilde ByteArray.empty :: ys⟩ =
     hereStringBytes env ⟨s, xs ++ .literal home.toUTF8 :: ys⟩ := by
   have e : ByteArray.empty.isEmpty = true := rfl
+  have ht : expandTilde env ByteArray.empty = some home.toUTF8.toList := by
+    unfold expandTilde
+    rw [e, h]
+    rfl
+  have key : ∀ ps q : List WordPart,
+      expandParts env (ps ++ .tilde ByteArray.empty :: q) =
+        expandParts env (ps ++ .literal home.toUTF8 :: q) := by
+    intro ps
+    induction ps with
+    | nil => intro q; simp [expandParts, expandPart, ht]
+    | cons p ps ih =>
+      intro q
+      simp only [List.cons_append, expandParts]
+      cases hp : expandPart env p with
+      | none => simp [hp]
+      | some v => simp [hp, ih]
   simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
     prepareHerePart, expandPart, Option.isSome_none, Option.isSome_some, resolveTildes,
-    tildeValue, e, h, ↓reduceIte, Bool.false_eq_true]
+    tildeValue, e, h, ht, ↓reduceIte, Bool.false_eq_true]
+  simp only [List.singleton_append]
+  exact congrArg (Option.map (· ++ [10])) (key (List.flatMap (hereStringPart env) xs) (List.flatMap (hereStringPart env) ys))
 
 /-- A part that passes the quote check has no tilde to resolve. -/
 private theorem resolveTildes_eq (env : Env) (p : WordPart) (ok : quotedPartOk p = true) :
