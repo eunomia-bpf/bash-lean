@@ -35,6 +35,10 @@ jobs:
         run: lake env lean tests/ControlFlow.lean
       - name: Control-flow differential examples
         run: python3 tests/differential/test_control_flow.py
+      - name: bashlean-eval entry point
+        run: lake env lean tests/Eval.lean
+      - name: bashlean-eval differential examples
+        run: python3 tests/differential/test_eval.py
       - name: Arithmetic expansion
         run: lake env lean tests/Arithmetic.lean
       - name: Substring differential examples
