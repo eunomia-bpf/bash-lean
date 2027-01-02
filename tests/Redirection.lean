@@ -569,7 +569,7 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound " -1 ") (some (bound " -2 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound " -1 "))) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound " -1 "))) == none
-#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -1 "))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -1 "))) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "2") (some (bound " -4 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -9223372036854775808 "))) == none
 -- Integer constants: hex, base#digits and leading-zero octal, as in
@@ -598,6 +598,30 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
     == some "ello".toUTF8.toList
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "0x2")))
     == some "el".toUTF8.toList
+-- Past-end and before-start starts expand to empty without reading the
+-- length at all, so malformed lengths there are not reported.
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "-1"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound " -1 "))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -10 ") (some (bound "2"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "2x"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "1+1"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "x"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound ""))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound ""))) == some []
+#guard staticWord? [] (substrWord (bound "100") (some (bound " -1 "))) == some []
+#guard staticWord? [("REF", "X"), ("X", "hello")]
+    (indirectWord (.substring [.literal "100".toUTF8] (some [.literal "-1".toUTF8]))) == some []
+-- Tab and newline are blanks in bounds, as in Bash; carriage return is not.
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t1\t") (some (bound "2")))
+    == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\n1\n") (some (bound "2")))
+    == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t") (some (bound "2")))
+    == some "he".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "\t2")))
+    == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\r1") (some (bound "2"))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2#10")))
     == some "el".toUTF8.toList
 #guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "0x2")))

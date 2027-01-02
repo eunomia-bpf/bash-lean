@@ -519,6 +519,17 @@ theorem expandIndirect_substring_none {env : Env} {n target v : String}
       substringOf off none v := by
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio]
+  intro hp
+  rw [substringPastEnd_iff] at hp
+  rcases hp with hlt | hgt
+  · exact (substringOf_before_none hlt).symm
+  · by_cases hneg : off < 0
+    · unfold substringStart at hgt
+      rw [if_pos hneg] at hgt
+      exact (substringOf_past_end_none (by omega)).symm
+    · unfold substringStart at hgt
+      rw [if_neg hneg] at hgt
+      exact (substringOf_past_end_none (by omega)).symm
 
 /-- Substring with a length applies to the resolved value. -/
 theorem expandIndirect_substring_some {env : Env} {n target v : String}
@@ -532,6 +543,17 @@ theorem expandIndirect_substring_some {env : Env} {n target v : String}
       substringOf off (some len) v := by
   simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
     fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb]
+  intro hp
+  rw [substringPastEnd_iff] at hp
+  rcases hp with hlt | hgt
+  · exact (substringOf_before_some (l := len) hlt).symm
+  · by_cases hneg : off < 0
+    · unfold substringStart at hgt
+      rw [if_pos hneg] at hgt
+      exact (substringOf_past_end_some (by omega) (l := len)).symm
+    · unfold substringStart at hgt
+      rw [if_neg hneg] at hgt
+      exact (substringOf_past_end_some (by omega) (l := len)).symm
 
 /-- Case conversion applies to the resolved value, with no pattern. -/
 theorem expandIndirect_changeCase_none {env : Env} {n target v : String}
