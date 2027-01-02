@@ -1104,16 +1104,49 @@ def checkHere (src : String) (env : Env) (fd : Fd) (expected : String) : Test :=
   checkHere "cmd <<<{~,x:~/b}" env 0 "{~,x:a:~ b/b}\n"
   checkHere "cmd <<<~+:~-" [("X", "x")] 0 "~+:~-\n"
 
+-- Keep the operator of an extended pattern separate from the tilde.
+#guard passes do
+  let env := [("PWD", "/p"), ("X", "a b")]
+  checkHere "cmd <<<~+(x)" env 0 "~+(x)\n"
+  checkHere "cmd 7<<<:~+($X|y):~+" env 7 ":~+(a b|y):/p\n"
+  checkHere "cmd <<<:~+/x" env 0 ":/p/x\n"
+  checkHere "cmd <<<:~+\\\n($X)" env 0 ":~+(a b)\n"
+  checkHere "cmd <<<a?\\\n\\\n(x)" env 0 "a?(x)\n"
+  checkHere "cmd <<<{x,:~+}" env 0 "{x,:~+}\n"
+  checkHere "cmd <<<{x,:~+,z}" env 0 "{x,:~+,z}\n"
+  checkHere "cmd <<<${X/a/+\\\n(}" [("X", "a")] 0 "+(\n"
+
+-- A colon can introduce a tilde prefix ending at the enclosing
+-- parameter delimiter. An arm separator stays inside the word.
+#guard passes do
+  let env := [("PWD", "/p")]
+  checkHere "cmd <<<${U-+(a:~+}" env 0 "+(a:/p\n"
+  checkHere "cmd <<<${U-+(a|b:~+}" env 0 "+(a|b:/p\n"
+  checkHere "cmd <<<${U-+(a:~+|b}" env 0 "+(a:~+|b\n"
+
+-- With extglob on, a replacement pattern containing an unmatched
+-- opener needs a pattern matcher. Treating it as a literal yields b.
+#guard [false, true].all fun extglob => Id.run do
+  let src := "cmd <<<${X/+\\\n(u/b}"
+  let .parsed script _ := parseScript { extglob } src.toUTF8 | return false
+  let [cmd] := script.body.commands | return false
+  let [r] := cmd.value.immediateRedirections | return false
+  let .hereString w := r.op | return false
+  let bytes := hereStringBytes [("X", "+(u")] w
+  return bytes == (if extglob then none else some "b\n".toUTF8.toList)
+
 -- Inspect the inner redirect without evaluating command substitution.
-#guard Id.run do
-  let src := "res=`cmd <<<x:~\\\\\n/dir`"
-  let .parsed s _ := parseScript {} src.toUTF8 | return false
+def innerHereString (src : String) (extglob : Bool) (expected : String) : Bool := Id.run do
+  let .parsed s _ := parseScript { extglob } src.toUTF8 | return false
   let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
   let .scalar ⟨_, [.command .backquote sub]⟩ := a.value.value | return false
   let [cmd] := sub.commands | return false
   let [r] := cmd.value.immediateRedirections | return false
   let .hereString w := r.op | return false
-  return hereStringBytes [("HOME", "/h")] w == some "x:/h/dir\n".toUTF8.toList
+  return hereStringBytes [("HOME", "/h"), ("PWD", "/p")] w == some expected.toUTF8.toList
+
+#guard innerHereString "res=`cmd <<<x:~\\\\\n/dir`" false "x:/h/dir\n"
+#guard innerHereString "res=`cmd <<<x:~+\\\\\n(x)`" true "x:~+(x)\n"
 
 -- Check the parsed operand independently of default branch selection.
 -- The ordinary parameter expander decides which operand to evaluate.

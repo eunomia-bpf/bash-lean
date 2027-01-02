@@ -115,24 +115,76 @@ def spaces : P Unit := do
 
 def redirOps := ["&>>", "<<<", "<<-", "&>", "<<", ">>", "<&", ">&", ">|", "<>", "<", ">"]
 
+theorem Cursor.pos_lt_of_char {s : Cursor} (h : s.char ≠ '\x00') : s.pos < s.src.size := by
+  apply Decidable.byContradiction
+  intro out
+  apply h
+  unfold Cursor.char
+  rw [Nat.add_zero, getElem?_neg s.src s.pos out]
+  rfl
+
 /-- Backslash-newline disappears before unquoted token recognition. Keep
 the physical position so that spans still address the original buffer. -/
-def Cursor.skipJoins (s : Cursor) (backquoted : Bool) : Cursor := Id.run do
-  let mut t := s
-  for _ in [s.pos:s.src.size] do
-    if t.char != '\\' then break
-    if t.char 1 == '\n' then t := { t with pos := t.pos + 2 }
-    else if backquoted && t.char 1 == '\\' && t.char 2 == '\n' then
+def Cursor.skipJoins (s : Cursor) (backquoted : Bool) : Cursor :=
+  if _slash : s.char = '\\' then
+    if s.char 1 == '\n' then
+      Cursor.skipJoins { s with pos := s.pos + 2 } backquoted
+    else if backquoted && s.char 1 == '\\' && s.char 2 == '\n' then
       -- The enclosing backquote decodes a pair to one backslash,
       -- which then joins the newline in the inner command.
-      t := { t with pos := t.pos + 3 }
-    else break
-  return t
+      Cursor.skipJoins { s with pos := s.pos + 3 } backquoted
+    else s
+  else s
+termination_by s.src.size - s.pos
+decreasing_by
+  all_goals
+    have := Cursor.pos_lt_of_char (s := s) (by rw [_slash]; decide)
+    omega
+
+/-- Zero or more source continuations, possibly ending before another
+continuation. The second spelling requires an enclosing backquote. -/
+inductive Cursor.Joins (b : Bool) : Cursor → Cursor → Prop where
+  | refl (s) : Joins b s s
+  | single {s t : Cursor} (slash : s.char = '\\') (lf : s.char 1 = '\n')
+      (tail : Joins b { s with pos := s.pos + 2 } t) : Joins b s t
+  | double {s t : Cursor} (outer : b = true) (slash : s.char = '\\')
+      (next : s.char 1 = '\\') (lf : s.char 2 = '\n')
+      (tail : Joins b { s with pos := s.pos + 3 } t) : Joins b s t
+
+theorem Cursor.joins_skipJoins (s : Cursor) (b : Bool) : Joins b s (s.skipJoins b) := by
+  fun_induction Cursor.skipJoins s b
+  · apply Joins.single <;> simp_all
+  · apply Joins.double <;> simp_all
+  · exact .refl _
+  · exact .refl _
+
+theorem Cursor.Joins.skipJoins {s t : Cursor} {b : Bool} (h : Joins b s t)
+    (stop : t.char ≠ '\\') : s.skipJoins b = t := by
+  induction h with
+  | refl => rw [Cursor.skipJoins, dite_eq_right stop]
+  | single slash lf _ ih =>
+    rw [Cursor.skipJoins]
+    simp [slash, lf, ih stop]
+  | double outer slash next lf _ ih =>
+    rw [Cursor.skipJoins]
+    subst b
+    simp [slash, next, lf, ih stop]
+
+theorem Cursor.Joins.frame {s t : Cursor} {b : Bool} (h : Joins b s t) :
+    s.pos ≤ t.pos ∧ t = { s with pos := t.pos } := by
+  induction h with
+  | refl => exact ⟨Nat.le_refl _, rfl⟩
+  | single _ _ _ ih | double _ _ _ _ _ ih =>
+    exact ⟨Nat.le_trans (Nat.le_add_right _ _) ih.1, ih.2⟩
 
 def Cursor.skipContinuations (s : Cursor) : Cursor := s.skipJoins s.inBackquote
 
 def Cursor.nextJoined (s : Cursor) : Cursor :=
   Cursor.skipContinuations { s with pos := s.pos + 1 }
+
+theorem Cursor.joins_nextJoined (s : Cursor) :
+    Joins s.inBackquote { s with pos := s.pos + 1 } s.nextJoined :=
+  Cursor.joins_skipJoins _ _
 
 def Cursor.joinedEnd? (s : Cursor) (str : String) : Option Nat := Id.run do
   let b := str.toUTF8

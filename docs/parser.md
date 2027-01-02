@@ -70,6 +70,38 @@ records `Expansion.badSubstitution` with the reason and the spelling's span.
 The evaluator must report the error only if it reaches that expansion.
 Missing closing braces and malformed nested commands still fail during parsing.
 
+Extended patterns start with one of `? * + @ !` followed by a logical
+`(`. When enabled, `~+(x)` starts with literal `~` followed by a pattern.
+The same distinction applies after an unquoted colon in a here-string.
+`~+/dir` still starts with the tilde prefix `~+`. The pattern
+operand of `[[ x == pattern ]]` works even when the option is off.
+A new pattern arm does not start a new word. In brace alternatives,
+tilde parts mark candidate prefixes. Actual expansion still depends
+on the complete word after brace expansion.
+
+`Cursor.Joins` describes a sequence of source continuations. A pair
+of backslashes before a newline can join lines inside backquotes.
+`globStart?_iff` characterizes recognition by the operator byte and
+a run of these joins ending at a left parenthesis. `extglob_run`
+shows that the body parser starts just past it, within the source,
+with every other cursor field unchanged. `tilde?_before_glob` proves
+that the tilde scan leaves the cursor untouched if any candidate stem
+ends immediately before an enabled pattern. These results concern the
+opening token. Parsing the arms and matching a pattern are separate
+operations.
+
+A parameter operand or array key may end before an extended pattern
+closes. In particular, the first unquoted slash separates a substitution
+pattern from its replacement, even within a pattern arm. With extended
+patterns enabled, the pattern in `${X/@(u/v)/b}` contains an unmatched
+`@(`. The parser records `WordPartF.unclosedExtglob` with that operator
+and its parsed arms. Static word expansion leaves this form unresolved.
+Exhaustive matches on word parts need a case for this constructor.
+In `${X/@(u\/v)/b}` the slash is escaped and the pattern closes
+normally. Removal patterns and replacement text have no slash
+delimiter. At an unmatched opener those contexts reuse the parsed
+arms as ordinary parts, preserving the bars between arms.
+
 Spans index `Script.source`. With an empty alias table, `parseNext_lossless`
 proves that rendering the fragments and appending the unread suffix recovers
 the input bytes. `parseScript_lossless` proves recovery of the full buffer

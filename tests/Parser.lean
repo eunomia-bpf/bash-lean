@@ -480,4 +480,102 @@ def issue (src : String) : Option Problem :=
   let .failed d := parseScript { maxDepth := 2 } "echo ${%${%}}".toUTF8 | return false
   return d.kind == .unsupported
 
+-- Tilde recognition must leave the operator intact. The span retains
+-- every physical continuation while the two arms start at x and y.
+#guard parses "cmd ~name+\\\n\\\n(x|y) ~++(z) ~+\\\n/ok\n" (ctx := { extglob := true }) fun s =>
+  Id.run do
+    let [⟨_, .simple ⟨_, [.word a, .word b, .word c]⟩⟩] := s.body.commands | return false
+    let [.literal pre, .extglob .oneOrMore ⟨[.literal x], [[.literal y]]⟩] := a.parts
+      | return false
+    let [.literal plus, .extglob .oneOrMore _] := b.parts | return false
+    let [.tilde pwd, .literal tail] := c.parts | return false
+    return a.span.read? s.source == some "~name+\\\n\\\n(x|y)".toUTF8 &&
+      pre == "~name".toUTF8 && x == "x".toUTF8 && y == "y".toUTF8 &&
+      plus == "~+".toUTF8 && pwd == "+".toUTF8 && tail == "/ok".toUTF8
+
+-- Conditional patterns enable nested extended patterns without -O extglob.
+-- The beginning of an arm is not a new tilde expansion site.
+#guard parses "[[ '~xx' == @\\\n(~+\\\n(x)|~+) ]]\n" fun s => Id.run do
+  let [⟨_, .compound (.conditional (.binary .matchDouble _ rhs)) []⟩] := s.body.commands
+    | return false
+  let [.extglob .exactlyOne ⟨[.literal a, .extglob .oneOrMore ⟨[.literal x], []⟩],
+    [[.literal b]]⟩] := rhs.parts | return false
+  return a == "~".toUTF8 && x == "x".toUTF8 && b == "~+".toUTF8
+
+#guard parses "cmd '~+(x)' \"~+\\\n(x)\"\n" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word a, .word b]⟩⟩] := s.body.commands | return false
+  let [.singleQuoted q] := a.parts | return false
+  let [.doubleQuoted [.literal pre, .continuation, .literal tail]] := b.parts | return false
+  return q == "~+(x)".toUTF8 && pre == "~+".toUTF8 && tail == "(x)".toUTF8
+
+#guard issue "cmd ~+\\\n(x)\n" == some .error
+#guard Id.run do
+  let .failed d := parseScript { extglob := true } "cmd ~+\\\n(x".toUTF8 | return false
+  return d.kind == .incomplete && d.offset == "cmd ~+\\\n(x".utf8ByteSize
+
+-- Two backslashes outside backquotes leave a real command separator.
+#guard parses "cmd ~+\\\\\n(x)\n" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩, ⟨_, .compound (.subshell _) []⟩] := s.body.commands
+    | return false
+  let [.literal a, .escaped 92] := w.parts | return false
+  return a == "~+".toUTF8
+
+-- A missing pattern closer cannot take the next word out of the command.
+#guard parses "cmd ${X/a/+\\\n(} tail\n" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w, .word last]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced _ _ (.replace .first _
+    (some [.literal op, .literal paren])))] := w.parts | return false
+  return op == "+".toUTF8 && paren == "(".toUTF8 && last.span.read? s.source == some "tail".toUTF8
+
+#guard parses "a=([a+\\\n(]=v)\n" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .simple ⟨.assignment a, []⟩⟩] := s.body.commands | return false
+  let .array [.keyed key .set v] := a.value.value | return false
+  return key.span.read? s.source == some "a+\\\n(".toUTF8 && v.span.read? s.source == some "v".toUTF8
+
+-- An unescaped slash terminates the substitution pattern. Leave
+-- an unmatched opener visible even if the replacement contains ')'.
+#guard parses "cmd ${X/@\\\n(u/v)/b}\n" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced _ _ (.replace .first
+    [.unclosedExtglob .exactlyOne ⟨[.literal u], []⟩] (some [.literal tail])))] := w.parts
+    | return false
+  return u == "u".toUTF8 && tail == "v)/b".toUTF8
+
+#guard parses "cmd ${X/@(u\\/v)/b} ${X#@(u/v)}\n" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word a, .word b]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced _ _ (.replace .first [.extglob .exactlyOne
+    ⟨[.literal u, .escaped 47, .literal v], []⟩] (some [.literal repl])))] := a.parts | return false
+  let [.parameter (.braced _ _ (.remove .start false
+    [.extglob .exactlyOne ⟨[.literal arm], []⟩]))] := b.parts | return false
+  return u == "u".toUTF8 && v == "v".toUTF8 && repl == "b".toUTF8 && arm == "u/v".toUTF8
+
+#guard parses "cmd {~+,x,~} ~+}\n" fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word a, .word b]⟩⟩] := s.body.commands | return false
+  let [.alternatives [.tilde pwd] _ [[.tilde home]]] := a.parts | return false
+  let [.literal literal] := b.parts | return false
+  return pwd == "+".toUTF8 && home.isEmpty && literal == "~+}".toUTF8
+
+-- The regex parenthesis is neither a word boundary nor an extended pattern.
+#guard parses "[[ '~q' =~ ~+\\\n(q) ]]\n" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .compound (.conditional (.binary .regex _ rhs)) []⟩] := s.body.commands
+    | return false
+  let [.literal a, .continuation, .literal b] := rhs.parts | return false
+  return a == "~+".toUTF8 && b == "(q)".toUTF8
+
+-- An operand boundary permits literal punctuation, a nesting limit does not.
+#guard Id.run do
+  let read := readParts (fun _ _ => unsupported "unexpected command") 1
+  let c : Cursor := { ctx := { extglob := true }, src := "+\\\n(x)}".toUTF8 }
+  let .error d := (read .operand "}").run c | return false
+  let .ok ([.literal a], _) := (read .operand "}").run { c with src := "a}".toUTF8 }
+    | return false
+  return d.kind == .unsupported && d.message == "nesting limit" && a == "a".toUTF8
+
+#guard parses "cmd ${X/@(a|b/c}" (ctx := { extglob := true }) fun s => Id.run do
+  let [⟨_, .simple ⟨_, [.word w]⟩⟩] := s.body.commands | return false
+  let [.parameter (.braced _ _ (.replace .first
+    [.unclosedExtglob .exactlyOne ⟨[.literal a], [[.literal b]]⟩] (some [.literal c])))] :=
+    w.parts | return false
+  return a == "a".toUTF8 && b == "b".toUTF8 && c == "c".toUTF8
+
 end ParserTests
