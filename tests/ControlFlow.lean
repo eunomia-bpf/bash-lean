@@ -290,6 +290,23 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=hello; [[ $X = [!h]ello ]]" == some 1
 #guard statusOf "X=hello; [[ $X = [a-z]ello ]]" == some 0
 #guard statusOf "X=hello; [[ $X = h* || $X = zz ]]" == some 0
+
+-- Separated POSIX classes `[[:alpha:]][[:digit:]]` are two
+-- one-character tokens: they consume two characters. A union
+-- `[[:alpha:][:digit:]]` inside one bracket is a single token.
+-- A quoted pattern is a literal, not a class.
+#guard statusOf "[[ a == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard statusOf "[[ a7 == [[:alpha:]][[:digit:]] ]]" == some 0
+#guard statusOf "[[ 7 == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard statusOf "[[ a == [[:alpha:][:digit:]] ]]" == some 0
+#guard statusOf "[[ 7 == [[:alpha:][:digit:]] ]]" == some 0
+#guard statusOf "[[ a7 == [[:alpha:][:digit:]] ]]" == some 1
+#guard statusOf "[[ a == '[[:alpha:]]' ]]" == some 1
+#guard statusOf "case a7 in [[:alpha:]][[:digit:]]) (exit 7) ;; *) (exit 9) ;; esac" == some 7
+#guard statusOf "case a in [[:alpha:]][[:digit:]]) (exit 7) ;; *) (exit 9) ;; esac" == some 9
+#guard statusOf "case 7 in [[:alpha:]][[:digit:]]) (exit 7) ;; *) (exit 9) ;; esac" == some 9
+#guard statusOf "case a7 in [[:alpha:][:digit:]]) (exit 7) ;; *) (exit 9) ;; esac" == some 9
+#guard statusOf "case a in [[:alpha:][:digit:]]) (exit 7) ;; *) (exit 9) ;; esac" == some 7
 #guard statusOf "X=hello; [[ $X =~ ^h ]]" == none
 
 -- `[[ ]]` numeric comparisons evaluate operands as arithmetic:
