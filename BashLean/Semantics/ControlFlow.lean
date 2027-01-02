@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.CdBuiltin
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -195,6 +196,15 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
           | "exit" =>
             match exitStatus prev args with
             | some st => some (.exit st, (restoreShellWorld w wSetup, env))
+            | none => none
+          | "cd" =>
+            -- Prefix assignments reach the `cd`, and the directory
+            -- change persists; prefix names go back to their
+            -- pre-assignment values, as for any builtin.
+            match evalCd (wSetup, envRun) args with
+            | some (flow, (wAfter, env')) =>
+              some (flow, (restoreShellWorld w wAfter,
+                restorePrefix env env' (prefixNames assignments)))
             | none => none
           | _ =>
             if unmodelledBuiltins.contains name then none else

@@ -16,6 +16,11 @@ def Env.lookup : Env → String → Option String
   | [], _ => none
   | (k, v) :: rest, n => if k = n then some v else Env.lookup rest n
 
+/-- Remove the first occurrence of a variable. -/
+def Env.remove : Env → String → Env
+  | [], _ => []
+  | (k, v) :: rest, n => if k = n then rest else (k, v) :: Env.remove rest n
+
 /-- Set a variable in place, or append it when absent. -/
 def Env.set : Env → String → String → Env
   | [], n, v => [(n, v)]
