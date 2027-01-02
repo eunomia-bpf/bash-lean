@@ -476,4 +476,16 @@ theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
     expandArgs env (w :: ws) = some ["a"] := by
   simp [expandArgs, h, hrest]
 
+/-! ## Arithmetic commands and the reached environment -/
+
+/-- An arithmetic error reports status `1`, keeps the environment
+reached at the failure, and leaves the OS world unchanged: the
+`(( ... ))` command performs no syscall, so only the assignment
+effects completed before the error survive. -/
+theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : String}
+    (hs : staticString? env word = some src)
+    (he : evalArithText env src = .err env') :
+    evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
+  simp only [evalArithCommand, hs, he]
+
 end BashLean.Semantics

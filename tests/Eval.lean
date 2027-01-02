@@ -43,3 +43,21 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "break" == none
 #guard evalStatus "X=1" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+
+-- A negative exponent reports status 1 with the environment reached
+-- before the `**`: `--B`, `(B=5)` and the comma control keep their
+-- updates, while a skipped branch leaves `B` untouched.
+#guard evalStatus "B=2; (( --B ** -1 ))" == some 1
+#guard (runEval "B=2; (( --B ** -1 ))").map (fun p => Env.lookup p.2.2 "B") ==
+  some (some "1")
+#guard evalStatus "B=2; (( (B=5) ** -1 + 1 ))" == some 1
+#guard (runEval "B=2; (( (B=5) ** -1 + 1 ))").map (fun p => Env.lookup p.2.2 "B") ==
+  some (some "5")
+#guard evalStatus "B=2; (( B++, 2 ** -1 ))" == some 1
+#guard (runEval "B=2; (( B++, 2 ** -1 ))").map (fun p => Env.lookup p.2.2 "B") ==
+  some (some "3")
+#guard evalStatus "B=2; (( 0 && (--B ** -1) ))" == some 1
+#guard (runEval "B=2; (( 0 && (--B ** -1) ))").map (fun p => Env.lookup p.2.2 "B") ==
+  some (some "2")
+#guard (runEval "B=2; (( --B ** -1 ))").map (fun p => p.2.1) == some {}
+#guard (runEval "B=2; (( --B ** -1 )); true").map (fun p => flowStatus p.1) == some 0
