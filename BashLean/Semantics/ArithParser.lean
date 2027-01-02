@@ -500,4 +500,29 @@ def staticallyNegExp : Arith → Bool
   | .postIncSub _ idx | .postDecSub _ idx => staticallyNegExp idx
   | _ => false
 
+/-- Whether an expression contains any subscripted name. A
+subscripted read or write at a nonzero index names an array element
+the scalar `Env` cannot hold, so `evalArith` rejects it as
+unsupported rather than as an arithmetic error. -/
+def hasSubscript : Arith → Bool
+  | .lit _ | .var _ => false
+  | .neg e | .pos e | .not e | .bitNot e => hasSubscript e
+  | .pow l r | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
+  | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
+  | .bitAnd l r | .bitXor l r | .bitOr l r | .land l r | .lor l r
+  | .comma l r => hasSubscript l || hasSubscript r
+  | .ternary c t e => hasSubscript c || hasSubscript t || hasSubscript e
+  | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
+  | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
+  | .bitXorAssign _ e | .bitOrAssign _ e => hasSubscript e
+  | .preInc _ | .preDec _ | .postInc _ | .postDec _ => false
+  | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
+  | .postIncSub _ idx | .postDecSub _ idx =>
+    true || hasSubscript idx
+  | .assignSub _ idx e | .addAssignSub _ idx e | .subAssignSub _ idx e
+  | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
+  | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
+  | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
+    true || hasSubscript idx || hasSubscript e
+
 end BashLean.Semantics

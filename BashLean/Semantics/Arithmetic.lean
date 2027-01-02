@@ -8,19 +8,21 @@ open BashLean.OS
 mutual
 /-- The scalar element of `name` at an already-evaluated index, in
 the environment produced by evaluating the index: index `0` reads
-the scalar variable, every other index reads as `0` (the `Env`
-holds no distinct array elements). -/
+the scalar variable. Every other index names a distinct array
+element that the scalar `Env` cannot hold, so the read is
+unsupported (`none`) rather than reported as `0`. -/
 def scalarRead (fuel : Nat) (env : Env) (name : String) (idx : Int) :
     Option (Int × Env) :=
-  if idx = 0 then lookupArith fuel env name else some (0, env)
+  if idx = 0 then lookupArith fuel env name else none
 
 /-- Write `v` into the scalar element of `name` at an
 already-evaluated index, in the environment produced by evaluating
-the index and the value. Index `0` updates the scalar variable;
-every other index names a distinct array element that the scalar
-`Env` cannot hold, so the environment is left unchanged. -/
-def scalarWrite (env : Env) (name : String) (idx v : Int) : Int × Env :=
-  if idx = 0 then (v, Env.set env name (toString v)) else (v, env)
+the index and the value. Index `0` updates the scalar variable.
+Every other index names a distinct array element that the scalar
+`Env` cannot hold, so the write is unsupported (`none`) rather
+than claiming scalar success while dropping the element. -/
+def scalarWrite (env : Env) (name : String) (idx v : Int) : Option (Int × Env) :=
+  if idx = 0 then some (v, Env.set env name (toString v)) else none
 /-- Evaluate an arithmetic expression, threading the `Env` so
 assignments persist. Returns `none` on division by zero or a
 negative exponent. Fuel bounds both expression depth and the
@@ -214,28 +216,28 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
     match evalArith fuel env idx with
     | some (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (scalarWrite env3 name i (wrap64 (v + 1)))
+      | some (v, env3) => scalarWrite env3 name i (wrap64 (v + 1))
       | none => none
     | none => none
   | fuel + 1, env, .preDecSub name idx =>
     match evalArith fuel env idx with
     | some (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (scalarWrite env3 name i (wrap64 (v - 1)))
+      | some (v, env3) => scalarWrite env3 name i (wrap64 (v - 1))
       | none => none
     | none => none
   | fuel + 1, env, .postIncSub name idx =>
     match evalArith fuel env idx with
     | some (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (v, (scalarWrite env3 name i (wrap64 (v + 1))).2)
+      | some (v, env3) => (scalarWrite env3 name i (wrap64 (v + 1))).map fun (_w, env4) => (v, env4)
       | none => none
     | none => none
   | fuel + 1, env, .postDecSub name idx =>
     match evalArith fuel env idx with
     | some (i, env2) =>
       match scalarRead fuel env2 name i with
-      | some (v, env3) => some (v, (scalarWrite env3 name i (wrap64 (v - 1))).2)
+      | some (v, env3) => (scalarWrite env3 name i (wrap64 (v - 1))).map fun (_w, env4) => (v, env4)
       | none => none
     | none => none
   | fuel + 1, env, .assign name e =>
@@ -343,7 +345,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
     match evalArith fuel env e with
     | some (v, env2) =>
       match evalArith fuel env2 idx with
-      | some (i, env3) => some (scalarWrite env3 name i (wrap64 v))
+      | some (i, env3) => scalarWrite env3 name i (wrap64 v)
       | none => none
     | none => none
   | fuel + 1, env, .addAssignSub name idx e =>
@@ -352,7 +354,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (wrap64 (a + b)))
+        | some (b, env4) => scalarWrite env4 name i (wrap64 (a + b))
         | none => none
       | none => none
     | none => none
@@ -362,7 +364,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (wrap64 (a - b)))
+        | some (b, env4) => scalarWrite env4 name i (wrap64 (a - b))
         | none => none
       | none => none
     | none => none
@@ -372,7 +374,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (wrap64 (a * b)))
+        | some (b, env4) => scalarWrite env4 name i (wrap64 (a * b))
         | none => none
       | none => none
     | none => none
@@ -384,7 +386,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
         match evalArith fuel env3 e with
         | some (b, env4) =>
           if b = 0 then none
-          else some (scalarWrite env4 name i (wrap64 (tdiv a b)))
+          else scalarWrite env4 name i (wrap64 (tdiv a b))
         | none => none
       | none => none
     | none => none
@@ -396,7 +398,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
         match evalArith fuel env3 e with
         | some (b, env4) =>
           if b = 0 then none
-          else some (scalarWrite env4 name i (wrap64 (tmod a b)))
+          else scalarWrite env4 name i (wrap64 (tmod a b))
         | none => none
       | none => none
     | none => none
@@ -406,7 +408,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (shl a b))
+        | some (b, env4) => scalarWrite env4 name i (shl a b)
         | none => none
       | none => none
     | none => none
@@ -416,7 +418,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (shr a b))
+        | some (b, env4) => scalarWrite env4 name i (shr a b)
         | none => none
       | none => none
     | none => none
@@ -426,7 +428,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (bitAnd a b))
+        | some (b, env4) => scalarWrite env4 name i (bitAnd a b)
         | none => none
       | none => none
     | none => none
@@ -436,7 +438,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (bitXor a b))
+        | some (b, env4) => scalarWrite env4 name i (bitXor a b)
         | none => none
       | none => none
     | none => none
@@ -446,7 +448,7 @@ def evalArith : Nat → Env → Arith → Option (Int × Env)
       match scalarRead fuel env2 name i with
       | some (a, env3) =>
         match evalArith fuel env3 e with
-        | some (b, env4) => some (scalarWrite env4 name i (bitOr a b))
+        | some (b, env4) => scalarWrite env4 name i (bitOr a b)
         | none => none
       | none => none
     | none => none
@@ -494,6 +496,19 @@ def evalArithDefault (env : Env) (e : Arith) : Option (Int × Env) :=
 def evalArithText (env : Env) (src : String) : Option (Int × Env) :=
   match parseArith src with
   | some e => evalArithDefault env e
+  | none => none
+
+/-- Parse and evaluate an arithmetic command body. A parse or
+evaluation failure on a subscripted expression is unsupported
+(`none`), since a nonzero subscript names an array element the
+scalar `Env` cannot hold; any other failure is an arithmetic
+error, reported as `some none` so callers can map it to status 1
+without translating an unsupported form into a Bash failure. -/
+def evalArithCommandText (env : Env) (src : String) : Option (Option (Int × Env)) :=
+  match parseArith src with
+  | some e =>
+    if hasSubscript e then (evalArithDefault env e).map some
+    else some (evalArithDefault env e)
   | none => none
 
 /-- The result of an expansion as decimal text, with the updated
@@ -584,12 +599,12 @@ theorem evalArith_subscript_zero {fuel : Nat} {env env2 : Env} {name : String}
   simp only [evalArith, hi, scalarRead, hv]
   simp
 
-/-- A subscript at any other index reads as `0`, leaving the
-environment produced by the index untouched. -/
+/-- A subscript at any other index names an array element the
+scalar `Env` cannot hold, so the read is unsupported. -/
 theorem evalArith_subscript_nonzero {fuel : Nat} {env env2 : Env} {name : String}
     {idx : Arith} {i : Int} (hi : i ≠ 0)
     (hidx : evalArith fuel env idx = some (i, env2)) :
-    evalArith (fuel + 1) env (.subscript name idx) = some (0, env2) := by
+    evalArith (fuel + 1) env (.subscript name idx) = none := by
   simp only [evalArith, hidx, scalarRead, hi]
   simp
 
@@ -604,14 +619,25 @@ theorem evalArith_assignSub_zero {fuel : Nat} {env env2 env3 : Env} {name : Stri
   simp only [evalArith, he, hi, scalarWrite]
   simp
 
-/-- A subscripted assignment at any other index yields the value
-but leaves the environment unchanged. -/
+/-- A subscripted assignment at any other index names an array
+element the scalar `Env` cannot hold, so the write is unsupported
+rather than claiming scalar success while dropping the element. -/
 theorem evalArith_assignSub_nonzero {fuel : Nat} {env env2 env3 : Env} {name : String}
     {idx e : Arith} {v i : Int} (hi : i ≠ 0)
     (he : evalArith fuel env e = some (v, env2))
     (hidx : evalArith fuel env2 idx = some (i, env3)) :
-    evalArith (fuel + 1) env (.assignSub name idx e) = some (wrap64 v, env3) := by
+    evalArith (fuel + 1) env (.assignSub name idx e) = none := by
   simp only [evalArith, he, hidx, scalarWrite, hi]
+  simp
+
+/-- A subscripted increment at any other index is unsupported for
+the same reason: its read and write both go through the shared
+`scalarRead` / `scalarWrite` path. -/
+theorem evalArith_preIncSub_nonzero {fuel : Nat} {env env2 : Env} {name : String}
+    {idx : Arith} {i : Int} (hi : i ≠ 0)
+    (hidx : evalArith fuel env idx = some (i, env2)) :
+    evalArith (fuel + 1) env (.preIncSub name idx) = none := by
+  simp only [evalArith, hidx, scalarRead, hi]
   simp
 
 end BashLean.Semantics

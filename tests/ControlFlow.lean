@@ -77,6 +77,17 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 #guard statusOf "if false; then false; elif true; then false; fi" == some 1
 #guard statusOf "(( 1 + 1 ))" == some 0
 #guard statusOf "(( 0 ))" == some 1
+-- An arithmetic error still reports status 1, but a nonzero subscript
+-- names an array element the scalar `Env` cannot hold, so the whole
+-- command is unsupported rather than claiming a scalar success.
+#guard statusOf "(( 1 / 0 ))" == some 1
+#guard statusOf "(( V[1] = 5, V[1] ))" == none
+#guard statusOf "(( V[0] = 4, V[-1] ))" == none
+#guard statusOf "(( V[1] = 5 ))" == none
+#guard statusOf "(( x[1] ))" == none
+#guard statusOf "(( x[0] = 4, x[0] ))" == some 0
+#guard runSrc "(( x[1] = 5 ))" == none
+#guard (runSrc "(( x[0] = 4 ))").map (fun p => Env.lookup p.2.2 "x") == some (some "4")
 #guard statusOf "[[ -n x ]]" == some 0
 #guard statusOf "[[ -z x ]]" == some 1
 #guard statusOf "[[ x = x ]]" == some 0
