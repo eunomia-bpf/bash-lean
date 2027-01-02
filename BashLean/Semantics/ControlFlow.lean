@@ -5,8 +5,7 @@ import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Parser.Parser
 
-/-!
-# Generic shell control-flow evaluator
+/-! # Generic shell control-flow evaluator
 
 The first executable layer above the parser: a fuel-bounded evaluator
 over `BashLean/OS` that runs a parsed `CommandList` the way Bash 5.2
@@ -60,13 +59,14 @@ What is modelled:
   its statically expanded words, or over the positional parameters
   when `in` is omitted (an empty list here, since no argv is modelled).
   * `case` matches its statically expanded subject against patterns
-  compiled to `GlobTok`s with a fuel-bounded backtracking glob
+  compiled by `compilePatParts` with a fuel-bounded backtracking
   matcher anchored at both ends (`*` consumes any byte run, `?` and
-  bracket classes consume one byte), honouring `;;`, `;&` and `;;&`.
+  bracket classes consume one byte, and extended patterns
+  `?(…)`, `*(…)`, `+(…)`, `@(…)` and `!(…)` consume the repetitions
+  of their alternatives), honouring `;;`, `;&` and `;;&`.
   `[[ … ]]` pattern comparisons (`=`, `==`, `!=`) match the expanded
-  left operand against the right operand compiled as a glob pattern
-  by `compileCondPattern`, the conditional variant of the shared
-  `compilePattern` (quoted parts stay literal, unquoted expansions
+  left operand against the right operand compiled by the same
+  `compilePatParts` (quoted parts stay literal, unquoted expansions
   are re-read as glob syntax), and the numeric comparisons
   (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
   both operands as arithmetic with `evalArithText` (unset and
@@ -501,39 +501,24 @@ def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
               | none => none
               | some (restFlow, finalState) => some (restFlow, finalState)
 
-/-- Expand a `case` pattern word into a glob token list. Only literal
-parts, escapes, continuations and `*` / `?` / bracket classes
-compile; quoted, parameter, arithmetic, command, process, tilde,
-brace, extglob and unclosed-extglob parts reject the pattern. -/
-def compileCasePattern : List WordPart → Option (List GlobTok)
-  | [] => some []
-  | .literal b :: ps =>
-    match compileCasePattern ps with
-    | none => none
-    | some rest => some (b.toList.map GlobTok.lit ++ rest)
-  | .escaped b :: ps =>
-    match compileCasePattern ps with
-    | none => none
-    | some rest => some (.lit b :: rest)
-  | .continuation :: ps => compileCasePattern ps
-  | .star :: ps =>
-    match compileCasePattern ps with
-    | none => none
-    | some rest => some (.all :: rest)
-  | .question :: ps =>
-    match compileCasePattern ps with
-    | none => none
-    | some rest => some (.any :: rest)
-  | .bracket parts :: ps =>
-    match bracketTok parts with
-    | none => none
-    | some tok =>
-      match compileCasePattern ps with
-      | none => none
-      | some rest => some (tok :: rest)
-  | _ :: _ => none
-termination_by ps => sizeOf ps
+/-- Whether any pattern of an arm matches the subject. -/
+def caseArmMatches (env : Env) (subject : List UInt8)
+    (patterns : OneOrMore Word) : Option Bool :=
+  casePatternsMatches env subject patterns.toList
 
+/-- Whether any pattern in a list matches, expanding each pattern
+statically first. Patterns are glob words (`*`, `?`, bracket
+classes and extended patterns), not static strings, so they
+compile through `compilePatParts`. A pattern that cannot compile
+rejects the whole arm. -/
+def casePatternsMatches (env : Env) (subject : List UInt8) :
+    List Word → Option Bool
+  | [] => some false
+  | w :: ws =>
+      match casePatMatches env subject w with
+      | none => none
+      | some true => some true
+      | some false => casePatternsMatches env subject ws
 
 /-- Run a `case` statement. The subject expands statically; arms are
 tested in order until one matches. `;;` ends the statement, `;&`
@@ -595,25 +580,6 @@ def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8)
             | .retest =>
               evalCaseArmsLast fuel next (flowStatus flow) subject tail true result
 
-/-- Whether any pattern of an arm matches the subject. -/
-def caseArmMatches (env : Env) (subject : List UInt8)
-    (patterns : OneOrMore Word) : Option Bool :=
-  casePatternsMatches env subject patterns.toList
-
-/-- Whether any pattern in a list matches, expanding each pattern
-statically first. -/
-def casePatternsMatches (env : Env) (subject : List UInt8) :
-    List Word → Option Bool
-  | [] => some false
-  | w :: ws =>
-      -- Patterns are glob words (`*`, `?`, bracket classes), not
-      -- static strings: compile the parts directly, so a bare `*`
-      -- matches. Non-glob parts (parameter, command, …) reject.
-      match compileCasePattern w.parts with
-      | none => none
-      | some toks =>
-        if casePatternMatches toks subject then some true
-        else casePatternsMatches env subject ws
 
 /-- Run `(( expr ))` as a command. The expression expands statically
 and evaluates; the status is `0` for a nonzero value and `1` for

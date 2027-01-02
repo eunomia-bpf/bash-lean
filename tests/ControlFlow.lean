@@ -149,8 +149,11 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "case abc in z*|*d) true ;; esac" == some 0
 #guard statusOf "case abc in z*|*d) false ;; esac" == some 0
 #guard statusOf "case '' in *) true ;; esac" == some 0
-#guard statusOf "case '' in '') true ;; esac" == none
-#guard statusOf "case x in '') true ;; esac" == none
+-- A quoted empty pattern is a literal empty string: it matches
+-- only the empty subject, so the arm selects or misses as usual.
+#guard statusOf "case '' in '') false ;; esac" == some 1
+#guard statusOf "case '' in '') true ;; esac" == some 0
+#guard statusOf "case x in '') false ;; esac" == some 0
 #guard statusOf "case '' in x*) true ;; esac" == some 0
 #guard statusOf "case '' in x*) false ;; esac" == some 0
 #guard statusOf "case abc in a*b) true ;; esac" == some 0
@@ -273,3 +276,79 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "X=5; [[ $X -ge 6 ]]" == some 1
 #guard statusOf "X=hello; [[ $X < \"i\" ]]" == some 0
 #guard statusOf "X=hello; [[ $X > \"i\" ]]" == some 1
+
+-- Extended patterns (`?(…)`, `*(…)`, `+(…)`, `@(…)` and `!(…)`)
+-- in `case` and `[[ … ]]`, parsed with extglob enabled. Values
+-- below were probed against GNU Bash 5.3.0; they match Bash 5.2.
+def runExtSrc (src : String) : Option FlowResult :=
+  match parseScript { extglob := true } src.toByteArray with
+  | .parsed script _ => evalScript 64 ({}, []) script
+  | .failed _ => none
+
+def extStatusOf (src : String) : Option UInt8 :=
+  (runExtSrc src).map (fun p => flowStatus p.1)
+
+-- `@(…)` matches exactly one alternative.
+#guard extStatusOf "case abc in @(a|b)*) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case xyz in @(a|b)*) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case a in @(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case b in @(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case c in @(a|b)) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case ac in @(a|b)@(c|d)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case a in @(a|b)@(c|d)) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case ab in @([a-z][a-z])) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case ab in @([a-z]*)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case '' in @()) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case abc in *(@(a|b)*)c) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case ac in *(@(a|b)*)c) false ;; *) true ;; esac" == some 1
+
+-- `?(…)` matches zero or one alternative.
+#guard extStatusOf "case '' in ?(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case a in ?(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case ab in ?(a|b)) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case '' in ?()) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case a in ?()) false ;; *) true ;; esac" == some 0
+
+-- `*(…)` matches zero or more repetitions; `+(…)` one or more.
+#guard extStatusOf "case '' in *(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case aaa in *(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case b in *(a)) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case aa in *(a)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case ba in +(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case aa in +(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case '' in +(a|b)) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case a in +(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case '' in +()) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case a in +()) false ;; *) true ;; esac" == some 0
+
+-- `!(…)` matches any string no alternative matches in full.
+#guard extStatusOf "case aXb in !(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case a in !(a|b)) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case '' in !(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case ab in !(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case ab in !([a-z][a-z])) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case a in !(a)) false ;; *) true ;; esac" == some 0
+#guard extStatusOf "case '' in !(a)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case a in !()) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case '' in !()) false ;; *) true ;; esac" == some 0
+
+-- The same patterns as `[[ … ]]` right operands.
+#guard extStatusOf "[[ hello = h@(e|l)* ]]" == some 0
+#guard extStatusOf "[[ hello = h@(x|y)* ]]" == some 1
+#guard extStatusOf "[[ hello = h@(e|l)llo ]]" == some 0
+#guard extStatusOf "[[ hello != h@(e|l)* ]]" == some 1
+#guard extStatusOf "[[ aa = +(a|b) ]]" == some 0
+#guard extStatusOf "[[ aa = +(a) ]]" == some 0
+#guard extStatusOf "[[ aXb = !(a|b) ]]" == some 0
+#guard extStatusOf "[[ a = !(a|b) ]]" == some 1
+#guard extStatusOf "[[ '' = ?(a|b) ]]" == some 0
+#guard extStatusOf "[[ '' = *(a|b) ]]" == some 0
+#guard extStatusOf "[[ hello = h?(e|l)* ]]" == some 0
+#guard extStatusOf "[[ hello = @(h*|x) ]]" == some 0
+#guard extStatusOf "[[ hello = @('h*'|x) ]]" == some 1
+
+-- `*(a))` is a valid zero-or-more pattern: it matches the empty
+-- prefix and no `a` in `abc`, so the arm misses and the case
+-- succeeds with status zero.
+#guard extStatusOf "case abc in *(a)) false ;; esac" == some 0
+#guard extStatusOf "case aaa in *(a)) false ;; esac" == some 1
