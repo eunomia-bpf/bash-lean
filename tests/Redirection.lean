@@ -682,6 +682,40 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 #guard patExpand "cmd ${!REF#h}" [("REF", "X"), ("X", "hello")] == some "ello".toUTF8.toList
 #guard patExpand "cmd ${!REF:-dflt}" [("REF", "X")] == some "dflt".toUTF8.toList
 
+-- Tilde prefixes: `~` reads `HOME`, `~+` reads `PWD` and `~-` reads
+-- `OLDPWD`; the tail after the prefix is a separate literal part.
+#guard patExpand "cmd ~" [("HOME", "/h")] == some "/h".toUTF8.toList
+#guard patExpand "cmd ~/x" [("HOME", "/h")] == some "/h/x".toUTF8.toList
+#guard patExpand "cmd ~" [] == none
+#guard patExpand "cmd ~+" [("PWD", "/p")] == some "/p".toUTF8.toList
+#guard patExpand "cmd ~+/x" [("PWD", "/p")] == some "/p/x".toUTF8.toList
+#guard patExpand "cmd ~+" [] == some "~+".toUTF8.toList
+#guard patExpand "cmd ~-" [("OLDPWD", "/o")] == some "/o".toUTF8.toList
+#guard patExpand "cmd ~-/x" [("OLDPWD", "/o")] == some "/o/x".toUTF8.toList
+#guard patExpand "cmd ~-" [] == some "~-".toUTF8.toList
+-- Named stems need a user database `Env` does not model: reject.
+#guard patExpand "cmd ~root" [("HOME", "/h")] == none
+#guard patExpand "cmd ~+x" [("PWD", "/p")] == none
+#guard patExpand "cmd ~-foo" [("OLDPWD", "/o")] == none
+#guard patExpand "cmd ~." [("HOME", "/h")] == none
+-- A `~` inside quotes is a literal, not a tilde part.
+#guard patExpand "cmd \"~\"" [("HOME", "/h")] == some "~".toUTF8.toList
+#guard patExpand "cmd '~'" [("HOME", "/h")] == some "~".toUTF8.toList
+#guard patExpand "cmd \"~+\"" [("PWD", "/p")] == some "~+".toUTF8.toList
+-- A `~` produced by a parameter value is not re-scanned, and a `~`
+-- not at a word boundary (`~$X`) is literal, not a tilde part.
+#guard patExpand "cmd ~$X" [("HOME", "/h"), ("X", "abc")] == some "~abc".toUTF8.toList
+#guard patExpand "cmd $HOME/~" [("HOME", "/h")] == some "/h/~".toUTF8.toList
+-- Hand-built tilde parts agree with the parsed forms.
+#guard staticWord? [("HOME", "/h")] ⟨⟨0, 0⟩, [.tilde ByteArray.empty]⟩ ==
+  some "/h".toUTF8.toList
+#guard staticWord? [("HOME", "/h")] ⟨⟨0, 0⟩, [.tilde ByteArray.empty, .literal "/x".toUTF8]⟩ ==
+  some "/h/x".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde ByteArray.empty]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde "+".toUTF8]⟩ == some "~+".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde "-".toUTF8]⟩ == some "~-".toUTF8.toList
+#guard staticWord? [("HOME", "/h")] ⟨⟨0, 0⟩, [.tilde "root".toUTF8]⟩ == none
+
 /-- A `${!prefix*}` / `${!prefix@}` word. -/
 def namesWord (stem : String) (mode : AllElements) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.names stem.toUTF8 mode)]⟩

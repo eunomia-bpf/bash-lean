@@ -1,5 +1,6 @@
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.StaticWordTildeProofs
 
 /-!
 # Heredoc and here-string bodies
@@ -151,10 +152,22 @@ theorem hereStringBytes_home (env : Env) (s : Span) (xs ys : List WordPart)
     (home : String) (h : Env.lookup env "HOME" = some home) :
     hereStringBytes env ⟨s, xs ++ .tilde ByteArray.empty :: ys⟩ =
     hereStringBytes env ⟨s, xs ++ .literal home.toUTF8 :: ys⟩ := by
-  have e : ByteArray.empty.isEmpty = true := rfl
+  have e : expandPart env (.tilde ByteArray.empty) =
+      expandPart env (.literal home.toUTF8) := by
+    rw [expandPart_tilde, expandTilde_home h]
+    simp only [expandPart]
+  have some : (expandPart env (.tilde ByteArray.empty)).isSome = true := by
+    rw [e]
+    simp only [expandPart]
+    rfl
+  have someLit : (expandPart env (.literal home.toUTF8)).isSome = true := by
+    simp only [expandPart]
+    rfl
   simp only [hereStringBytes, List.flatMap_append, List.flatMap_cons, hereStringPart,
-    prepareHerePart, expandPart, Option.isSome_none, Option.isSome_some, resolveTildes,
-    tildeValue, e, h, ↓reduceIte, Bool.false_eq_true]
+    prepareHerePart, some, someLit, if_true, List.singleton_append]
+  rw [expandParts_congr_single (env := env)
+    (xs := List.flatMap (hereStringPart env) xs)
+    (ys := List.flatMap (hereStringPart env) ys) e]
 
 /-- A part that passes the quote check has no tilde to resolve. -/
 private theorem resolveTildes_eq (env : Env) (p : WordPart) (ok : quotedPartOk p = true) :

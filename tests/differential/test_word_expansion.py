@@ -895,6 +895,50 @@ class WordExpansionStaticLength(unittest.TestCase):
         self.assertEqual(bash_length("héllo", "$V", locale="C.UTF-8"), 5)
 
 
+# Tilde prefixes: (setup script, word, expected expansion). The Lean
+# side is the `patExpand` tilde `#guard` suite in tests/Redirection.lean.
+# `~` reads `HOME`, `~+` the current directory and `~-` the previous
+# one; in Bash those are the shell's directory state, so the setup
+# scripts `cd` into the directory being pinned (the Lean model reads
+# the `PWD` / `OLDPWD` entries instead). A quoted `~` stays literal, a
+# `~` produced by a parameter value is not re-scanned, and an unknown
+# user name stays literal in Bash while the Lean model rejects every
+# named stem outright. An unset `HOME` is not pinned here: Bash
+# consults the user database, which `Env` does not model.
+TILDE_CASES = [
+    ("HOME=/h", "~", "/h"),
+    ("HOME=/h", "~/x", "/h/x"),
+    ("cd /tmp && PWD=/tmp", "~+", "/tmp"),
+    ("cd /tmp && PWD=/tmp", "~+/x", "/tmp/x"),
+    ("cd /tmp; cd /", "~-", "/tmp"),
+    ("cd /tmp; cd /", "~-/x", "/tmp/x"),
+    ("HOME=/h", "~definitely-no-such-user-9f3", "~definitely-no-such-user-9f3"),
+    ("HOME=/h", '"~"', "~"),
+    ("HOME=/h", "'~'", "~"),
+    ("HOME=/h", '"~+"', "~+"),
+    ("HOME=/h X=abc", "~$X", "~abc"),
+    ("HOME=/h", "$HOME/~", "/h/~"),
+]
+
+
+def bash_tilde(setup, word):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("HOME", "PWD", "OLDPWD")}
+    env["LC_ALL"] = "C.UTF-8"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         setup + "\n" + "printf '<%s>\\n' " + word + "\n"],
+        capture_output=True, text=True, check=True, env=env)
+    return proc.stdout.rstrip("\n")[1:-1]
+
+
+class WordExpansionTilde(unittest.TestCase):
+    def test_tilde_matches_lean_guards(self):
+        for setup, word, expected in TILDE_CASES:
+            with self.subTest(setup=setup, word=word):
+                self.assertEqual(bash_tilde(setup, word), expected)
+
+
 # `[[ ]]` conditional cases: (script, expected status). The Lean side
 # of this table is the `#guard` suite at the end of
 # tests/ControlFlow.lean. Regex (`=~`) is not modelled in Lean, so it
