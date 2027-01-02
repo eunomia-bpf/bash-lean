@@ -309,7 +309,9 @@ def scanName : List Char → List Char → Option (List Tok)
     else if c == '[' then
       (tokenizeChars (d :: e :: tail)).map fun ts => .name (String.ofList acc) :: .op "[" :: ts
     else if (c == '+' && d == '+') || (c == '-' && d == '-') then
-      (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts
+      -- The first pair is the postfix, also in `x+++`.
+      (tokenizeChars (e :: tail)).map
+        fun ts => .name (String.ofList acc) :: .op (String.ofList [c, d]) :: ts
     else if ((c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
         c == '&' || c == '^' || c == '|') && d == '=') then
       (tokenizeChars (c :: d :: e :: tail)).map fun ts => .name (String.ofList acc) :: ts

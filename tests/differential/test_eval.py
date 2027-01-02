@@ -183,6 +183,60 @@ class BashleanEval(unittest.TestCase):
                     proc.stdout.decode(), f"status\t0\nfile\t/out\t{written}\n"
                 )
 
+    def test_subscript_errors_match_bash(self):
+        # The status and the variables after an error in a subscript.
+        for script in [
+            "B=1; (( X[B=7,1+] ))",
+            "B=1; (( 0 && X[B=7,1+] ))",
+            "B=1; (( C=X[X[B=5,1+]] ))",
+            "B=1; (( C=1, X[B=5 1] ))",
+            "B=1; (( X[1 ? B=5 : ] ))",
+            "B=1; (( ++X[B=5,1+], 3 + ))",
+            "(( 0 && X[1+], B=7, 1 + ))",
+            # The value of a variable keeps its quotes.
+            """E='0 && X["a]b"], C=9'; (( E ))""",
+            """E="0 && X['a]b'], C=9"; (( E ))""",
+            r"E='0 && X[\]], C=9'; (( E ))",
+            """E='0 && X["a], C=9'; (( E ))""",
+            """E='X["1"], C=9'; (( E ))""",
+            """E='X["a]b"], C=9'; (( E ))""",
+            """E='X["B=5",1+], C=9'; (( E ))""",
+            """E='C=X[X[B=5,1+] A+]'; (( E ))""",
+            """E='X[B=5,"1+]'; (( E ))""",
+            """B=3; E='C=B[""]'; (( E ))""",
+            "B=1; (( X[B+++] ))",
+            """E="C=1, X[B=5,'1']"; (( E ))""",
+            r"E='C=1, X[B=5,\1]'; (( E ))",
+        ]:
+            with self.subTest(script=script):
+                bash = subprocess.run(
+                    [
+                        "bash",
+                        "--noprofile",
+                        "--norc",
+                        "-c",
+                        # An error in a subscript ends the shell.
+                        f"trap 'echo \"$? $B $C\"' EXIT; {script}",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    check=False,
+                )
+                proc = subprocess.run(
+                    [str(BINARY), "--inspect", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                lines = [line.split("\t") for line in proc.stdout.splitlines()]
+                env = {line[1]: line[2] for line in lines if line[0] == "env"}
+                self.assertEqual(
+                    f"{proc.returncode} {env.get('B', '')} {env.get('C', '')}\n",
+                    bash.stdout,
+                    proc.stdout,
+                )
+
     def test_fuel_flag(self):
         proc = subprocess.run(
             [str(BINARY), "--fuel", "0", "-c", "true"],

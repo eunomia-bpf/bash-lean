@@ -688,6 +688,11 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; C=1; X='B++'; (( C = B X[] 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 1 ]]" == some 0
 -- Bash parses a subscript only if it needs the index.
 #guard statusOf "B=5; (( 0 && X[1+], B=7, 1 + )) && S=0 || S=1; [[ $S == 1 && $B == 7 ]]" == some 0
+#guard statusOf "E='0 && X[\"a]b\"], C=9'; (( E )) && S=0 || S=1; [[ $S == 0 && $C == 9 ]]" == some 0
+#guard ((runSrc "B=1; (( X[B=7,1+] ))").map fun p => (flowStatus p.1, p.2.2)) ==
+  some (1, [("B", "7")])
+#guard ((runSrc "B=1; (( 0 && X[B=7,1+] ))").map fun p => (flowStatus p.1, p.2.2)) ==
+  some (1, [("B", "1")])
 #guard statusOf "B=5; (( 0 && X[1+], B=7 )) && S=0 || S=1; [[ $S == 0 && $B == 7 ]]" == some 0
 #guard statusOf "B=5; (( 0 && X[Y[@] 1]++, B=7 )) && S=0 || S=1; [[ $S == 0 && $B == 7 ]]" == some 0
 #guard statusOf "B=5; X=1; (( B++ + X[] - 2 )) && S=0 || S=1; [[ $S == 0 && $B == 6 ]]" == some 0

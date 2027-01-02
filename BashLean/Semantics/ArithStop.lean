@@ -35,6 +35,10 @@ def parseTokens (toks : List Tok) : Option Arith :=
   | some (e, st) => if st.pos = toks.length then some e else none
   | none => none
 
+/-- The tokens, if they parse. -/
+def parsing (toks : List Tok) : Option (List Tok) :=
+  (parseTokens toks).map fun _ => toks
+
 /-- Is this an assignment operator? -/
 def isAssignOp : Tok → Bool
   | .op o => o = "=" || (assignSubCtor o).isSome
@@ -120,30 +124,30 @@ error is the token after an operand:
   before that name has not run. Bash also does not read the value of a name before `=`,
   except after `++` or `--`. -/
 def stopAfter (toks : List Tok) (unreadable : Bool) (brackets : List Tok) (k : Nat) :
-    Option Arith :=
+    Option (List Tok) :=
   let pre := toks.take k
   let rest := toks.drop k
   let groups := closeGroups pre
   let close := failingOperand ++ groups
   let inSubscript := groups.contains (.op "]") && rest.head? = some (.op "]")
   if !subscriptsEnd (toks ++ brackets) k then none else
-  (parseTokens (pre ++ close)).or <|
+  (parsing (pre ++ close)).or <|
     let afterStep := ((beforeLastName pre).map endsInStep).getD false
-    let afterOperand := parseTokens (pre ++ .op "**" :: close)
+    let afterOperand := parsing (pre ++ .op "**" :: close)
     if unreadAt unreadable rest.length rest && !inSubscript then
       match beforeLastName pre with
       | some before =>
-        parseTokens ((if endsInStep before then before.dropLast else before) ++ close)
+        parsing ((if endsInStep before then before.dropLast else before) ++ close)
       | none => afterOperand
     else if (rest.head?.map isAssignOp).getD false || (endsInStep (rest.take 1) &&
         afterStep) then
       match beforeLastName pre with
       | some before =>
-        if rest.head? = some (.op "=") && !endsInStep before then parseTokens (before ++ close)
+        if rest.head? = some (.op "=") && !endsInStep before then parsing (before ++ close)
         else afterOperand
       | none => afterOperand
-    else (parseTokens (pre ++ readName afterStep rest ++ .op "," :: close)).or
-      (parseTokens (pre ++ .op "," :: close))
+    else (parsing (pre ++ readName afterStep rest ++ .op "," :: close)).or
+      (parsing (pre ++ .op "," :: close))
 
 /-- Bash does not stop inside a subscript that has no end. So no expression
 with such a subscript gives the environment after the error. -/
@@ -154,7 +158,8 @@ theorem stopAfter_unfinished {toks brackets : List Tok} {unreadable : Bool} {k :
 
 /-- The expression for the longest prefix of `toks` that can start an
 expression (`stopAfter`). -/
-def stopAt (toks : List Tok) (unreadable : Bool) (brackets : List Tok) : Option Arith :=
+def stopAt (toks : List Tok) (unreadable : Bool) (brackets : List Tok) :
+    Option (List Tok) :=
   (List.range (toks.length + 1)).reverse.findSome? (stopAfter toks unreadable brackets)
 
 /-- Does the text start with `++` or `--` before a name? Bash reads this as one
@@ -179,22 +184,50 @@ def readableTokens (src : List Char) : List Tok × Bool × List Tok :=
           if c = '[' then some (.op "[") else if c = ']' then some (.op "]") else none)
   split.getD ([], true, [])
 
+/-- The expression that has the effects of a text that does not parse, up to the
+error (`stopAt`). -/
+def stoppedTokens (chars : List Char) : Option (List Tok) :=
+  match tokenizeChars chars with
+  | some toks => stopAt toks false []
+  | none =>
+    let (toks, unreadable, brackets) := readableTokens chars
+    stopAt toks unreadable brackets
+
+/-- The text of a token. A `[` must directly follow the name, and each other
+token has a space before it. -/
+def Tok.chars : Tok → List Char
+  | .op "[" => ['[']
+  | .num t | .name t | .op t => ' ' :: t.toList
+
 /-- Split the text after `[` at the matching `]`. `depth` counts the brackets
-that are open inside. Without a matching `]`, the result is `none`. -/
-def closeSubscript (depth : Nat) : List Char → Option (List Char × List Char)
+that are open inside. A bracket in quotes or after a backslash does not count.
+The result has no double quotes. It keeps single quotes and backslashes, which
+are errors in an index. Without a matching `]` or quote, it is `none`. -/
+def closeSubscript (depth : Nat) (quote : Option Char) (escaped : Bool) :
+    List Char → Option (List Char × List Char)
   | [] => none
   | c :: rest =>
-    if c = ']' && depth = 0 then some ([], rest)
+    if escaped then (closeSubscript depth quote false rest).map fun r => (c :: r.1, r.2)
+    else if c = '\\' && quote != some '\'' then
+      (closeSubscript depth quote true rest).map fun r => (c :: r.1, r.2)
+    else if quote = some c then
+      (closeSubscript depth none false rest).map fun r => (if c = '"' then r else (c :: r.1, r.2))
+    else if quote.isSome then
+      (closeSubscript depth quote false rest).map fun r => (c :: r.1, r.2)
+    else if c = '"' then closeSubscript depth (some c) false rest
+    else if c = ']' && depth = 0 then some ([], rest)
     else
+      let quote := if c = '\'' then some c else none
       let depth := if c = '[' then depth + 1 else if c = ']' then depth - 1 else depth
-      (closeSubscript depth rest).map fun r => (c :: r.1, r.2)
+      (closeSubscript depth quote false rest).map fun r => (c :: r.1, r.2)
 
 /-- Bash reads a subscript as text and parses it only if it needs the index. So
 an error in an index that is not needed has no effect. This replaces:
 
-* an index that does not parse, by `(2 ** -1)`, which fails only if evaluated;
-* the subscripts `[]`, `[@]` and `[*]`, by `[1]`. For each of them, a read gives 0 and a write has no
-  effect. -/
+* an index that does not parse, by the expression that has its effects up to the
+  error and then fails (`stoppedTokens`);
+* the subscripts `[]`, `[@]` and `[*]`, by `[1]`. For each of them, a read gives
+  0 and a write has no effect. -/
 def repairSubscripts : Nat → List Char → List Char
   | fuel + 1, c :: text =>
     if isAlnumC c then
@@ -202,15 +235,18 @@ def repairSubscripts : Nat → List Char → List Char
       let after := text.dropWhile isAlnumC
       match isAlphaC c, after with
       | true, '[' :: tail =>
-        match closeSubscript 0 tail with
+        match closeSubscript 0 none false tail with
         | some (index, rest) =>
           let index := repairSubscripts fuel index
           let index :=
-            if index = [] || index = ['@'] || index = ['*'] then ['1']
+            if [[']'], ['@', ']'], ['*', ']']].any (·.isPrefixOf tail) then ['1']
+            -- `X[""]` is `X[0]`.
+            else if index = [] then ['0']
             else if (parseArith (String.ofList index)).isSome then index
-            else "(2 ** -1)".toList
+            else ((stoppedTokens index).getD failingOperand).flatMap Tok.chars
           word ++ '[' :: index ++ ']' :: repairSubscripts fuel rest
-        | none => word ++ after
+        -- Bash evaluates nothing in a subscript that has no end.
+        | none => word ++ ['[']
       | _, _ => word ++ repairSubscripts fuel after
     else c :: repairSubscripts fuel text
   | _, text => text
@@ -223,14 +259,9 @@ def repairedText (src : String) : String :=
 def repairedArith (src : String) : Option Arith :=
   parseArith (repairedText src)
 
-/-- The expression that has the effects of a text that does not parse, up to the
-error (`stopAt`). -/
+/-- Parse the part of a text that Bash evaluates before the error, with an
+operand that fails at its end (`stoppedTokens`). -/
 def stoppedArith (src : String) : Option Arith :=
-  let chars := (repairedText src).toList
-  match tokenizeChars chars with
-  | some toks => stopAt toks false []
-  | none =>
-    let (toks, unreadable, brackets) := readableTokens chars
-    stopAt toks unreadable brackets
+  (stoppedTokens (repairedText src).toList).bind parseTokens
 
 end BashLean.Semantics
