@@ -228,6 +228,46 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard evalArithText [] "3 ** 41" = some (-420491770248316829, [])
 #guard evalArithText [] "2 ** 9223372036854775807" = some (0, [])
 
+-- A `++`/`--` pair directly after a number: a name start after the
+-- pair is a syntax error; anything else makes only the first sign
+-- an operator, and a further pair may still prefix a name.
+#guard inEnv [("B", "5")] "1++B" = none
+#guard inEnv [("B", "5")] "1++ B" = none
+#guard inEnv [("B", "5")] "1--B" = none
+#guard inEnv [("B", "5")] "1 ++B" = none
+#guard inEnv [("B", "5")] "1+++B" = some (7, [("B", "6")])
+#guard inEnv [("B", "5")] "1++++B" = some (7, [("B", "6")])
+#guard inEnv [("B", "5")] "1++1" = some (2, [("B", "5")])
+#guard inEnv [("B", "5")] "1++(B)" = some (6, [("B", "5")])
+#guard inEnv [("B", "5")] "1- -B" = some (6, [("B", "5")])
+#guard inEnv [("B", "5")] "1++-B" = some (-4, [("B", "5")])
+#guard inEnv [("B", "5")] "1---B" = some (-3, [("B", "4")])
+#guard parseArith "1++B" = none
+#guard parseArith "1+++B" = some (.add (.lit 1) (.preInc "B"))
+
+-- A statically negative exponent is an error even in a branch
+-- `&&`, `||` or `?:` never evaluates; a named exponent is not
+-- flagged statically.
+#guard value "0 && 2 ** -1" = none
+#guard value "1 ? 255 : 2 ** -1" = none
+#guard value "1 ? 2 ** -1 : 3" = none
+#guard value "0 ? 2 ** -1 : 3" = none
+#guard value "1 || 2 ** -1" = none
+#guard value "0 && 2 ** - 1" = none
+#guard value "0 && 2 ** -+1" = none
+#guard value "0 && 2 ** (-1)" = none
+#guard value "0 && 2 ** -1 ** 2" = some 0
+#guard value "0 && 2 ** 3 ** -1" = none
+#guard value "0 && 2 ** -0" = some 0
+#guard value "0 && 2 ** -1 + 2" = none
+#guard value "2 ** - 1" = none
+#guard inEnv [("X", "-1")] "0 && 2 ** X" = some (0, [("X", "-1")])
+#guard inEnv [("X", "-1")] "0 && 2 ** -X" = some (0, [("X", "-1")])
+#guard inEnv [("Y", "3")] "0 && 2 ** -Y" = some (0, [("Y", "3")])
+#guard parseArith "0 && 2 ** -1" = none
+#guard parseArith "2 ** -1" = none
+#guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
+
 -- Direct number and parse checks.
 #guard parseNumber "0x10" = some 16
 #guard parseNumber "08" = none
