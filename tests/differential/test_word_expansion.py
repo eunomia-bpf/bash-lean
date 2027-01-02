@@ -243,10 +243,35 @@ class WordExpansionCaseConversion(unittest.TestCase):
         # Each converts a letter here, or reads a quoted member literally.
         # The Lean guards assert ``none``.
         for pattern, expected in [
-                ("+(a)", "Ab]"), ("@(a|b)", "AB]"),
                 (r"[a\-c]", "Ab]"), ("ab", "ab]")]:
             with self.subTest(pattern=pattern):
                 self.assertEqual(bash_case({"X": "ab]"}, "${X^^" + pattern + "}"), expected)
+
+    def test_extglob_patterns_are_not_static(self):
+        # Bash reads an extended pattern in a case-conversion operand
+        # even with `extglob` off, and matches it against single
+        # characters. The Lean fragment recognises the extended node
+        # and rejects it; the Lean guards assert ``none`` for each of
+        # these with `extglob` off (the parser's default context).
+        for env, expr, expected in [
+                ({"X": "abc"}, "${X^^@(a|b)}", "ABc"),
+                ({"X": "abc"}, "${X^^!(a)}", "aBC"),
+                ({"X": "abc"}, "${X^@(a|b)}", "Abc"),
+                ({"X": "abc"}, "${X~~@(a)}", "Abc"),
+                ({"X": "abc"}, "${X^^+(h)}", "abc"),
+                ({"X": "abc"}, "${X^^?(h)}", "abc"),
+                ({"X": "abc"}, "${X^^*(h)}", "abc"),
+                ({"X": "abc"}, "${X^^a@(b)}", "abc"),
+                ({"X": "ab]"}, "${X^^@(a|b)}", "AB]")]:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_case(env, expr), expected)
+        # Quoted or escaped operator bytes stay literal.
+        for expr, expected in [
+                (r'${X^^"@(a)"}', "hello"),
+                (r'${X^^\@(a)}', "hello"),
+                (r"${X^^'@(a)'}", "hello")]:
+            with self.subTest(expr=expr):
+                self.assertEqual(bash_case({"X": "hello"}, expr), expected)
 
     def test_empty_patterns_are_not_static(self):
         # Bash 5.2 distinguishes the two empty forms: an unquoted

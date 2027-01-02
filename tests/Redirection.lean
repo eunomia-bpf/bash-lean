@@ -1153,8 +1153,51 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X~}" [("X", "aé")] == none
 #guard patExpand "cmd ${X^^é}" == none
 -- Two or more non-star tokens match nothing; stars around one token still match.
-#guard ["ab", "?h", "+(h)", "@(h|e)", "a??", "h?", "??"].all fun p =>
+#guard ["ab", "?h", "a??", "h?", "??"].all fun p =>
   patExpand ("cmd ${X^^" ++ p ++ "}") [("X", "hello"), ("P", "h")] == some "hello".toUTF8.toList
+-- Extended patterns in a case-conversion operand are recognised as
+-- pattern syntax even with `extglob` off (the parser's default
+-- context), so the unsupported node rejects instead of the
+-- operator bytes matching as literals. The differential test pins
+-- Bash's actual conversion for the same inputs.
+#guard patExpand "cmd ${X^^@(a|b)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X^^!(a)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X^@(a|b)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X~~@(a)}" [("X", "abc")] == none
+#guard patExpand "cmd ${X^^+(h)}" == none
+#guard patExpand "cmd ${X^^?(h)}" == none
+#guard patExpand "cmd ${X^^*(h)}" == none
+#guard patExpand "cmd ${X^^a@(b)}" == none
+#guard patExpand "cmd ${X^^@(a|b)}" [] == some []
+-- Quoted or escaped operator bytes stay literal: a quoted `@`
+-- never starts an extended pattern, and an escaped one does not
+-- either, so these keep their single-character pattern meaning.
+#guard patExpand "cmd ${X^^\"@(a)\"}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^\\@(a)}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^'@(a)'}" == some "hello".toUTF8.toList
+-- An extended pattern still parses with `extglob` on.
+#guard (Id.run do
+  let .parsed script _ := parseScript { extglob := true } "cmd ${X^^@(a|b)}".toUTF8 | return false
+  let [⟨_, Command.simple parts⟩] := script.body.commands | return false
+  let some w :=
+    (parts.toList.reverse.find? fun p => match p with | .word _ => true | _ => false).bind
+      (fun p => match p with | .word w => some w | _ => none) | return false
+  return w.parts.any fun q => match q with
+    | .parameter (.braced false _ (.changeCase true true (some pat))) =>
+        pat.any fun r => match r with | .extglob _ _ => true | _ => false
+    | _ => false)
+-- With `extglob` off, the same parse yields the extended node, not
+-- literal bytes, so a default operand's extglob handling is untouched.
+#guard (Id.run do
+  let .parsed script _ := parseScript {} "cmd ${X^^@(a|b)}".toUTF8 | return false
+  let [⟨_, Command.simple parts⟩] := script.body.commands | return false
+  let some w :=
+    (parts.toList.reverse.find? fun p => match p with | .word _ => true | _ => false).bind
+      (fun p => match p with | .word w => some w | _ => none) | return false
+  return w.parts.any fun q => match q with
+    | .parameter (.braced false _ (.changeCase true true (some pat))) =>
+        pat.any fun r => match r with | .extglob _ _ => true | _ => false
+    | _ => false)
 -- Escaped or dynamic members inside a bracket stay rejected.
 #guard patExpand "cmd ${X^^[a\\-l]}" == none
 #guard patExpand "cmd ${X^^[$P]}" [("X", "hello"), ("P", "h")] == none
