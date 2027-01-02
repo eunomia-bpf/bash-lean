@@ -37,6 +37,8 @@ jobs:
         run: python3 tests/differential/test_control_flow.py
       - name: bashlean-eval entry point
         run: lake env lean tests/Eval.lean
+      - name: IFS field splitting
+        run: lake env lean tests/FieldSplit.lean
       - name: bashlean-eval differential examples
         run: python3 tests/differential/test_eval.py
       - name: Arithmetic expansion

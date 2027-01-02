@@ -1,6 +1,7 @@
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.FieldSplit
 
 /-! # Assignments and words of a simple command -/
 
@@ -61,17 +62,15 @@ def expandPrefix (fuel : Nat) (env : Env) : List (Located (Assignment Word)) →
       | none => none
       | some env' => expandPrefix fuel env' rest
 
-/-- Expand argument words, in order. An unquoted empty expansion yields no field; a quoted word always yields one field, possibly empty. -/
+/-- Expand argument words, in order, splitting unquoted expansions
+on `IFS` (see `BashLean.Semantics.FieldSplit`). An unquoted empty
+expansion yields no field; a quoted word always yields one field,
+possibly empty. -/
 def expandArgs (env : Env) : List Word → Option (List String)
   | [] => some []
   | w :: ws =>
-    match staticString? env w with
-    | none => none
-    | some s =>
-      match expandArgs env ws with
-      | none => none
-      | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then some rest
-          else some (s :: rest)
+    match expandWordFields env w, expandArgs env ws with
+    | some fields, some rest => some (fields ++ rest)
+    | _, _ => none
 
 end BashLean.Semantics

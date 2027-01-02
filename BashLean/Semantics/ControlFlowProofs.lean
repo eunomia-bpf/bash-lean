@@ -101,9 +101,8 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, []⟩ =
       some (.normal 0, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
-    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
-    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandPrefix, expandWordFields, expandStates, expandPartStates, partBytes,
+    applyPartBytes, splitIfs, finishWord, emitField, expandArgs, isSplittable, splitChar, ifsClass,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -112,9 +111,8 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "false".toUTF8]⟩, []⟩ =
       some (.normal 1, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
-    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
-    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandPrefix, expandWordFields, expandStates, expandPartStates, partBytes,
+    applyPartBytes, splitIfs, finishWord, emitField, expandArgs, isSplittable, splitChar, ifsClass,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -191,9 +189,8 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
       some (.normal 127, (w, env)) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
-    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
-    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandPrefix, expandWordFields, expandStates, expandPartStates, partBytes,
+    applyPartBytes, splitIfs, finishWord, emitField, expandArgs, isSplittable, splitChar, ifsClass,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
   obtain ⟨h1, h2, h3, h4⟩ := hn
@@ -211,9 +208,8 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
   have he : name ≠ "" := by rintro rfl; revert hb; decide
   obtain ⟨h1, h2, h3, h4⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
-    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
-    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandPrefix, expandWordFields, expandStates, expandPartStates, partBytes,
+    applyPartBytes, splitIfs, finishWord, emitField, expandArgs, isSplittable, splitChar, ifsClass,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   simp [h1, h2, h3, h4, hb]
@@ -478,8 +474,8 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
           [.word ⟨⟨0, 0⟩, [.literal "3".toUTF8]⟩]⟩ =
       some (.exit st, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
-    leadingAssignments, expandPrefix, staticString?, staticWord?, staticWords?,
-    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, h,
+    leadingAssignments, expandPrefix, expandWordFields, expandStates, expandPartStates, partBytes,
+    applyPartBytes, splitIfs, finishWord, emitField, expandArgs, isSplittable, splitChar, ifsClass, h,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap, restoreShellWorld_self]
 
@@ -501,23 +497,30 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
 
 /-- An unquoted word whose expansion is empty yields no field. -/
 theorem expandArgs_unquoted_empty (env : Env) (w : Word) (ws : List Word)
-    (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
-    (hrest : expandArgs env ws = some []) :
+    (h : expandWordFields env w = some []) (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, h, hrest]
 
 /-- A quoted word whose expansion is empty yields one empty field. -/
 theorem expandArgs_quoted_empty (env : Env) (w : Word) (ws : List Word)
-    (h : staticString? env w = some "") (hq : wordHasQuotedPart w = true)
-    (hrest : expandArgs env ws = some []) :
+    (h : expandWordFields env w = some [""]) (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [""] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, h, hrest]
 
 /-- A nonempty word yields one field with its expansion. -/
 theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
-    (h : staticString? env w = some "a") (hrest : expandArgs env ws = some []) :
+    (h : expandWordFields env w = some ["a"]) (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some ["a"] := by
   simp [expandArgs, h, hrest]
+
+/-- An unquoted variable holding two whitespace-separated values
+splits into two fields, as in Bash 5.2. -/
+theorem expandArgs_split_unquoted {env : Env} {ws : List Word}
+    (h : expandWordFields env ⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩ =
+      some ["true", "false"]) (hrest : expandArgs env ws = some []) :
+    expandArgs env (⟨⟨0, 0⟩, [.parameter (.bare (.variable "X".toUTF8 none))]⟩ :: ws) =
+      some ["true", "false"] := by
+  simp only [expandArgs, h, hrest, List.append_nil]
 
 /-! ## Arithmetic commands and the reached environment -/
 
