@@ -804,6 +804,43 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
     (.substring (bound "1") none))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)
     (.substring (bound "1") none))]⟩ == none
+-- A plain named scalar length `${#NAME}` reads as the character count
+-- of the named value in either bound, `0` when unset; a multibyte
+-- value counts characters, not bytes.
+def lengthBound (name : String) : List WordPart :=
+  [.parameter (.braced false (.variable name.toUTF8 none) .length)]
+#guard staticWord? [("X", "hello"), ("N", "ab")] (substrWord (lengthBound "N") (some (bound "1")))
+    == some "l".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("N", "ab")] (substrWord (bound "1") (some (lengthBound "N")))
+    == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("N", "ab")] (substrWord (bound "0") (some (lengthBound "N")))
+    == some "he".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("N", "ab")] (substrWord (lengthBound "N") none)
+    == some "llo".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("N", "héllo")] (substrWord (lengthBound "N") (some (bound "1")))
+    == some []
+#guard staticWord? [("X", "hello"), ("N", "héllo")] (substrWord (bound "1") (some (lengthBound "N")))
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (lengthBound "UNSET") (some (bound "1")))
+    == some "h".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (lengthBound "UNSET")))
+    == some []
+#guard staticWord? [("X", "hello"), ("N", "ab")] (substrWord (lengthBound "N") (some (lengthBound "N")))
+    == some "ll".toUTF8.toList
+#guard staticWord? [("X", "hello"), ("N", "ab")]
+    (substrWord (lengthBound "N" ++ lengthBound "N") none) == some []
+#guard staticWord? [("X", "hello"), ("N", "ab")]
+    (substrWord [.parameter (.braced false (.variable "N".toUTF8 (some (.index [.literal "0".toUTF8]))) .length)] none) == none
+#guard staticWord? [("X", "hello"), ("N", "ab")]
+    (substrWord [.parameter (.braced true (.variable "N".toUTF8 none) .length)] none) == none
+#guard staticWord? [("X", "hello"), ("N", "ab")]
+    (substrWord [.parameter (.braced false (.variable "N".toUTF8 (some (.all .at))) .length)] none) == none
+#guard staticWord? [("X", "hello"), ("N", "ab")]
+    (substrWord [.parameter (.braced false (.special .status) .length)] none) == none
+#guard staticWord? [("X", "hello"), ("N", "ab")]
+    (substrWord [.parameter (.names "N".toUTF8 .at)] none) == none
+#guard staticWord? [("X", "hello"), ("N", "ab")]
+    (substrWord [.command .dollarParen ⟨[], none⟩] none) == none
 
 /-- A `${X#pat}` / `${X##pat}` / `${X%pat}` / `${X%%pat}` word. -/
 def removeWord (side : Side) (longest : Bool) (pat : List WordPart) : Word :=
@@ -1670,6 +1707,8 @@ def checkHere (src : String) (env : Env) (fd : Fd) (expected : String) : Test :=
   checkHere "cmd 7<<<$X" env 7 (value ++ "\n")
   checkHere "cmd <<<pre${X}post" env 0 ("pre" ++ value ++ "post\n")
   checkHere "cmd <<<${#X}" env 0 "12\n"
+  checkHere "cmd <<<${X:${#N}:1}" [("X", "hello"), ("N", "ab")] 0 "l\n"
+  checkHere "cmd <<<${X:1:${#N}}" [("X", "hello"), ("N", "ab")] 0 "el\n"
   checkHere "cmd <<<$X" [("X", "")] 0 "\n"
   checkHere "cmd <<<$X" [("OTHER", "set")] 0 "\n"
 

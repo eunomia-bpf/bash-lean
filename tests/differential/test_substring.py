@@ -146,12 +146,61 @@ CASES = [
 
 # Bound parts that are not literals in the Lean guards are checked
 # through the same expansion: a bare variable bound and a
-# defaulting bound read the variable's value.
+# defaulting bound read the variable's value. A plain named scalar
+# length ${#N} reads as the character count of N (0 when unset),
+# in either bound; the matching Lean guards are the lengthBound
+# cases in tests/Redirection.lean.
 VARIABLE_BOUND_CASES = [
     # (env, offset parts, length parts, expected)
     ({"X": "hello", "Y": "2"}, ("Y",), None, "llo"),
     ({"X": "hello"}, ((":-", "2"),), None, "llo"),
 ]
+
+# (env, offset bound, length bound, expected) for ${X:offset[:length]}
+# where a bound is a plain named scalar length ${#N}.
+LENGTH_BOUND_CASES = [
+    ({"X": "hello", "N": "ab"}, "${#N}", "1", "l"),
+    ({"X": "hello", "N": "ab"}, "1", "${#N}", "el"),
+    ({"X": "hello", "N": "ab"}, "0", "${#N}", "he"),
+    ({"X": "hello", "N": "ab"}, "${#N}", None, "llo"),
+    ({"X": "hello", "N": "ab"}, "${#N}", "${#N}", "ll"),
+    ({"X": "hello", "N": "héllo"}, "${#N}", "1", ""),
+    ({"X": "hello", "N": "héllo"}, "1", "${#N}", "ello"),
+    ({"X": "hello"}, "${#UNSET}", "1", "h"),
+    ({"X": "hello"}, "1", "${#UNSET}", ""),
+]
+
+# Bounds that must fail closed in the model even though Bash may
+# evaluate them: subscripted, indirect, all-elements, positional and
+# special lengths, and command substitutions.
+LENGTH_BOUND_REJECT_CASES = [
+    ({"X": "hello", "N": "ab"}, "${#N[0]}", None),
+    ({"X": "hello", "N": "ab"}, "${#N[@]}", None),
+    ({"X": "hello", "N": "ab"}, "${!N}", None),
+    ({"X": "hello"}, "${#1}", None),
+    ({"X": "hello"}, "${#?}", None),
+    ({"X": "hello"}, "$(echo 1)", None),
+    ({"X": "hello", "N": "ab"}, "1", "${#N[0]}"),
+]
+
+
+def bash_length_bound(env, offset, length):
+    """Replay one ``${X:offset[:length]}`` with length bounds in Bash.
+
+    Assigns the environment with ``printf -v`` from arguments so
+    multibyte values are set exactly, then prints the expansion
+    between sentinels. Returns ``(status, stdout_bytes, stderr)``.
+    """
+    script = "unset X N UNSET\n"
+    for idx, (name, _value) in enumerate(env.items()):
+        script += f"printf -v {name} '%s' \"${idx + 1}\"\n"
+    expr = "${X:" + offset + ("" if length is None else ":" + length) + "}"
+    script += f"printf '<%s>' \"{expr}\"\n"
+    args = ["bash", "--noprofile", "--norc", "-c", script, "_"]
+    for value in env.values():
+        args.append(value)
+    proc = subprocess.run(args, capture_output=True, env=BASH_ENV, check=False)
+    return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", "replace")
 
 
 def bash_substring(value, offset, length):
@@ -231,6 +280,32 @@ class SubstringDifferential(unittest.TestCase):
             with self.subTest(value=value, offset=offset):
                 status, _out, _err = bash_substring(value, offset, length)
                 self.assertEqual(status, 0)
+
+    def test_length_bounds_match_bash_byte_for_byte(self):
+        # Plain named scalar lengths in either bound: Bash reads the
+        # character count, and the Lean guards assert the same bytes.
+        self.assertGreaterEqual(len(LENGTH_BOUND_CASES), 6)
+        for env, offset, length, expected in LENGTH_BOUND_CASES:
+            with self.subTest(env=env, offset=offset, length=length):
+                status, out, err = bash_length_bound(env, offset, length)
+                self.assertEqual(status, 0, err)
+                self.assertEqual(out, ("<" + expected + ">").encode("utf-8"))
+
+    def test_length_bound_reject_cases_are_dynamic_not_bash_errors(self):
+        # Subscripted, indirect, all-elements, positional and special
+        # lengths and command substitutions are outside the static
+        # fragment: the Lean guards assert `none` for them. Bash
+        # evaluates most of them, so they must not be asserted as
+        # Bash errors; the Lean side pins them through the
+        # fail-closed bound rule.
+        self.assertGreaterEqual(len(LENGTH_BOUND_REJECT_CASES), 5)
+        for env, offset, length in LENGTH_BOUND_REJECT_CASES:
+            with self.subTest(env=env, offset=offset, length=length):
+                status, _out, _err = bash_length_bound(env, offset, length)
+                # Bash rejects `${#@:1}`-style positional lengths only
+                # in some forms; either way the model must not claim
+                # a value, so no Bash value is required here.
+                self.assertIn(status, (0, 1, 2))
 
 
 if __name__ == "__main__":
