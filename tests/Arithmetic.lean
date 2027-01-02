@@ -231,6 +231,39 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 -- A `++`/`--` pair directly after a number: a name start after the
 -- pair is a syntax error; anything else makes only the first sign
 -- an operator, and a further pair may still prefix a name.
+-- After one binary sign and a space, `++`/`--` before a name is a
+-- prefix increment (Bash lexes the pair once a unary operator can
+-- follow), not two unary signs; before a number it stays two signs.
+#guard inEnv [("N", "1")] "N+ ++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N- --N" = some (1, [("N", "0")])
+#guard inEnv [("N", "1")] "N+ -- N" = some (1, [("N", "0")])
+#guard inEnv [("N", "1")] "N+ ++ N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N+ --N" = some (1, [("N", "0")])
+#guard inEnv [("N", "1")] "N- ++N" = some (-1, [("N", "2")])
+#guard inEnv [("N", "1")] "N+++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N+++ N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "1+ ++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "(1)+ ++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N * ++N" = some (2, [("N", "2")])
+#guard inEnv [("N", "1")] "N++ + ++N" = some (4, [("N", "3")])
+#guard inEnv [("N", "1")] "N+ + ++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N+ ++ ++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N+ -- ++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N+ ++ --N" = some (1, [("N", "0")])
+#guard inEnv [("N", "1")] "N+ +++N" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N+ ----N" = some (1, [("N", "0")])
+#guard inEnv [("N", "1")] "N+ ++N[0]" = some (3, [("N", "2")])
+#guard inEnv [("N", "1")] "N+ ++N[1]" = some (2, [("N", "1")])
+#guard inEnv [("N", "1")] "N+ ++N + 1" = some (4, [("N", "2")])
+#guard inEnv [("N", "1")] "N+ ++1" = some (2, [("N", "1")])
+#guard inEnv [("N", "1")] "N+ --1" = some (2, [("N", "1")])
+#guard inEnv [("N", "1")] "N+ +N" = some (2, [("N", "1")])
+#guard inEnv [("N", "1")] "N+ ++(N)" = some (2, [("N", "1")])
+#guard inEnv [("N", "1")] "N+ ++" = none
+#guard inEnv [("N", "1")] "N+ ++N ++" = none
+#guard parseArith "N+ ++N" = some (.add (.var "N") (.preInc "N"))
+#guard parseArith "N- --N" = some (.sub (.var "N") (.preDec "N"))
+#guard parseArith "N+ ++1" = some (.add (.var "N") (.pos (.pos (.lit 1))))
 #guard inEnv [("B", "5")] "1++B" = none
 #guard inEnv [("B", "5")] "1++ B" = none
 #guard inEnv [("B", "5")] "1--B" = none
