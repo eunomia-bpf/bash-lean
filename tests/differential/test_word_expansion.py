@@ -347,6 +347,19 @@ SUBSTRING_CASES = [
     ("hello", "100", " -1 ", ""),
     ("hello", "2", " -4 ", None),
     ("hello", "1", " -9223372036854775808 ", None),
+    # The length is read only when the start is inside the value:
+    # a start strictly past the end or before the value expands to
+    # empty without evaluating the length, so an invalid octal
+    # length succeeds there but rejects at the end itself.
+    ("hello", "6", "08", ""),
+    ("hello", "100", "08", ""),
+    ("hello", " -6 ", "08", ""),
+    ("hello", " -10 ", "08", ""),
+    ("hello", "5", "08", None),
+    ("hello", " -5 ", "08", None),
+    ("hello", "4", "08", None),
+    ("hello", "6", "2#", ""),
+    ("hello", "6", "1 2", ""),
     ("hello", "0x1", None, "ello"),
     ("hello", "0x2", None, "llo"),
     ("hello", "0X1f", None, ""),

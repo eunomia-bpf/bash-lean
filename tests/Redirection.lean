@@ -679,6 +679,23 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "héllo")] (substrWord (bound "100") (some (bound " -1 "))) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "2") (some (bound " -4 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -9223372036854775808 "))) == none
+-- The length is read only when the start is inside the value: a start
+-- strictly past the end or before the value expands to empty without
+-- ever evaluating the length, so invalid constants, arithmetic
+-- errors and dynamic length parts still succeed there. A start at
+-- the end is inside, so the length is read (and may reject) there.
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -10 ") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "2#"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "1 2"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some [.doubleQuoted [.literal "08".toUTF8]])) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some [.parameter (.bare (.variable "UNSET".toUTF8 none))])) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound " -5 ") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "4") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some [.doubleQuoted [.literal "08".toUTF8]])) == none
 -- Integer constants: hex, base#digits and leading-zero octal, as in
 -- arithmetic expansion.
 #guard staticWord? [("X", "hello")] (substrWord (bound "0x1") none)

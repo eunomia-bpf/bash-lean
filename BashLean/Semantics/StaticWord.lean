@@ -732,13 +732,15 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     | none => none
 termination_by _ _ op  => (sizeOf op + 1, 0)
 
-/-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
-expand recursively and must read as statically determined integers
-(`boundsOk`, `intBound?`); the value is then taken character-wise, a negative offset
-counts from the end, and a negative length drops that many characters
-from the end of the value. A start before the value, or an end before
-the start, rejects the word, matching Bash's error; an absent length
-runs to the end. An unset variable expands to empty. -/
+/-- Expand `${NAME:offset[:length]}`. Bounds expand recursively and
+must read as statically determined integers (`boundsOk`, `intBound?`);
+a negative offset counts from the end, a negative length drops
+characters from the end. A start before the value, or an end before
+the start, rejects, as in Bash; an absent length runs to the end.
+An unset variable expands to empty. The length is read only when
+the start is inside the value (`substringStartInRange`): Bash
+short-circuits to empty for a start before the value or strictly
+past its end without evaluating it, so `${X:6:08}` is empty. -/
 def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, offset, length =>
@@ -757,17 +759,19 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
             match length with
             | none => substringOf off none v
             | some lenParts =>
-              match expandParts env lenParts with
-              | none => none
-              | some lbs =>
-                match intBound? lbs with
+              if !substringStartInRange off v then some []
+              else if !lengthOk lenParts then none
+              else
+                match expandParts env lenParts with
                 | none => none
-                | some len => substringOf off (some len) v
+                | some lbs =>
+                  match intBound? lbs with
+                  | none => none
+                  | some len => substringOf off (some len) v
 termination_by _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
 end
 
-/-- Expand a word to the list of byte strings it expands to through
-the word-list layer, or `none` when any part is dynamic. -/
+/-- Expand a word through the word-list layer, or `none` if dynamic. -/
 def staticWords? (env : Env) (w : Word) : Option (List (List UInt8)) :=
   expandPartsWords (fun p => expandPart env p) (fun ps => expandParts env ps) w.parts
 
@@ -775,22 +779,18 @@ def staticWords? (env : Env) (w : Word) : Option (List (List UInt8)) :=
 is dynamic or the word expands to zero or several words. Quote removal
 is exact: quotes are consumed by the case analysis, backslash escapes
 keep the escaped byte, and `literal` payloads are already post-parse.
-Brace parts expand through the word-list layer (`expandPartsWords`),
-which combines parts by cartesian product; only a single resulting
-word is a static word. -/
+Brace parts expand through `expandPartsWords`; only a single
+resulting word is a static word. -/
 def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
   match staticWords? env w with
   | some [bs] => some bs
   | _ => none
 
-/-- The same expansion decoded as a UTF-8 string, or `none` when the word
-is dynamic or its expansion is not valid UTF-8. -/
+/-- The same expansion decoded as a UTF-8 string, or `none` if not. -/
 def staticString? (env : Env) (w : Word) : Option String :=
   (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
-/-- Whether any part of the word is quoted. An unquoted word whose
-expansion is empty yields no field; a quoted word always yields
-exactly one field, possibly empty, as in Bash. -/
+/-- Whether any part of the word is quoted. An unquoted empty expansion
+yields no field; a quoted word yields exactly one. -/
 def wordHasQuotedPart : Word → Bool
   | ⟨_, parts⟩ => parts.any fun p =>
       match p with

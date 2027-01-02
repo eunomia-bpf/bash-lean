@@ -32,11 +32,18 @@ termination_by ps => sizeOf ps
 
 /-- Are these bounds free of quoting? An empty offset reads as `0` in
 Bash only before a length: `${X::2}` is valid but `${X:}` is a bad
-substitution. -/
+substitution. The offset is checked before the value is known; the
+length is checked only after the start is found inside the value,
+since Bash never reads it for a start before the value or strictly
+past its end. -/
 def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :=
   boundPartsOk offset && match length with
     | none => !offset.isEmpty
-    | some ps => boundPartsOk ps
+    | some _ => true
+
+/-- Are these length parts free of quoting? Checked only once the
+start is inside the value. -/
+def lengthOk (length : List WordPart) : Bool := boundPartsOk length
 
 /-- Whitespace Bash accepts inside a statically determined bound:
 space, tab and newline only. A carriage return, vertical tab or form
@@ -112,6 +119,53 @@ def substringOf (off : Int) (len : Option Int) (v : String) : Option (List UInt8
       let stop := if l < 0 then (v.length : Int) + l else start + l
       if stop < start then none
       else some (substringChars start.toNat (stop - start).toNat v).toUTF8.toList
+
+/-- Whether the start of a substring is inside the value: the start
+is `off` from the front, or `v.length + off` for a negative offset,
+and is inside exactly when it is neither before the value nor
+strictly past its end. A start at the end itself is inside: Bash
+still reads the length there (`${X:5:08}` errors on the octal),
+while a start strictly past the end is empty before the length is
+read (`${X:6:08}`). -/
+def substringStartInRange (off : Int) (v : String) : Bool :=
+  let start := if off < 0 then (v.length : Int) + off else off
+  decide (0 ≤ start ∧ start ≤ (v.length : Int))
+
+/-- The start of a substring in range is neither before the value
+nor strictly past its end, so `substringOf` proceeds to the
+length/end check instead of short-circuiting to empty. -/
+theorem substringStartInRange_eq_true {off : Int} {v : String}
+    (h : substringStartInRange off v = true) :
+    0 ≤ (if off < 0 then (v.length : Int) + off else off) ∧
+      (if off < 0 then (v.length : Int) + off else off) ≤ (v.length : Int) := by
+  unfold substringStartInRange at h
+  exact decide_eq_true_eq.mp h
+
+/-- A start at the end of the value is inside the value, so the
+length is read (and may reject) there. -/
+theorem substringStartInRange_at_end (s : String) :
+    substringStartInRange (s.length : Int) s = true := by
+  unfold substringStartInRange
+  have h : ¬ ((s.length : Int) < 0) := by omega
+  simp [h]
+
+/-- A start strictly past the end of the value is not inside it, so
+the length is never read there. -/
+theorem substringStartInRange_past_end {s : String} {off : Int}
+    (h : (s.length : Int) < off) : substringStartInRange off s = false := by
+  unfold substringStartInRange
+  have h0 : ¬ (off < 0) := by omega
+  simp [h0, h]
+
+/-- A start before the value is not inside it, so the length is
+never read there. -/
+theorem substringStartInRange_before {s : String} {off : Int}
+    (h : (s.length : Int) + off < 0) : substringStartInRange off s = false := by
+  unfold substringStartInRange
+  have h0 : off < 0 := by omega
+  simp only [h0, if_true]
+  rw [decide_eq_false_iff_not]
+  omega
 
 /-- Dropping at least the whole list yields the empty list. -/
 theorem drop_nil_of_length_le (l : List Char) : ∀ {n : Nat}, l.length ≤ n → l.drop n = [] := by
@@ -340,10 +394,16 @@ theorem boundsOk_empty_offset_none : boundsOk [] none = false := by
   simp [boundsOk]
 
 /-- An empty offset before a length reads as `0`, so `boundsOk`
-depends only on the length. -/
+accepts any length parts: the length's quoting is judged only after
+the start is found inside the value. -/
 theorem boundsOk_empty_offset_some (ps : List WordPart) :
-    boundsOk [] (some ps) = boundPartsOk ps := by
-  unfold boundsOk
-  simp [boundPartsOk]
+    boundsOk [] (some ps) = true := by
+  simp [boundsOk, boundPartsOk]
+
+/-- A single-quoted length part makes `lengthOk` false: Bash keeps
+the quotes in the bound and reports an arithmetic error. -/
+theorem lengthOk_singleQuoted (b : ByteArray) :
+    lengthOk (.singleQuoted b :: []) = false := by
+  simp [lengthOk, boundPartsOk]
 
 end BashLean.Semantics
