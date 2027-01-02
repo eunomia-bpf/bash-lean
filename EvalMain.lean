@@ -25,9 +25,11 @@ the `status` line, the final shell environment (`env\t<name>\t<value>`
 per variable, in `Env` order) and the filesystem entries below the
 root, sorted bytewise by path: `dir\t<path>` for directories,
 `symlink\t<path>\t<target>` for symlinks, and
-`file\t<path>\t<bytes>` for regular files. Values and file bytes are
-rendered with `escapeBytes`, so tabs and newlines stay visible and
-any other byte outside printable ASCII becomes `\xNN`. Unsupported
+`file\t<path>\t<bytes>` for regular files. Values, file bytes, paths
+and symlink targets are rendered with `escapeBytes`: a backslash
+becomes `\\`, a tab `\t` and a newline `\n`, and any other byte
+outside printable ASCII becomes `\xNN`, so no field can emit a raw
+tab, newline or backslash. Unsupported
 and parse-error runs print no state. Without `--inspect` the output
 is exactly the single `status` line, as before. -/
 
@@ -46,13 +48,17 @@ def hexDigit (n : Nat) : Char :=
 def hexByte (b : UInt8) : String :=
   String.ofList [hexDigit (b / 16).toNat, hexDigit (b % 16).toNat]
 
-/-- Render a byte string as printable text: printable ASCII, tab and
-newline pass through; every other byte becomes `\xNN`. -/
+/-- Render a byte string as printable text: printable ASCII except
+backslash passes through; a backslash becomes `\\`, a tab `\t` and
+a newline `\n`; every other byte becomes `\xNN`. The rendering is
+injective and emits no raw tab, newline or backslash, so a field
+can never forge a delimiter or a line break. -/
 def escapeBytes (bs : List UInt8) : String :=
   bs.foldl (fun acc b =>
-    if b >= 32 && b < 127 then acc ++ String.ofList [Char.ofNat b.toNat]
-    else if b == 9 then acc ++ "\t"
-    else if b == 10 then acc ++ "\n"
+    if b == 92 then acc ++ "\\\\"
+    else if b >= 32 && b < 127 then acc ++ String.ofList [Char.ofNat b.toNat]
+    else if b == 9 then acc ++ "\\t"
+    else if b == 10 then acc ++ "\\n"
     else acc ++ "\\x" ++ hexByte b) ""
 
 /-- Render a string's UTF-8 bytes with `escapeBytes`. -/
@@ -69,13 +75,13 @@ partial def inspectFs (fs : FSState) (fuel : Nat) (path : String) (ino : InodeId
   | _, none => []
   | fuel + 1, some node =>
     match node.data with
-    | .file bytes => [s!"file\t{path}\t{escapeBytes bytes}"]
-    | .symlink target => [s!"symlink\t{path}\t{target}"]
+    | .file bytes => [s!"file\t{escapeString path}\t{escapeBytes bytes}"]
+    | .symlink target => [s!"symlink\t{escapeString path}\t{escapeString target}"]
     | .dir _ entries =>
       let childEntries := entries.mergeSort fun a b => a.1 ≤ b.1
       let children := childEntries.flatMap fun (name, child) =>
         inspectFs fs fuel (path ++ "/" ++ name) child
-      if path == "" then children else s!"dir\t{path}" :: children
+      if path == "" then children else s!"dir\t{escapeString path}" :: children
 
 /-- Inspection lines for the whole filesystem below the root. -/
 def inspectFsLines (fs : FSState) : List String :=
