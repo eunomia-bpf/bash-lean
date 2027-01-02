@@ -4,11 +4,10 @@ import BashLean.Parser.Parser
 # Transform quoting
 
 The bytewise quoting and ANSI-C escape decoding behind the
-`${NAME@Q}`, `${NAME@A}` and `${NAME@E}` transforms in
-`BashLean.Semantics.StaticWord`: re-quoting an ASCII value as GNU
-Bash 5.2 prints it, and decoding the escapes of a value as
-`decodeAnsiC` does. These helpers depend on nothing but `UInt8`
-lists and `Nat`.
+`${NAME@Q}`, `${NAME@K}`, `${NAME@k}` and `${NAME@E}` transforms in
+`BashLean.Semantics.StaticWord`: re-quoting a value as GNU Bash 5.2
+prints it, and decoding the escapes of a value as `decodeAnsiC`
+does. These helpers depend on nothing but `UInt8` lists and `Nat`.
 -/
 
 namespace BashLean.Semantics
@@ -40,10 +39,110 @@ def plainQuoted (bytes : List UInt8) : List UInt8 :=
 def ansiQuoted (bytes : List UInt8) : List UInt8 :=
   [36, 39] ++ bytes.flatMap quoteByteAnsi ++ [39]
 
-/-- Re-quote an ASCII value byte-wise as GNU Bash 5.2 does for `${NAME@Q}`: a single-quoted string when every byte is printable ASCII, otherwise a `$'…'` ANSI-C string. -/
-def quoteBytes (bytes : List UInt8) : List UInt8 :=
+/-- A byte is a UTF-8 continuation byte when it is `128..191`. -/
+def isContinuationByte (b : UInt8) : Bool := 128 ≤ b && b ≤ 191
+
+/-- Length of the UTF-8 character a lead byte opens, in bytes. -/
+def charLength (lead : UInt8) : Nat :=
+  if lead < 128 then 1
+  else if lead ≤ 191 then 0
+  else if lead ≤ 223 then 2
+  else if lead ≤ 239 then 3
+  else 4
+
+/-- Length of the character the head of `bytes` forms when the bytes
+after the lead are all continuation bytes, or `0` when the head is
+not a well-formed UTF-8 character. -/
+def charLen? : List UInt8 → Nat
+  | [] => 0
+  | lead :: rest =>
+    let n := charLength lead
+    if n == 0 || rest.length < n - 1 then 0
+    else if (rest.take (n - 1)).all isContinuationByte then n else 0
+
+/-- Whether every character in `bytes` prints unchanged in a
+single-quoted string: a printable ASCII byte, or a well-formed
+multibyte character that is not a C1 control (a two-byte character
+`194` with a second byte `128..159`). A control byte (below `32`
+or `127`) or a malformed head forces the `$'…'` form instead. -/
+def allPlainQuote : List UInt8 → Bool
+  | [] => true
+  | b :: bs =>
+    match charLen? (b :: bs) with
+    | 0 => false
+    | 1 => (32 ≤ b && b ≤ 126) && allPlainQuote bs
+    | 2 => (b != 194 || 159 < bs.getD 0 0) && allPlainQuote ((b :: bs).drop 2)
+    | 3 => allPlainQuote ((b :: bs).drop 3)
+    | _ => allPlainQuote ((b :: bs).drop 4)
+termination_by bytes => bytes.length
+decreasing_by
+  all_goals
+    simp only [List.length_cons, List.length_drop]
+    omega
+
+/-- The body of a `$'…'` string for a value: printable ASCII bytes
+print unchanged, control bytes escape through `quoteByteAnsi`, and
+multibyte characters print unchanged except for C1 controls
+(`194` with a second byte `128..159`), whose second byte escapes
+as three-digit octal. -/
+def ansiQuoteBytes : List UInt8 → List UInt8
+  | [] => []
+  | b :: bs =>
+    match charLen? (b :: bs) with
+    | 0 => quoteByteAnsi b ++ ansiQuoteBytes bs
+    | 1 => (if isPrintableByte b then [b] else quoteByteAnsi b) ++ ansiQuoteBytes bs
+    | 2 =>
+      let c := bs.getD 0 0
+      let head := if b == 194 && c ≤ 159 then [b, 92] ++ octal3 c.toNat else [b, c]
+      head ++ ansiQuoteBytes ((b :: bs).drop 2)
+    | 3 => [b, bs.getD 0 0, ((bs.drop 1).getD 0 0)] ++ ansiQuoteBytes ((b :: bs).drop 3)
+    | _ => [b, bs.getD 0 0, ((bs.drop 1).getD 0 0), ((bs.drop 2).getD 0 0)] ++
+             ansiQuoteBytes ((b :: bs).drop 4)
+termination_by bytes => bytes.length
+decreasing_by
+  all_goals
+    simp only [List.length_cons, List.length_drop]
+    omega
+
+/-- Re-quote a value as GNU Bash 5.2 prints it for `${NAME@Q}`:
+a single-quoted string when every character is printable,
+otherwise a `$'…'` ANSI-C string whose multibyte characters print
+unchanged except for C1 controls. A lone single quote prints
+as `\'`. -/
+def quoteBytesUtf8 (bytes : List UInt8) : List UInt8 :=
   if bytes == [39] then [92, 39]
-  else if bytes.all isPrintableByte then plainQuoted bytes else ansiQuoted bytes
+  else if allPlainQuote bytes then plainQuoted bytes
+  else [36, 39] ++ ansiQuoteBytes bytes ++ [39]
+
+/-- Whether the value's characters can be case-converted by the
+bytewise maps in `CaseConversion`: ASCII bytes, Latin-1 pairs
+(`194`/`195` with a second byte in `128..190`, excluding `183` and
+`151`), and three- and four-byte characters, which the maps leave
+unchanged. A lead byte outside `194`/`195`/`224..247` (a bare
+continuation, or a two-byte character such as U+0100 or U+0178,
+whose uppercase is a different three-byte form) rejects. -/
+def transformCaseOk : List UInt8 → Bool
+  | [] => true
+  | b :: bs =>
+    if b < 128 then transformCaseOk bs
+    else if b == 194 || b == 195 then
+      match bs with
+      | b' :: rest =>
+        if b' < 128 || 190 < b'.toNat || b'.toNat == 183 || b'.toNat == 151 then false
+        else transformCaseOk rest
+      | [] => false
+    else if b < 224 then false
+    else if b ≤ 239 then
+      match bs with
+      | b1 :: b2 :: rest => if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 then false else transformCaseOk rest
+      | _ => false
+    else if b ≤ 247 then
+      match bs with
+      | b1 :: b2 :: b3 :: rest =>
+        if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 || b3 < 128 || b3 > 191 then false
+        else transformCaseOk rest
+      | _ => false
+    else false
 
 /-- The value of a hexadecimal digit byte, or `16` when `b` is not one. -/
 def hexValue (b : UInt8) : Nat :=

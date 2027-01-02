@@ -575,15 +575,15 @@ if __name__ == "__main__":
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
 # same inputs. @A and @a report the export attribute, which the Lean model
 # does not record, so only the unset cases (which expand to empty) are
-# in this table. @E
-# decodes ANSI-C escapes in the value (named, \cX, octal, hex, \u/\U);
-# unknown or digit-less escapes stay literal and a NUL truncates the value.
-# The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
-# value depends on the locale, so those guards assert ``none`` and are
-# not in this table. @Q on ASCII is locale-independent: printable ASCII
-# (32-126) takes single quotes, any other byte takes $'…' with named
-# escapes and three-digit octal escapes, and a lone single quote is the
-# exception, printed as ``\'``.
+# in this table. @E decodes ANSI-C escapes in the value (named, \cX,
+# octal, hex, \u/\U); unknown or digit-less escapes stay literal and
+# a NUL truncates the value. Case conversion accepts ASCII and Latin-1
+# pairs (é, É) plus multibyte characters the bytewise maps leave
+# unchanged (€); Greek letters and characters whose case changes
+# shape (ÿ) reject, so they are not in this table. @Q, @K and @k
+# print well-formed multibyte characters unchanged inside single
+# quotes, and take the $'…' form for control bytes and C1 controls
+# (U+0080), where only the control's second byte escapes as octal.
 TRANSFORM_CASES = [
     ("hello World", "U", "HELLO WORLD"),
     ("MiXeD 123 !", "L", "mixed 123 !"),
@@ -594,10 +594,25 @@ TRANSFORM_CASES = [
     (None, "L", ""),
     (None, "u", ""),
     ("a\x01b", "U", "A\x01B"),
+    ("é", "U", "É"),
+    ("É", "L", "é"),
+    ("éabc", "u", "Éabc"),
+    ("héllo", "U", "HÉLLO"),
+    ("héllo", "L", "héllo"),
+    ("héllo", "u", "Héllo"),
+    ("€", "U", "€"),
+    ("€", "L", "€"),
+    ("€", "u", "€"),
     ("abc", "Q", "'abc'"),
     ("", "Q", "''"),
     ("a b", "Q", "'a b'"),
     ("a'b", "Q", "'a'\\''b'"),
+    ("héllo", "Q", "'héllo'"),
+    ("€", "Q", "'€'"),
+    ("α", "Q", "'α'"),
+    ("a\t\u00e9b", "Q", "$'a\\téb'"),
+    ("\u0080", "Q", "$'\\302\\200'"),
+    ("a\u00a0b", "Q", "'a\u00a0b'"),
     ("a\\b", "Q", "'a\\b'"),
     (None, "Q", ""),
     ("a\nb", "Q", "$'a\\nb'"),
@@ -616,11 +631,15 @@ TRANSFORM_CASES = [
     ("a\nb", "K", "$'a\\nb'"),
     ("a\tb", "K", "$'a\\tb'"),
     ("'", "K", "\\'"),
+    ("é", "K", "'é'"),
+    ("a\t\u00e9b", "K", "$'a\\téb'"),
     ("", "k", "''"),
     ("a b", "k", "'a b'"),
     ("a'b", "k", "'a'\\''b'"),
     ("a\nb", "k", "$'a\\nb'"),
     ("'", "k", "\\'"),
+    ("é", "k", "'é'"),
+    ("a\t\u00e9b", "k", "$'a\\téb'"),
     (None, "K", ""),
     (None, "k", ""),
     ("a\\tb\\nc", "E", "a\tb\nc"),
@@ -633,6 +652,8 @@ TRANSFORM_CASES = [
     ("\\1011", "E", "A1"),
     ("\\x4", "E", "\x04"),
     ("abc", "E", "abc"),
+    ("é", "E", "é"),
+    ("\\n\u00e9", "E", "\n\u00e9"),
     (None, "E", ""),
     # @A and @a report the export attribute, which the Lean model does
     # not record, so set values reject and only unset expands to empty.
@@ -795,7 +816,9 @@ class WordExpansionTransforms(unittest.TestCase):
                 self.assertEqual(bash_transform(value, transform), expected)
 
     def test_non_ascii_is_locale_dependent(self):
-        # The Lean fragment rejects non-ASCII values outright, because
+        # The Lean fragment accepts the UTF-8 Latin-1 and
+        # unchanged-multibyte cases above; outside a UTF-8 locale
+        # Bash's answer changes, because
         # Bash's answer changes with the locale: é uppercases only in a
         # UTF-8 locale, and @Q prints it as a multibyte character there
         # but as two octal escapes in the C locale.

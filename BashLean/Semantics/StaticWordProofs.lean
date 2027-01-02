@@ -22,7 +22,6 @@ theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
 theorem fromUTF8?_toByteArray (n : String) :
     String.fromUTF8? n.toByteArray = some n :=
   fromUTF8?_toUTF8 n
-
 theorem expandParts_nil (env : Env) : expandParts env [] = some [] := by
   simp only [expandParts]
 
@@ -305,7 +304,6 @@ theorem expandReplace_empty_none {env : Env} {n v : String}
     (hp : expandParts env pattern = some []) :
     expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
   simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
-
 
 /-- The resolved lookup: an indirect `${!REF}` reads the variable
 named by `REF`'s value. -/
@@ -671,14 +669,30 @@ theorem expandTransform_attributes_none {env : Env} {n v : String}
     expandTransform env (.variable n.toUTF8 none) .attributes = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
-
-/-- A non-ASCII value rejects every transform, including `@a`, since
-`expandTransform` checks `asciiBytes` before dispatching on the
-transform. -/
-theorem expandTransform_nonAscii_none {env : Env} {n v : String} {t : Transform}
+/-- `@P` decodes prompt escapes byte-wise only for ASCII values. -/
+theorem expandTransform_promptString_nonAscii_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hnascii : asciiBytes v.toByteArray.toList = false) :
-    expandTransform env (.variable n.toUTF8 none) t = none := by
+    expandTransform env (.variable n.toUTF8 none) .promptString = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hnascii]
+
+/-- A `transformCaseOk`-rejected value also rejects `@U`, `@L`, `@u`. -/
+theorem expandTransform_case_none {env : Env} {n v : String} {t : Transform}
+    (hv : Env.lookup env n = some v) (hcase : transformCaseOk v.toByteArray.toList = false)
+    (ht : t = .upper ∨ t = .lower ∨ t = .upperFirst) :
+    expandTransform env (.variable n.toUTF8 none) t = none := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hcase]
+  rcases ht with rfl | rfl | rfl <;> simp
+
+/-- `@Q`, `@K`, `@k` quote and `@E` decodes non-ASCII byte-wise. -/
+theorem expandTransform_quoted_nonAscii {env : Env} {n v : String} {t : Transform}
+    (hv : Env.lookup env n = some v) (ht : t = .quoted ∨ t = .quotedPairs ∨ t = .splitPairs) :
+    expandTransform env (.variable n.toUTF8 none) t = some (quoteBytesUtf8 v.toByteArray.toList) := by
+  rcases ht with rfl | rfl | rfl <;>
+    simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
+
+theorem expandTransform_escaped_nonAscii {env : Env} {n v : String} (hv : Env.lookup env n = some v) :
+    expandTransform env (.variable n.toUTF8 none) .escaped = some (decodeEscapes v.toByteArray.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
 /-- Named escapes decode byte-wise, including the control escapes. -/
 theorem decodeEscapes_named :
