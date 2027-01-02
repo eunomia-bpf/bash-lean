@@ -29,10 +29,10 @@ What is modelled:
 
 * A `CommandList` runs its chains in order, threading the world and
   the environment; a chain's status is its last executed pipeline's.
-  A background separator (`&`) is the same sequencing here: this
-  layer runs the chain synchronously, so it has the same status and
-  environment effect as `;` (concurrent execution needs the `OS`
-  fork/switch machinery, which pipelines will use next).
+  A background separator (`&`) rejects the whole list: the chain runs
+  in a subshell concurrently, so its status is `0` and its effects
+  race with the rest of the list (modelled by the `OS` fork/switch
+  machinery, which pipelines will use next).
 * `&&` / `||` are left-associative and short-circuit on the current
   status. Each `!` negates a normal status, so an odd number of `!`
   prefixes inverts it and an even number leaves it unchanged; an `exit`
@@ -768,6 +768,7 @@ def evalListChains (fuel : Nat) (state : ShellState) (prev : UInt8)
       match final with
       | none => some (.normal prev, state)
       | some chain => evalAndOr fuel state prev chain
+    | (chain, .background) :: _ => none
     | (chain, _) :: rest =>
       match evalAndOr fuel state prev chain with
       | none => none
