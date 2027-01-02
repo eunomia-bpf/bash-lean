@@ -2,6 +2,8 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.AnsiC
+import BashLean.Semantics.Subscript
 
 /-!
 # Static word expansion
@@ -31,7 +33,7 @@ brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
 `${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
+positional and special parameters, and other subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
 when its expansion is statically determined.
@@ -41,26 +43,45 @@ namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
-/-- The name of a bare variable parameter, if it is a plain name. -/
-def varName? : Parameter (List WordPart) → Option String
-  | .variable name none => String.fromUTF8? name
-  | _ => none
-
-/-- Expand a statically determined parameter. Only plain named variables
-occur; anything else is not statically determined. -/
-def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
-  | .variable name none =>
-    match String.fromUTF8? name with
-    | some n => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
+/-- The name and selected element of a parameter, for the statically
+determined subscripts of a scalar. `Env` models every variable as a
+single string, so on that reading a set scalar is a one-element array:
+index `0` selects the value itself, while every other non-negative
+integer index is unset. A negative index is an error in GNU Bash 5.2
+for a scalar, and any subscript that is not a bare integer constant —
+a name, an arithmetic expression, a quoted or expanded index, or an
+all-elements subscript — is not determined by the environment, so
+both return `none`. -/
+def selectedVar? : Parameter (List WordPart) → Option (String × Bool)
+  | .variable name none => (String.fromUTF8? name).map fun n => (n, true)
+  | .variable name (some (.index [.literal b])) =>
+    match String.fromUTF8? b with
+    | some idx =>
+      match subscriptValue? idx with
+      | some 0 => (String.fromUTF8? name).map fun n => (n, true)
+      | some k => if k < 0 then none
+                  else (String.fromUTF8? name).map fun n => (n, false)
+      | none => none
     | none => none
   | _ => none
 
+/-- Expand a statically determined parameter. Only plain named variables
+occur, with the scalar subscripts `selectedVar?` selects; anything else
+is not statically determined. -/
+def expandParam (env : Env) (p : Parameter (List WordPart)) : Option (List UInt8) :=
+  match selectedVar? p with
+  | none => none
+  | some (n, true) => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
+  | some (_, false) => some []
+
 /-- Look up a plain named variable: `some (Env.lookup env n)` when the
-parameter is a named variable with a decodable name, `none` for every
-other parameter shape. -/
+parameter is a named variable with a decodable name and `selectedVar?`
+selects the element, `some none` when it selects an unset element, and
+`none` for every other parameter shape. -/
 def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option String) :=
-  match varName? p with
-  | some n => some (Env.lookup env n)
+  match selectedVar? p with
+  | some (n, true) => some (Env.lookup env n)
+  | some (_, false) => some none
   | none => none
 
 mutual
@@ -520,107 +541,6 @@ def quoteBytes (bytes : List UInt8) : List UInt8 :=
   if bytes == [39] then [92, 39]
   else if bytes.all isPrintableByte then plainQuoted bytes else ansiQuoted bytes
 
-/-- The value of a hexadecimal digit byte, or `16` when `b` is not one. -/
-def hexValue (b : UInt8) : Nat :=
-  let n := b.toNat
-  if 48 ≤ n && n ≤ 57 then n - 48
-  else if 65 ≤ n && n ≤ 70 then n - 65 + 10
-  else if 97 ≤ n && n ≤ 102 then n - 97 + 10
-  else 16
-
-
-/-- The single-byte escapes of ANSI-C quoting for `${NAME@E}`. -/
-def escapeByteE : UInt8 → Option UInt8
-  | 97 => some 7 | 98 => some 8 | 101 => some 27 | 69 => some 27
-  | 102 => some 12 | 110 => some 10 | 114 => some 13 | 116 => some 9
-  | 118 => some 11 | 92 => some 92 | 39 => some 39 | 34 => some 34
-  | 63 => some 63 | _ => none
-
-/-- Encode a Unicode code point as UTF-8 bytes, including the
-surrogate range, which Bash prints as its three-byte form. -/
-def utf8OfCode (n : Nat) : List UInt8 :=
-  if n < 128 then [n.toUInt8]
-  else if n < 2048 then [(192 + n / 64).toUInt8, (128 + n % 64).toUInt8]
-  else if n < 65536 then
-    [(224 + n / 4096).toUInt8, (128 + (n / 64) % 64).toUInt8,
-     (128 + n % 64).toUInt8]
-  else
-    [(240 + n / 262144).toUInt8, (128 + (n / 4096) % 64).toUInt8,
-     (128 + (n / 64) % 64).toUInt8, (128 + n % 64).toUInt8]
-
-/-- How many digits of `base` (8 or 16) occur at the head of `bs`,
-capped at `limit`. -/
-def digitCount : Nat → Nat → List UInt8 → Nat
-  | _, 0, _ => 0
-  | _, _, [] => 0
-  | base, limit, b :: bs =>
-    let d := if base = 8 then
-      if b.toNat < 48 || 56 < b.toNat then 8 else b.toNat - 48
-      else hexValue b
-    if d < base then digitCount base (limit - 1) bs + 1 else 0
-
-/-- The value of up to `limit` digits of `base` at the head of `bs`,
-reading most-significant first and stopping at the first non-digit. -/
-def digitValueOf (base limit : Nat) (bs : List UInt8) : Nat :=
-  let rec go : Nat → List UInt8 → Nat → Nat
-    | 0, _, acc => acc
-    | _, [], acc => acc
-    | k, b :: rest, acc =>
-      let d := if base = 8 then
-        if b.toNat < 48 || 56 < b.toNat then 8 else b.toNat - 48
-        else hexValue b
-      if d < base then go (k - 1) rest (acc * base + d) else acc
-  go limit bs 0
-
-/-- Decode ANSI-C escapes in a byte string for `${NAME@E}`, following
-the same rules as `decodeAnsiC` on the value's bytes: named escapes,
-`\cX` control bytes, up to three octal digits, up to two hexadecimal
-digits, and `\u`/`\U` code points (encoded as UTF-8, surrogates
-included). An escape with no valid digit stays literal, as does a
-trailing backslash or an unknown escape letter; a NUL byte ends the
-value, and everything after it is dropped. -/
-def decodeEscapes : List UInt8 → List UInt8
-  | [] => []
-  | b :: bs =>
-    if b != 92 then if b == 0 then [] else b :: decodeEscapes bs
-    else match bs with
-      | [] => [92]
-      | c :: cs =>
-        match escapeByteE c with
-        | some e => if e == 0 then [] else e :: decodeEscapes cs
-        | none =>
-          if c == 99 then
-            match cs with
-            | [] => [92, 99]
-            | x :: xs =>
-              let ctrl := if x == 63 then 127 else x &&& 31
-              ctrl :: decodeEscapes
-                (if x == 92 && xs.head? == some 92 then xs.tail else xs)
-          else if c == 120 then
-            let k := digitCount 16 2 cs
-            if k == 0 then 92 :: c :: decodeEscapes cs
-            else if digitValueOf 16 2 cs == 0 then []
-            else (digitValueOf 16 2 cs).toUInt8 :: decodeEscapes (cs.drop k)
-          else if c == 117 || c == 85 then
-            let k := digitCount 16 (if c == 117 then 4 else 8) cs
-            if k == 0 then 92 :: c :: decodeEscapes cs
-            else utf8OfCode (digitValueOf 16 (if c == 117 then 4 else 8) cs) ++
-              decodeEscapes (cs.drop k)
-          else if c.toNat < 48 || 56 < c.toNat then
-            92 :: c :: decodeEscapes cs
-          else
-            let k := digitCount 8 3 (c :: cs)
-            if digitValueOf 8 3 (c :: cs) == 0 then []
-            else (digitValueOf 8 3 (c :: cs)).toUInt8 :: decodeEscapes ((c :: cs).drop k)
-termination_by bs => bs.length
-decreasing_by
-  all_goals
-    simp only [List.length_cons, List.length_drop]
-    first
-      | (split <;> cases xs <;> simp_all <;> omega)
-      | (split <;> omega)
-      | omega
-
 /-- Expand a transform `${NAME@…}`. Only plain named variables with an
 ASCII value are statically determined, with an unset variable treated
 as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
@@ -633,9 +553,10 @@ for every transform, matching Bash, where only a set-but-empty value
 quotes as `''` under `@Q`. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
-  match varName? p with
+  match selectedVar? p with
   | none => none
-  | some n =>
+  | some (_, false) => some []
+  | some (n, true) =>
     match Env.lookup env n with
     | none => some []
     | some v =>
@@ -661,8 +582,10 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, true, p, op => expandIndirect env p op
   | env, false, p, .value => expandParam env p
   | env, false, p, .length =>
-    match varName? p with
-    | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+    match selectedVar? p with
+    | some (n, true) =>
+      some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+    | some (_, false) => some "0".toUTF8.toList
     | none => none
   | env, false, p, .defaulting op testNull operand => expandDefaulting env p op testNull operand
   | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
@@ -706,8 +629,9 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
   | env, p, .length =>
     match resolveIndirect env p with
     | some q =>
-      match varName? q with
-      | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+      match lookupVar q env with
+      | some (some n) => some ((toString n.length).toUTF8.toList)
+      | some none => some "0".toUTF8.toList
       | none => none
     | none => none
   | env, p, .defaulting op testNull operand =>
@@ -785,6 +709,5 @@ def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
 is dynamic or its expansion is not valid UTF-8. -/
 def staticString? (env : Env) (w : Word) : Option String :=
   (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
 
 end BashLean.Semantics

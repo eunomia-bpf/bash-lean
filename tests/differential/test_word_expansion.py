@@ -198,6 +198,92 @@ def bash_case(env, expr):
     return proc.stdout
 
 
+# (value of X, expression, expected expansion). ``None`` means X is unset.
+# A scalar is a one-element array in GNU Bash 5.2: index ``0`` in any
+# arithmetic-constant spelling selects the value, every other
+# non-negative integer index is unset, and a blank index reads as ``0``.
+# The Lean side of this table is the ``subWord`` guard suite in
+# tests/Redirection.lean. Negative indices and non-constant subscripts
+# are errors or arithmetic in Bash 5.2, so they are asserted separately.
+SUBSCRIPT_CASES = [
+    ("hello", "${X[0]}", "hello"),
+    ("hello", "${X[00]}", "hello"),
+    ("hello", "${X[+0]}", "hello"),
+    ("hello", "${X[0x0]}", "hello"),
+    ("hello", "${X[ 0 ]}", "hello"),
+    ("hello", "${X[  ]}", "hello"),
+    ("hello", "${X[-0]}", "hello"),
+    ("hello", "${X[1]}", ""),
+    ("hello", "${X[010]}", ""),
+    ("hello", "${X[0x1]}", ""),
+    ("hello", "${X[999999999999999999999]}", ""),
+    (None, "${X[0]}", ""),
+    (None, "${X[1]}", ""),
+    ("", "${X[0]}", ""),
+    ("hello", "${#X[0]}", "5"),
+    ("héllo", "${#X[0]}", "5"),
+    ("hello", "${#X[1]}", "0"),
+    (None, "${#X[0]}", "0"),
+    ("hello", "${X[1]:-d}", "d"),
+    ("hello", "${X[0]:-d}", "hello"),
+    ("hello", "${X[1]+a}", ""),
+    ("hello", "${X[0]+a}", "a"),
+    ("hello", "${X[0]#h}", "ello"),
+    ("hello", "${X[1]#h}", ""),
+    ("hello", "${X[0]/l/L}", "heLlo"),
+    ("hello", "${X[1]/l/L}", ""),
+    ("hello", "${X[0]:1:3}", "ell"),
+    ("hello", "${X[1]:1:3}", ""),
+    ("hello", "${X[0]^}", "Hello"),
+    ("hello", "${X[1]^}", ""),
+    ("hello", "${X[0]~~}", "HELLO"),
+    ("hello", "${X[1]~~}", ""),
+    ("hello", "${X[0]@U}", "HELLO"),
+    ("hello", "${X[1]@U}", ""),
+    ("hello", "${X[0]@Q}", "'hello'"),
+    ("", "${X[0]@Q}", "''"),
+    ("hello", "${X[1]@Q}", ""),
+    ("hello", "${X[0]@A}", "X='hello'"),
+    ("hello", "${X[1]@A}", ""),
+]
+
+
+def bash_subscript(value, expr, check=True, extra=""):
+    prefix = "unset X\n" if value is None else f"X={value!r}\n"
+    proc = subprocess.run(
+        ["/usr/bin/bash", "--noprofile", "--norc", "-c",
+         extra + prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=check,
+        env={k: v for k, v in os.environ.items() if k != "X"})
+    return proc
+
+
+class WordExpansionSubscripts(unittest.TestCase):
+    def test_scalar_subscripts_match_lean_guards(self):
+        for value, expr, expected in SUBSCRIPT_CASES:
+            with self.subTest(value=value, expr=expr):
+                self.assertEqual(bash_subscript(value, expr).stdout, expected)
+
+    def test_negative_index_is_an_error_in_5_2(self):
+        # A negative subscript of a scalar reports ``bad array
+        # subscript`` and yields nothing, so the Lean fragment rejects
+        # it rather than selecting an element. (GNU Bash 5.3 changed
+        # this to count back from the end; the project targets 5.2.)
+        for expr in ["${X[-1]}", "${X[-2]}", "${X[-1]@U}", "${X[-1]:-d}"]:
+            with self.subTest(expr=expr):
+                proc = bash_subscript("hello", expr, check=False)
+                self.assertIn("bad array subscript", proc.stderr)
+
+    def test_non_literal_subscripts_are_not_static(self):
+        # A subscript that reads a variable or an arithmetic expression
+        # resolves in Bash, but the static fragment does not evaluate
+        # arithmetic subscripts, so the Lean guards assert ``none``.
+        self.assertEqual(bash_subscript("hello", "${X[$i]}", extra="i=0\n").stdout,
+                         "hello")
+        self.assertEqual(bash_subscript("hello", "${X[i]}", extra="i=1\n").stdout, "")
+        self.assertEqual(bash_subscript("hello", "${X[0+0]}").stdout, "hello")
+
+
 class WordExpansionCaseConversion(unittest.TestCase):
     def test_case_conversion_matches_lean_guards(self):
         for env, expr, expected in CASE_CONVERSION_CASES:

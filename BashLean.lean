@@ -12,8 +12,11 @@ import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Subscript
+import BashLean.Semantics.SubscriptProofs
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.Substring
+import BashLean.Semantics.AnsiC
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.CaseConversionProofs
 import BashLean.Semantics.Heredoc

@@ -317,6 +317,11 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
     (indirectWord (.transform .escaped)) == none
 #guard staticWord? [("REF", "X"), ("X", "abc")]
     (indirectWord (.transform .promptString)) == none
+/-- A `${X[idx]}` word with a literal index. -/
+def subWord (idx : String) (op : ParamOp (List WordPart) := .value) : Word :=
+  ⟨⟨0, 0⟩, [.parameter (.braced false
+    (.variable "X".toUTF8 (some (.index [.literal idx.toUTF8]))) op)]⟩
+
 /-- A `${X:offset}` / `${X:offset:length}` word. -/
 def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "X".toUTF8 none)
@@ -324,6 +329,85 @@ def substrWord (offset : List WordPart) (length : Option (List WordPart)) : Word
 
 /-- A literal bound word, e.g. `1` or ` -2 `. -/
 def bound (s : String) : List WordPart := [.literal s.toUTF8]
+
+-- Indexed subscripts: a scalar is a one-element array, so index `0`
+-- (in any arithmetic-constant spelling) selects the value, every other
+-- non-negative integer index is unset, and a negative index is an
+-- error in GNU Bash 5.2, so it rejects.
+#guard staticWord? [("X", "hello")] (subWord "0") == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "00") == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "+0") == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "0x0") == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord " 0 ") == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1") == some []
+#guard staticWord? [("X", "hello")] (subWord "010") == some []
+#guard staticWord? [("X", "hello")] (subWord "0x1") == some []
+#guard staticWord? [("X", "hello")] (subWord "-1") == none
+#guard staticWord? [("X", "hello")] (subWord "-2") == none
+#guard staticWord? [("X", "hello")] (subWord "-0") == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "08") == none
+#guard staticWord? [("X", "hello")] (subWord "999999999999999999999") == none
+#guard staticWord? [("X", "hello")] (subWord "i") == none
+#guard staticWord? [("X", "hello")] (subWord "0+0") == none
+#guard staticWord? [("X", "hello")] (subWord "") == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "  ") == some "hello".toUTF8.toList
+#guard staticWord? [] (subWord "0") == some []
+#guard staticWord? [] (subWord "1") == some []
+#guard staticWord? [("X", "")] (subWord "0") == some []
+#guard staticWord? [("X", "hello")] (subWord "0" .length) == some "5".toUTF8.toList
+#guard staticWord? [("X", "héllo")] (subWord "0" .length) == some "5".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" .length) == some "0".toUTF8.toList
+#guard staticWord? [] (subWord "0" .length) == some "0".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.defaulting .useDefault true [.literal "d".toUTF8])) ==
+  some "d".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "0" (.defaulting .useDefault true [.literal "d".toUTF8])) ==
+  some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.defaulting .useAlternate true [.literal "a".toUTF8])) ==
+  some []
+#guard staticWord? [("X", "hello")] (subWord "0" (.defaulting .useAlternate true [.literal "a".toUTF8])) ==
+  some "a".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "0" (.remove .start false [.literal "h".toUTF8])) ==
+  some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.remove .start false [.literal "h".toUTF8])) == some []
+#guard staticWord? [("X", "hello")] (subWord "0" (.replace .first [.literal "l".toUTF8] (some [.literal "L".toUTF8]))) ==
+  some "heLlo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.replace .first [.literal "l".toUTF8] (some [.literal "L".toUTF8]))) ==
+  some []
+#guard staticWord? [("X", "hello")] (subWord "0" (.substring [.literal "1".toUTF8] (some [.literal "3".toUTF8]))) ==
+  some "ell".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.substring [.literal "1".toUTF8] (some [.literal "3".toUTF8]))) ==
+  some []
+#guard staticWord? [("X", "hello")] (subWord "0" (.changeCase true false none)) == some "Hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.changeCase true false none)) == some []
+#guard staticWord? [("X", "hello")] (subWord "0" (.toggleCase true none)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.toggleCase true none)) == some []
+#guard staticWord? [("X", "hello")] (subWord "0" (.transform .upper)) == some "HELLO".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.transform .upper)) == some []
+#guard staticWord? [("X", "hello")] (subWord "-1" (.transform .upper)) == none
+#guard staticWord? [("X", "hello")] (subWord "0" (.transform .quoted)) == some "'hello'".toUTF8.toList
+#guard staticWord? [("X", "")] (subWord "0" (.transform .quoted)) == some "''".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.transform .quoted)) == some []
+#guard staticWord? [("X", "hello")] (subWord "0" (.transform .assignment)) == some "X='hello'".toUTF8.toList
+#guard staticWord? [("X", "hello")] (subWord "1" (.transform .assignment)) == some []
+-- Non-literal subscripts stay rejected: expansions, arithmetic and quotes.
+#guard staticWord? [("X", "hello"), ("i", "0")]
+    ⟨⟨0, 0⟩, [.parameter (.braced false
+      (.variable "X".toUTF8 (some (.index [.parameter (.bare (.variable "i".toUTF8 none))]))) .value)]⟩ == none
+#guard staticWord? [("X", "hello")]
+    ⟨⟨0, 0⟩, [.parameter (.braced false
+      (.variable "X".toUTF8 (some (.index [.doubleQuoted [.literal "0".toUTF8]]))) .value)]⟩ == none
+#guard staticWord? [("X", "hello")]
+    ⟨⟨0, 0⟩, [.parameter (.braced false
+      (.variable "X".toUTF8 (some (.index [.singleQuoted "0".toUTF8]))) .value)]⟩ == none
+#guard staticWord? [("X", "hello")]
+    ⟨⟨0, 0⟩, [.parameter (.braced false
+      (.variable "X".toUTF8 (some (.index [.literal "0".toUTF8, .literal " ".toUTF8]))) .value)]⟩ == none
+#guard staticWord? [("X", "hello")]
+    ⟨⟨0, 0⟩, [.parameter (.braced false
+      (.variable "X".toUTF8 (some (.index [.escaped 48]))) .value)]⟩ == none
+#guard staticWord? [("X", "hello")]
+    ⟨⟨0, 0⟩, [.parameter (.braced false
+      (.variable "X".toUTF8 (some (.all .at))) .value)]⟩ == none
 
 -- Substring: positive offsets and lengths count characters from the start.
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "3")))
