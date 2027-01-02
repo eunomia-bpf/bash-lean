@@ -94,6 +94,72 @@ def digitValueOf (base limit : Nat) (bs : List UInt8) : Nat :=
       if d < base then go (k - 1) rest (acc * base + d) else acc
   go limit bs 0
 
+/-- Whether a `${NAME@P}` escape reads shell, user, host, time,
+history, job or working-directory state, so it is not statically
+determined: `!`, `#`, `@`, `A`, `H`, `T`, `V`, `W`, `d`, `h`, `j`,
+`l`, `s`, `t`, `u` and `w`. -/
+def isStateEscapeP (c : UInt8) : Bool :=
+  [33, 35, 64, 65, 72, 84, 86, 87, 100, 104, 106, 108, 115, 116, 117, 119].contains c.toNat
+
+/-- Whether a `${NAME@P}` escape is one of the four named control
+escapes Bash decodes in a prompt string. -/
+def promptEscapeByte : UInt8 → Option UInt8
+  | 97 => some 7 | 101 => some 27 | 110 => some 10 | 114 => some 13
+  | _ => none
+
+/-- Decode the state-free fragment of `${NAME@P}` on a byte string,
+returning `none` when the value reads shell state or runs a
+substitution. Every raw `$` or backtick would be expanded by Bash, so
+it rejects. A backslash before a state escape rejects; before `a`,
+`e`, `n` or `r` it yields the control byte; before `[` or `]` it is
+dropped (the readline marker); before a newline it is dropped; before
+`\` it yields one backslash; before `"` or `'` it yields the quote;
+before `$` it yields `#` (Bash's prompt escape for a dollar sign) and
+before a backtick it yields the bare character; before an
+octal digit it decodes exactly three digits, or one or two digits
+only at the end of the value, dropping an escape whose value is
+`0` or above `256`; before any other byte it stays literal,
+except that a control byte (`0`, `1`, `127`) or a byte above `127`
+is dropped, keeping the backslash. A trailing backslash stays
+literal, as do all other bytes. -/
+def decodePrompt : List UInt8 → Option (List UInt8)
+  | [] => some []
+  | b :: bs =>
+    if b != 92 then
+      if b == 36 || b == 96 then none
+      else (b :: ·) <$> decodePrompt bs
+    else match bs with
+      | [] => some [92]
+      | c :: cs =>
+        if isStateEscapeP c then none
+        else if c == 36 then (35 :: ·) <$> decodePrompt cs
+        else if c == 96 then (c :: ·) <$> decodePrompt cs
+        else if c == 10 || c == 91 || c == 93 then decodePrompt cs
+        else match promptEscapeByte c with
+          | some e => (e :: ·) <$> decodePrompt cs
+          | none =>
+            if c.toNat < 48 || 56 < c.toNat then
+              if c == 92 || c == 34 || c == 39 then (c :: ·) <$> decodePrompt cs
+              else if c == 0 || c == 1 || c == 127 || 127 < c.toNat then
+                (92 :: ·) <$> decodePrompt cs
+              else (92 :: c :: ·) <$> decodePrompt cs
+            else
+              let k := digitCount 8 3 (c :: cs)
+              let val := digitValueOf 8 3 (c :: cs)
+              let rest := (c :: cs).drop k
+              if k == 0 || k < 3 && !rest.isEmpty then
+                (92 :: c :: ·) <$> decodePrompt cs
+              else if val == 0 || 256 ≤ val then decodePrompt rest
+              else (val.toUInt8 :: ·) <$> decodePrompt rest
+termination_by bs => bs.length
+decreasing_by
+  all_goals
+    simp only [List.length_cons, List.length_drop]
+    first
+      | (split <;> cases xs <;> simp_all <;> omega)
+      | (split <;> omega)
+      | omega
+
 /-- Decode ANSI-C escapes in a byte string for `${NAME@E}`, following the same rules as `decodeAnsiC` on the value's bytes: named escapes, `\cX` control bytes, up to three octal digits, up to two hexadecimal digits, and `\u`/`\U` code points (encoded as UTF-8, surrogates included). -/
 def decodeEscapes : List UInt8 → List UInt8
   | [] => []
