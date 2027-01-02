@@ -124,42 +124,27 @@ def compileCondPattern (env : Env) : List WordPart → Option (List GlobTok)
     match compileCondPattern env ps with
     | none => none
     | some rest => some (.any :: rest)
-  | .bracket parts :: .literal b :: .bracket inner :: .literal close :: rest =>
-    if close.toList.getLast? == some 93 then
-      match compileCondPattern env rest with
-      | none => none
-      | some restToks =>
-        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
-          ++ bracketTailParts close)).map (· :: restToks)
-    else
-      match compileCondPattern env (.literal close :: rest) with
-      | none => none
-      | some restToks =>
-        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: .literal b :: .bracket inner :: rest =>
-    match compileCondPattern env rest with
-    | none => none
-    | some restToks =>
-      (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: .literal b :: rest =>
-    if b.toList.getLast? == some 93 then
-      match compileCondPattern env rest with
-      | none => none
-      | some restToks => (bracketTok (parts ++ bracketTailParts b)).map (· :: restToks)
-    else
-      match compileCondPattern env (.literal b :: rest) with
-      | none => none
-      | some restToks => (bracketTok parts).map (· :: restToks)
-  | .bracket parts :: .bracket inner :: rest =>
-    match compileCondPattern env rest with
-    | none => none
-    | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
   | .bracket parts :: ps =>
-    match compileCondPattern env ps with
+    -- One bracket class, consumed by the shared boundary (see
+    -- `compilePattern`): a following `.bracket` or literal
+    -- continues the class only while it is still open, and the
+    -- class's closing `]` is absorbed instead of becoming a
+    -- literal token.
+    match hconsume : consumeBracketParts false (.bracket parts :: ps) with
     | none => none
-    | some rest => (bracketTok parts).map (· :: rest)
+    | some (classParts, rest, suf) =>
+      match compileCondPattern env rest with
+      | none => none
+      | some restToks => (bracketTok classParts).map (fun tok => tok :: suf.map GlobTok.lit ++ restToks)
   | _ :: _ => none
 termination_by ps => (sizeOf ps, 0)
+decreasing_by
+  all_goals
+    first
+      | apply Prod.Lex.left (b₁ := 0) (b₂ := 0)
+        decreasing_trivial
+      | apply Prod.Lex.left (b₁ := 0) (b₂ := 0)
+        exact consumeBracketParts_tail_lt (by assumption)
 
 /-- A compiled pattern part for matching: a flat sequence of
 single-byte tokens, or an extended pattern. The token list is
@@ -255,14 +240,29 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
     | none => none
     | some (toks, rest) => some (.any :: toks, rest)
   | .bracket parts :: ps =>
-    match bracketTok parts with
+    -- One bracket class, consumed by the shared boundary (see
+    -- `compilePattern`): a following `.bracket` or literal
+    -- continues the class only while it is still open, and the
+    -- class's closing `]` is absorbed instead of becoming a
+    -- literal token, so `[[:alpha:]][[:digit:]]` compiles to
+    -- two class tokens while `[[:alpha:][:digit:]]` compiles
+    -- to one.
+    match hconsume : consumeBracketParts false (.bracket parts :: ps) with
     | none => none
-    | some tok =>
-      match compilePatSeg env expand ps with
+    | some (classParts, rest, suf) =>
+      match bracketTok classParts with
       | none => none
-      | some (toks, rest) => some (tok :: toks, rest)
+      | some tok =>
+        match compilePatSeg env expand rest with
+        | none => none
+        | some (toks, rest') => some (tok :: suf.map GlobTok.lit ++ toks, rest')
   | _ :: _ => none
 termination_by ps => sizeOf ps
+decreasing_by
+  all_goals
+    first
+      | decreasing_trivial
+      | exact consumeBracketParts_tail_lt (by assumption)
 
 
 mutual

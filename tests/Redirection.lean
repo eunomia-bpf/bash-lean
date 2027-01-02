@@ -1163,7 +1163,7 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X~~[[:alpha:][:digit:]]}" [("X", "aB3")] == some "Ab3".toUTF8.toList
 -- An unterminated bracket is a literal in Bash and matches nothing.
 #guard patExpand "cmd ${X^^[[:alpha:]}" == none
-#guard patExpand "cmd ${X^^[a[]a]}" == none
+#guard patExpand "cmd ${X^^[a[]a]}" == some "hello".toUTF8.toList
 -- Two separately closed brackets need two characters, so a
 -- single-character case-conversion pattern never matches; merging
 -- them into one class would convert. A `]` between the brackets
@@ -1179,6 +1179,14 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X,,[a-c][[:alpha:]]}" [("X", "ABC")] == some "ABC".toUTF8.toList
 #guard patExpand "cmd ${X~~[a-c][[:alpha:]]}" [("X", "abc")] == some "abc".toUTF8.toList
 #guard patExpand "cmd ${X^[]}" == some "hello".toUTF8.toList
+-- Joined classes share one closing `]`, so the pattern consumes
+-- one character; separately closed classes consume two, so a
+-- single-character case-conversion pattern never matches.
+#guard patExpand "cmd ${X^^[[:alpha:]][[:digit:]]}" [("X", "7")] == some "7".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]][[:digit:]]}" [("X", "a")] == some "a".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:][:digit:]]}" [("X", "7")] == some "7".toUTF8.toList
+#guard patExpand "cmd ${X,,[[:alpha:]][[:digit:]]}" [("X", "A7")] == some "A7".toUTF8.toList
+#guard patExpand "cmd ${X^^[a][7]}" [("X", "a")] == some "a".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:alpha:]]}" == some "HELLO".toUTF8.toList
 #guard patExpand "cmd ${X^^[[:digit:]]}" [("X", "h3llo")] == some "h3llo".toUTF8.toList
 #guard patExpand "cmd ${X^^[^[:digit:]]}" == some "HELLO".toUTF8.toList

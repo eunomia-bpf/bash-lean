@@ -403,3 +403,33 @@ def extStatusOf (src : String) : Option UInt8 :=
 -- succeeds with status zero.
 #guard extStatusOf "case abc in *(a)) false ;; esac" == some 0
 #guard extStatusOf "case aaa in *(a)) false ;; esac" == some 1
+
+-- Separate bracket expressions in `[[ ]]` and `case` patterns: the
+-- parser stops a `.bracket` read at the first `]`, so the class's
+-- closing `]` arrives as a separate `.literal` part. A class whose
+-- last inner literal ends in `:` or `.` is still open, so a
+-- following `.bracket` or literal continues it; a closed class
+-- followed directly by another `.bracket` matches a second
+-- character instead of merging.
+#guard statusOf "[[ a == [[:alpha:]] ]]" == some 0
+#guard statusOf "[[ 7 == [[:alpha:]] ]]" == some 1
+#guard statusOf "[[ a7 == [[:alpha:]][[:digit:]] ]]" == some 0
+#guard statusOf "[[ a == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard statusOf "[[ 7 == [[:alpha:]][[:digit:]] ]]" == some 1
+#guard statusOf "[[ a == [[:alpha:][:digit:]] ]]" == some 0
+#guard statusOf "[[ 7 == [[:alpha:][:digit:]] ]]" == some 0
+#guard statusOf "[[ a7 == [[:alpha:][:digit:]] ]]" == some 1
+#guard statusOf "[[ ax == [[:alpha:]]x ]]" == some 0
+#guard statusOf "[[ a == [[:alpha:]]x ]]" == some 1
+#guard statusOf "[[ a7 == [a][7] ]]" == some 0
+#guard statusOf "[[ a == [a][7] ]]" == some 1
+#guard statusOf "[[ - == [[:alpha:]-] ]]" == some 0
+#guard statusOf "[[ x == [[:alpha:]x] ]]" == some 0
+#guard statusOf "[[ [ == [[a]] ]]" == some 1
+#guard statusOf "[[ a == [[a]] ]]" == some 1
+#guard statusOf "[[ a == [a[]a] ]]" == some 1
+#guard statusOf "case a7 in [[:alpha:]][[:digit:]] ) exit 7 ;; * ) exit 3 ;; esac" == some 7
+#guard statusOf "case a in [[:alpha:]][[:digit:]] ) exit 7 ;; * ) exit 3 ;; esac" == some 3
+#guard statusOf "case a7 in [[:alpha:][:digit:]] ) exit 7 ;; * ) exit 3 ;; esac" == some 3
+#guard statusOf "case a in '[[:alpha:]][[:digit:]]' ) exit 7 ;; * ) exit 3 ;; esac" == some 3
+#guard statusOf "case a7 in '[[:alpha:]][[:digit:]]' ) exit 7 ;; * ) exit 3 ;; esac" == some 3

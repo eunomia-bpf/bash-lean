@@ -421,4 +421,175 @@ theorem patMatches_exactlyOne_then_all :
     rw [h]
     simp
 
+
+/-- The shared boundary leaves a first class alone when the next
+part is a closing `]` literal: `[[:alpha:]][[:digit:]]` is two
+classes, the first consumed here and the second left as the
+remainder. -/
+theorem consumeBracketParts_separate_first (b1 b2 : ByteArray)
+    (hopen : bracketStillOpen [.literal b1] = true) :
+    consumeBracketParts false
+        [.bracket [.literal b1], .literal (List.toByteArray [93]),
+         .bracket [.literal b2], .literal (List.toByteArray [93])] =
+      some ([.literal b1],
+            [.bracket [.literal b2], .literal (List.toByteArray [93])], []) := by
+  show consumeBracketParts false
+      (.bracket [.literal b1] :: .literal (List.toByteArray [93]) ::
+        (.bracket [.literal b2] :: .literal (List.toByteArray [93]) :: [])) = _
+  rw [consumeBracketParts]
+  rw [if_neg (by simp [hopen]), if_pos hopen]
+  have hspan : (List.toByteArray [93]).toList.span (fun c => c != 93) = ([], [93]) := by
+    rw [byteArray_toList_eq_data_toList]
+    decide
+  rw [hspan]
+  rfl
+
+/-- The shared boundary joins adjacent `.bracket` parts while the
+first class is still open: `[[:alpha:][:digit:]]` is one class,
+consumed whole. -/
+theorem consumeBracketParts_joined (b1 b2 : ByteArray)
+    (hopen : bracketStillOpen [.literal b1] = true)
+    (hopen2 : bracketStillOpen [.literal b2] = true) :
+    consumeBracketParts false
+        [.bracket [.literal b1], .bracket [.literal b2],
+         .literal (List.toByteArray [93])] =
+      some ([.literal b1, .bracket [.literal b2]], [], []) := by
+  show consumeBracketParts false
+      (.bracket [.literal b1] :: .bracket [.literal b2] ::
+        .literal (List.toByteArray [93]) :: []) = _
+  rw [consumeBracketParts]
+  rw [if_neg (by simp [hopen])]
+  have hrec : consumeBracketParts true
+      (.bracket [.literal b2] :: .literal (List.toByteArray [93]) :: []) =
+      some ([.bracket [.literal b2]], [], []) := by
+    rw [consumeBracketParts]
+    rw [if_neg (by simp), if_pos hopen2]
+    have hspan : (List.toByteArray [93]).toList.span (fun c => c != 93) = ([], [93]) := by
+      rw [byteArray_toList_eq_data_toList]
+      decide
+    rw [hspan]
+    rfl
+  rw [hrec]
+  rfl
+
+
+/-- Two separate bracket tokens consume two characters. -/
+theorem patMatches_two_bracket_singleton (a b : UInt8)
+    (ha : bracketItemMatches (BracketItem.posix [97, 108, 112, 104, 97, 58]) a = true)
+    (hb : bracketItemMatches (BracketItem.posix [100, 105, 103, 105, 116, 58]) b = true) :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                       .bracket false [.posix [100, 105, 103, 105, 116, 58]]]]
+      [a, b] = true := by
+  unfold patMatches
+  have hsize : patPartsSize [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                       .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] = 3 := rfl
+  rw [hsize]
+  show matchPartsFuel 6
+      [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+              .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] [a, b] = true
+  rw [matchPartsFuel.eq_4]
+  have hsplit : splitToks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                            .bracket false [.posix [100, 105, 103, 105, 116, 58]]] [a, b] = [[]] := by
+    rw [splitToks.eq_def]
+    simp [tokMatches, bracketMatch, bracketContains, ha]
+    rw [splitToks.eq_def]
+    simp [tokMatches, bracketMatch, bracketContains, hb]
+    rw [splitToks.eq_def]
+  rw [hsplit]
+  simp [matchPartsFuel]
+
+/-- Two separate bracket tokens cannot match a one-character
+subject. -/
+theorem patMatches_two_brackets_reject_one (a : UInt8)
+    (ha : bracketItemMatches (BracketItem.posix [97, 108, 112, 104, 97, 58]) a = true) :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                       .bracket false [.posix [100, 105, 103, 105, 116, 58]]]]
+      [a] = false := by
+  unfold patMatches
+  have hsize : patPartsSize [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                       .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] = 3 := rfl
+  rw [hsize]
+  show matchPartsFuel 5
+      [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+              .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] [a] = false
+  rw [matchPartsFuel.eq_4]
+  have hsplit : splitToks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                            .bracket false [.posix [100, 105, 103, 105, 116, 58]]] [a] = [] := by
+    rw [splitToks.eq_def]
+    simp [tokMatches, bracketMatch, bracketContains, ha]
+    rw [splitToks.eq_def]
+  rw [hsplit]
+  rfl
+
+/-- One bracket token with two POSIX items consumes one
+character. -/
+theorem patMatches_joined_one (a : UInt8)
+    (ha : bracketItemMatches (BracketItem.posix [97, 108, 112, 104, 97, 58]) a = true) :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                        .posix [100, 105, 103, 105, 116, 58]]]]
+      [a] = true := by
+  unfold patMatches
+  have hsize : patPartsSize [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                        .posix [100, 105, 103, 105, 116, 58]]]] = 2 := rfl
+  rw [hsize]
+  show matchPartsFuel 4
+      [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                              .posix [100, 105, 103, 105, 116, 58]]]] [a] = true
+  rw [matchPartsFuel.eq_4]
+  have hsplit : splitToks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                            .posix [100, 105, 103, 105, 116, 58]]] [a] = [[]] := by
+    rw [splitToks.eq_def]
+    simp [tokMatches, bracketMatch, bracketContains, ha]
+    rw [splitToks.eq_def]
+  rw [hsplit]
+  simp [matchPartsFuel]
+
+/-- One bracket token cannot match a two-character subject. -/
+theorem patMatches_joined_reject_two (a b : UInt8) :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                        .posix [100, 105, 103, 105, 116, 58]]]]
+      [a, b] = false := by
+  unfold patMatches
+  have hsize : patPartsSize [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                        .posix [100, 105, 103, 105, 116, 58]]]] = 2 := rfl
+  rw [hsize]
+  show matchPartsFuel 5
+      [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                              .posix [100, 105, 103, 105, 116, 58]]]] [a, b] = false
+  rw [matchPartsFuel.eq_4]
+  have hsplit : splitToks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                            .posix [100, 105, 103, 105, 116, 58]]] [a, b] = [] ∨
+      splitToks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                            .posix [100, 105, 103, 105, 116, 58]]] [a, b] = [[b]] := by
+    by_cases hm : tokMatches (.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                              .posix [100, 105, 103, 105, 116, 58]]) a = true
+    · right
+      rw [splitToks.eq_def]
+      simp only [hm, if_true]
+      rw [splitToks.eq_1]
+    · left
+      simp [splitToks, hm]
+  rcases hsplit with hsplit | hsplit
+  · rw [hsplit]
+    rfl
+  · rw [hsplit]
+    simp [matchPartsFuel]
+
+/-- The separated pattern accepts `a7`: `[[:alpha:]]` matches
+`a`, then `[[:digit:]]` matches `7`. -/
+theorem patMatches_separate_a7 :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+                       .bracket false [.posix [100, 105, 103, 105, 116, 58]]]]
+      [97, 55] = true :=
+  patMatches_two_bracket_singleton 97 55
+    (by rw [bracketItemMatches, posixClassContains]; decide)
+    (by rw [bracketItemMatches, posixClassContains]; decide)
+
+/-- The joined pattern accepts `a`: one class, one character. -/
+theorem patMatches_joined_a :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58],
+                                        .posix [100, 105, 103, 105, 116, 58]]]]
+      [97] = true :=
+  patMatches_joined_one 97 (by rw [bracketItemMatches, posixClassContains]; decide)
+
 end BashLean.Semantics

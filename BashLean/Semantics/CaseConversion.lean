@@ -353,7 +353,22 @@ def bracketItemsFuel : Nat → Bool → List BracketItem → List UInt8 → Opti
   | 0, _, _, _ => none
   | _ + 1, negated, acc, [] => if acc.isEmpty then none else some (.bracket negated acc.reverse, [])
   | fuel + 1, negated, acc, b :: bs =>
-    if b == 93 && !acc.isEmpty then some (.bracket negated acc.reverse, bs)
+    -- A `]` followed by `[` closes a nested POSIX class or
+    -- collating element (`[:alpha:]`, `[[.a.]]`) inside the
+    -- class, not the class itself.
+    if b == 93 && !acc.isEmpty && bs.head? != some 91 then
+      some (.bracket negated acc.reverse, bs)
+    else if b == 93 && !acc.isEmpty then
+      match bs with
+      | 91 :: (58 :: _) =>
+        match posixName (List.drop 2 bs) with
+        | some (name, rest) => bracketItemsFuel fuel negated (BracketItem.posix name :: acc) rest
+        | none => none
+      | 91 :: (46 :: _) =>
+        match collateChar (List.drop 2 bs) with
+        | some (c, rest) => bracketItemsFuel fuel negated (BracketItem.collating c :: acc) rest
+        | none => none
+      | _ => some (.bracket negated acc.reverse, bs)
     else if b == 93 then
       match bs with
       | c :: rest =>
