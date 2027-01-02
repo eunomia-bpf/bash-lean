@@ -52,6 +52,9 @@ import BashLean.Semantics.BraceLiteralProofs
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.Unset
+import BashLean.Semantics.UnsetProofs
+import BashLean.Semantics.Let
 import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs

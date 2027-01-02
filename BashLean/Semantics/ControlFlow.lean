@@ -1,5 +1,7 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.Unset
+import BashLean.Semantics.Let
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -136,32 +138,6 @@ def exitStatus (prev : UInt8) (args : List String) : Option UInt8 :=
     | none => some 2
   | _ :: _ => none
 
-/-- Is this `let` argument an error before evaluating? Only the
-empty string is: a bare decimal number is a valid arithmetic
-expression (`let "1"` succeeds, `let "0"` reports `1`), so it is
-evaluated like any other argument. -/
-def letArgIsError (s : String) : Bool :=
-  s.isEmpty
-
-/-- Run `let`'s arguments, stopping at the first error. The status
-is the last argument's when all succeed, `1` on an error or when
-there are no arguments, and the environment reached at the error
-(including mutations completed before it) is kept. -/
-def evalLetArgs (env : Env) (args : List String) : UInt8 × Env :=
-  match args with
-  | [] => (1, env)
-  | a :: rest =>
-    if letArgIsError a then (1, env)
-    else
-      match evalArithText env a with
-      | .err env' => (1, env')
-      | .ok v env' =>
-        match rest with
-        | [] => ((if v == 0 then 1 else 0), env')
-        | _ =>
-          match evalLetArgs env' rest with
-          | (st, env'') => (st, env'')
-
 /-- Put each prefix-assignment name back to its value in `before`
 (removing it when it was absent), in reverse order so an earlier
 assignment to the same name wins over a later one, as in Bash
@@ -253,6 +229,13 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             match runEcho wSetup args with
             | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
             | none => none
+          | "unset" =>
+            -- `unset` runs in the prefix-assignment environment and
+            -- its deletions persist, but the prefix names go back
+            -- to their pre-assignment values, as for `let`.
+            let (st, envAfter) := evalUnsetArgs envRun args
+            let envFinal := restorePrefix env envAfter assignments
+            some (.normal st, (restoreShellWorld w wSetup, envFinal))
           | "return" =>
             -- No function definition is modelled, so there is no
             -- enclosing function to return from. Bash 5.2 still
