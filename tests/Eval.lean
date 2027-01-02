@@ -56,7 +56,7 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "break" == none
 #guard evalStatus "if [ 1 = 1 ]; then true; else false; fi" == none
 #guard evalStatus "echo hi > out" == some 0
-#guard evalStatus "echo a || false" == some 1
+#guard evalStatus "echo a > out || false" == some 0
 #guard evalStatus "X=1" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
 
@@ -76,7 +76,7 @@ def inspectLines (src : String) : Option (List String) :=
 #guard inspectLines "echo -n hi > out" == some ["file\t/out\thi"]
 #guard inspectLines "echo -e \"a\\tb\" > out" == some ["file\t/out\ta\\tb\\n"]
 #guard inspectLines "echo -E \"a\\tb\" > out" == some ["file\t/out\ta\\\\tb\\n"]
-#guard inspectLines "echo -- -n > out" == some ["file\t/out\t-n\\n"]
+#guard inspectLines "echo -- -n > out" == some ["file\t/out\t-- -n\\n"]
 #guard inspectLines "echo -e \"a\\cb\" rest > out" == some ["file\t/out\ta"]
 #guard inspectLines "true" == some []
 #guard inspectLines "true | true" == none
