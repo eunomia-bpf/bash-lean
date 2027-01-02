@@ -32,7 +32,11 @@ private def unquote (ps : Parts) : P (ByteArray × Bool) := do
     | .escaped b => quoted := true; bytes := bytes.push b
     | .ansiCQuoted spelling =>
       quoted := true
-      match decodeAnsiC (if outer then unquoteHereLine spelling else spelling) with
+      -- Bind the delimiter under the effective locale, not the
+      -- UTF-8 default used for word expansion: in a single-byte
+      -- locale `\u00e9` has no byte spelling and must fail closed.
+      match decodeAnsiCIn (← get).ctx.ansiLocale
+          (if outer then unquoteHereLine spelling else spelling) with
       | .ok b => bytes := bytes ++ b
       | .error why => unsupported why
     -- In the absence of a message catalog the localized spelling is unchanged.

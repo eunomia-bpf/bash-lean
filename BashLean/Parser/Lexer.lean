@@ -1,4 +1,5 @@
 import BashLean.Syntax.Ast
+import BashLean.Parser.AnsiC
 
 /-! Byte-oriented shell token boundaries. Words are scanned in their grammar
 context, since a nested substitution can itself contain a full command list. -/
@@ -11,6 +12,11 @@ structure ParseCtx where
   posix : Bool := false
   extglob : Bool := false
   maxDepth : Nat := 128
+  /-- Encoding used to decode `\u` / `\U` escapes in heredoc
+  delimiters. Defaults to UTF-8, matching word expansion. A
+  single-byte locale rejects code points above 127 in a
+  delimiter instead of accepting the UTF-8 spelling. -/
+  ansiLocale : AnsiCLocale := .utf8
 
 inductive Problem where
   | error | incomplete | unsupported

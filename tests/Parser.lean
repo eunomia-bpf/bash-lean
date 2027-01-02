@@ -306,7 +306,52 @@ private def pairedHeaders :=
 
 #guard Id.run do
   let .ok b := decodeAnsiC "\\u03bb\\cA\\t\\q\\xFF\\000more".toUTF8 | return false
-  return b == ("λ".toUTF8.push 1 ++ "\t\\q".toUTF8).push 255
+  return b == ("λ".toUTF8.push 1 ++ "\t\\q".toUTF8).push 255 &&
+    b.toList == [206, 187, 1, 9, 92, 113, 255] &&
+    b == ByteArray.mk #[206, 187, 1, 9, 92, 113, 255]
+
+-- The effective locale decides `\u` escapes in a heredoc delimiter:
+-- UTF-8 binds `é`, a single-byte locale fails closed on the same
+-- spelling, and byte escapes bind identically in both.
+#guard Id.run do
+  let src := "cat <<$'\\u00e9'\nfirst\n" ++ "é" ++ "\n"
+  let .parsed s _ := parseScript {} src.toUTF8 | return false
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  return doc.delimiter == "é".toUTF8 &&
+    doc.bodySpan.read? s.source == some "first\n".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some ("é" ++ "\n").toUTF8
+
+#guard Id.run do
+  let src := "cat <<$'\\u00e9'\nfirst\n" ++ "é" ++ "\n"
+  match parseScript { ansiLocale := .singleByte } src.toUTF8 with
+  | .failed d => d.kind == .unsupported
+  | .parsed _ _ => false
+
+#guard Id.run do
+  let src := "cat <<$'\\xE9\\351'\nfirst\n".toUTF8 ++ ByteArray.mk #[233, 233] ++ "\n".toUTF8
+  let .parsed s _ := parseScript { ansiLocale := .singleByte } src | return false
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  return doc.delimiter == ByteArray.mk #[233, 233] &&
+    doc.bodySpan.read? s.source == some "first\n".toUTF8 &&
+    (doc.terminator.bind (·.read? s.source)) == some (ByteArray.mk #[233, 233] ++ "\n".toUTF8)
+
+#guard Id.run do
+  let src := "cat <<$'\\u0041'\nfirst\nA\n"
+  let .parsed s _ := parseScript { ansiLocale := .singleByte } src.toUTF8 | return false
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  return doc.delimiter == "A".toUTF8 &&
+    doc.bodySpan.read? s.source == some "first\n".toUTF8
+
+#guard Id.run do
+  let src := "cat <<$'\\u0041'\nfirst\nA\n"
+  let .parsed s _ := parseScript {} src.toUTF8 | return false
+  let [cmd] := s.body.commands | return false
+  let [doc] := hereDocs cmd.value.immediateRedirections | return false
+  return doc.delimiter == "A".toUTF8 &&
+    doc.bodySpan.read? s.source == some "first\n".toUTF8
 
 #guard parses "x >-" fun s => Id.run do
   let [cmd] := s.body.commands | return false
