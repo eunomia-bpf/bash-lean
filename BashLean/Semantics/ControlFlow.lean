@@ -7,6 +7,7 @@ import BashLean.Semantics.Conditional
 import BashLean.Semantics.FileTest
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
+import BashLean.Semantics.Unset
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Parser.Parser
 
@@ -50,17 +51,17 @@ What is modelled:
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
   arguments as arithmetic expressions, `return` reports `2` outside a
   function (this layer defines no functions), `echo` writes through
-  `World.syscall (.write 1 …)`, and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
-  and `World.execve` against the same filesystem, so PATH search,
-  search permissions and CLOEXEC handling are the OS model's, and a
-  failed lookup reports `127` with the world unchanged. Immediate
-  redirections are applied with `runRedirs` before the command runs,
-  and their descriptor changes are restored with
-  `restoreShellWorld` once the command has run, keeping the
-  filesystem effects of the opens: Bash applies redirections to a
-  copy of the descriptor table for a simple command, but a created
-  or truncated file stays created or truncated.
+  `World.syscall (.write 1 …)`, `unset` deletes variable names from
+  the environment, and the other builtins
+  (`unmodelledBuiltins`) are rejected. Every other command name goes through
+  `World.pathLookup` and `World.execve` against the same filesystem, so PATH
+  search, search permissions and CLOEXEC handling are the OS model's, and a
+  failed lookup reports `127` with the world unchanged. Immediate redirections
+  are applied with `runRedirs` before the command runs, and their descriptor
+  changes are restored with `restoreShellWorld` once the command has run,
+  keeping the filesystem effects of the opens: Bash applies redirections to
+  a copy of the descriptor table for a simple command, but a created or
+  truncated file stays created or truncated.
 * `{ …; }` groups run in the current environment and world; `( … )`
   subshells run in a forked child whose environment and descriptor
   changes do not leak back, while filesystem effects it makes stay
@@ -70,43 +71,34 @@ What is modelled:
   over the positional parameters, which `Env` does not model, so it
   rejects with `none` instead of claiming success with the body
   skipped; an explicit empty `in` still runs zero iterations.
-  * `case` matches its statically expanded subject against patterns
+* `case` matches its statically expanded subject against patterns
   compiled by `compilePatParts` with a fuel-bounded backtracking
   matcher anchored at both ends (`*` consumes any byte run, `?` and
   bracket classes consume one byte, and extended patterns
   `?(…)`, `*(…)`, `+(…)`, `@(…)` and `!(…)` consume the repetitions
   of their alternatives), honouring `;;`, `;&` and `;;&`.
-  `[[ … ]]` pattern comparisons (`=`, `==`, `!=`) match the expanded
-  left operand against the right operand compiled by the same
-  `compilePatParts` (quoted parts stay literal, unquoted expansions
-  are re-read as glob syntax), and the numeric comparisons
-  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
-  both operands as arithmetic with `evalArithText` (unset and
-  non-numeric values read as `0`; an arithmetic error in an operand
-  makes the comparison false, and increments and assignments inside
-  a comparison persist for later conditions). `[[ … ]]` answers file
-  tests from the OS filesystem; regexes and `-R` / `-o` options still
-  reject.
-  `((  …  ))` evaluates the
-  arithmetic fragment and reports `0` when nonzero, `1` when zero.
-  `[[ … ]]` evaluates the conditional fragment against the static
-  word expansion.
+  `[[ … ]]` pattern comparisons (`=`, `==`, `!=`) match the expanded left
+  operand against the right operand compiled by the same `compilePatParts`
+  (quoted parts stay literal, unquoted expansions are re-read as glob
+  syntax), and the numeric comparisons (`-eq`, `-ne`, `-lt`, `-le`, `-gt`,
+  `-ge`) evaluate both operands as arithmetic with `evalArithText` (unset
+  and non-numeric values read as `0`; an arithmetic error in an operand
+  makes the comparison false, and increments and assignments inside a
+  comparison persist for later conditions). `[[ … ]]` answers file tests
+  from the OS filesystem; regexes and `-R` / `-o` options still reject.
+  `((  …  ))` evaluates the arithmetic fragment and reports `0` when nonzero, `1` when zero.
+  `[[ … ]]` evaluates the conditional fragment against the static word expansion.
 * `(( expr ))` as a command and `for (( … ))` use the same verified
   arithmetic evaluator (`evalArithText`) as `$(( … ))`.
 
 Fuel bounds every recursion that can loop: one unit per list chain,
-one per pipeline stage, one per loop iteration, one per `case` arm.
-Running out of fuel returns `none`, as does any unmodelled form.
+pipeline stage, loop iteration or `case` arm. Running out of fuel
+returns `none`, as does any unmodelled form.
 
-The evaluator is deliberately pure in the same shape as `runRedirs`:
-evaluators return `Option (ExitFlow × ShellState)`. `ExitFlow` is
-`normal` for an ordinary completion and `exit` when `exit` ended the
-enclosing shell; every sequencing form propagates `exit` without
-running further commands, and only a subshell converts it back to
-`normal`. The theorems below pin the sequencing laws that follow from
-that shape: the empty list is the identity, a chain after a skipped
-connector does not run, and the status of a chain is the status of
-its last executed pipeline.
+The evaluator is deliberately pure, returning `Option (ExitFlow × ShellState)`.
+`ExitFlow` is `normal` for an ordinary completion and `exit` when `exit`
+ended the enclosing shell; every sequencing form propagates `exit` without
+running further commands, and only a subshell converts it back to `normal`.
 -/
 
 namespace BashLean.Semantics
@@ -260,6 +252,13 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- report `1`, a non-integer reports `2`.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "unset" =>
+            -- `unset` runs in the prefix-assignment environment
+            -- and its deletions persist, but the prefix names go
+            -- back to their pre-assignment values, as for `let`.
+            let (st, envAfter) := evalUnsetArgs envRun args
+            let envFinal := restorePrefix env envAfter assignments
+            some (.normal st, (restoreShellWorld w wSetup, envFinal))
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with
