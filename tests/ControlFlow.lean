@@ -443,3 +443,22 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "{ : > ./grp; }; : < ./grp" == some 0
 #guard statusOf ": > ./out; : > ./out < /nonexistent" == some 1
 #guard statusOf ": > ./out; : > ./out < /nonexistent; : < ./out" == some 0
+
+-- `[[ ]]` numeric comparisons: an arithmetic error makes the test
+-- false (status 1) instead of reading as `0`, and operand side
+-- effects persist into the returned environment.
+#guard statusOf "[[ 08 -eq 8 ]]" == some 1
+#guard statusOf "[[ 1 -lt 1/0 ]]" == some 1
+#guard statusOf "[[ 1/0 -eq 0 ]]" == some 1
+#guard statusOf "[[ 08 -eq 0 ]]" == some 1
+#guard statusOf "[[ 08 -ne 8 ]]" == some 1
+#guard statusOf "[[ unsetname -eq 0 ]]" == some 0
+#guard statusOf "[[ \"\" -eq 0 ]]" == some 0
+#guard (runSrc "X=1; [[ X++ -eq 08 ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (1, some "2")
+#guard (runSrc "X=1; [[ 08 -eq X++ ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (1, some "1")
+#guard (runSrc "x=0; [[ ++x -eq $x ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "x")) == some (1, some "1")
+#guard (runSrc "x=0; [[ ++x -eq x ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "x")) == some (0, some "1")
+#guard (runSrc "x=0; [[ \"++x, 1/0\" -eq ++x ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "x")) == some (1, some "1")
+#guard (runSrc "x=0; [[ ++x -eq 1 ]] && [[ $x -eq 1 ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "x")) == some (0, some "1")
+#guard (runSrc "X=7; [[ 1 -eq 1 || X++ -eq 1 ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "7")
+#guard (runSrc "X=7; [[ 1 -eq 2 && X++ -eq 1 ]]").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (1, some "7")

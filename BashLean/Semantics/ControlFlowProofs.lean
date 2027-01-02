@@ -476,4 +476,21 @@ theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
     expandArgs env (w :: ws) = some ["a"] := by
   simp [expandArgs, h, hrest]
 
+/-- A `[[ … ]]` evaluation never changes the `World`: only the
+environment it reaches is threaded back with the status. -/
+theorem evalConditional_world {fuel : Nat} {state : ShellState} {prev : UInt8}
+    {expr : Conditional Word} {flow : ExitFlow} {state' : ShellState}
+    (h : evalConditional fuel state prev expr = some (flow, state')) :
+    state'.1 = state.1 := by
+  unfold evalConditional at h
+  cases hb : evalConditionalBool fuel state.2 expr with
+  | none => simp [hb] at h
+  | some p =>
+    obtain ⟨b, env'⟩ := p
+    rw [hb] at h
+    injection h with hstate
+    cases hstate
+    rfl
+
+
 end BashLean.Semantics

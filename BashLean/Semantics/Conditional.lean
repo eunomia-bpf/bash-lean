@@ -16,7 +16,10 @@ operand through `compilePatParts` (quoting and expansions keep
 their pattern meaning, unquoted arithmetic expansions are expanded
 first and re-read as glob syntax), and numeric comparisons evaluate
 both operands as arithmetic with `evalArithText` (unset and
-non-numeric values read as `0`). -/
+non-numeric values read as `0`). Both operand words are expanded
+before either is evaluated; an arithmetic error on either side
+makes the comparison false and forwards the environment reached at
+the error, and side effects of the evaluated operands persist. -/
 
 /-- Fuel-bounded backtracking glob match of a compiled pattern
 against the whole subject, anchored at both ends. `.all` tries
@@ -399,35 +402,44 @@ def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
     | none => none
     | some parts => some (patMatches parts subject.toUTF8.toList)
 
-/-- The arithmetic value of one `[[ … ]]` numeric-comparison operand:
-the expanded text evaluates with `evalArithText`, and an unparseable
-or erroneous operand reads as `0`, as in Bash. -/
+/-- The arithmetic value of one `[[ … ]]` numeric-comparison
+operand, with its resulting environment. A word outside the static
+fragment gives `none`; an arithmetic error gives `none` as well,
+since the caller reports the comparison as false with the
+environment the error was reached in. -/
 def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
   match staticString? env w with
   | none => none
   | some src =>
     match evalArithText env src with
-    | .err env2 => some (0, env2)
+    | .err _ => none
     | .ok v env2 => some (v, env2)
 
 /-- The numeric comparison of two `[[ … ]]` operands, evaluated as
-arithmetic. Operand evaluation threads its environment into the
-right-hand operand, but only the Boolean result is returned, so a
-`[[ … ]]` test never changes the environment. -/
-def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) : Option Bool :=
-  match arithOperand env lhs with
-  | none => none
-  | some (a, env') =>
-    match arithOperand env' rhs with
-    | none => none
-    | some (b, _) =>
-      some (match op with
-        | .eq => a == b
-        | .ne => a != b
-        | .lt => a < b
-        | .le => a ≤ b
-        | .gt => a > b
-        | .ge => a ≥ b
-        | _ => false)
+arithmetic. Both operand words are expanded first, then the left
+operand is evaluated, then the right operand in the environment the
+left evaluation reached. An error on either side makes the
+comparison false and returns the environment reached at the error;
+a word outside the static fragment on either side rejects the whole
+comparison. -/
+def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) : Option (Bool × Env) :=
+  match staticString? env lhs, staticString? env rhs with
+  | none, _ => none
+  | _, none => none
+  | some lhsSrc, some rhsSrc =>
+    match evalArithText env lhsSrc with
+    | .err env' => some (false, env')
+    | .ok a env' =>
+      match evalArithText env' rhsSrc with
+      | .err env'' => some (false, env'')
+      | .ok b env'' =>
+        some ((match op with
+          | .eq => a == b
+          | .ne => a != b
+          | .lt => a < b
+          | .le => a ≤ b
+          | .gt => a > b
+          | .ge => a ≥ b
+          | _ => false), env'')
 
 end BashLean.Semantics
