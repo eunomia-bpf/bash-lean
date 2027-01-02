@@ -1,6 +1,7 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
+import BashLean.Semantics.GlobPattern
 import BashLean.Semantics.Substring
 
 /-!
@@ -110,58 +111,6 @@ def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
     Option (List UInt8) :=
   if quotedPartsOk parts then bytes else none
 
-/-- A literal pattern's match at the head of the value. -/
-def hasPrefix (pat value : List UInt8) : Bool :=
-  match pat, value with
-  | [], _ => true
-  | _ :: _, [] => false
-  | b :: ps, c :: cs => b == c && hasPrefix ps cs
-
-/-- Remove a literal pattern as a prefix of `value`. A literal pattern matches
-only itself, so `${NAME#pat}` and `${NAME##pat}` both remove it once. -/
-def removePrefix (pat value : List UInt8) : List UInt8 :=
-  if hasPrefix pat value then value.drop pat.length else value
-
-/-- Remove a literal pattern as a suffix of `value`, once, for both
-`${NAME%pat}` and `${NAME%%pat}`. -/
-def removeSuffix (pat value : List UInt8) : List UInt8 :=
-  if hasPrefix pat.reverse value.reverse then value.take (value.length - pat.length) else value
-
-/-- Replace the first occurrence of a literal pattern in `value` with
-`repl`; the value is unchanged when the pattern does not occur. -/
-def replaceFirst (pat repl : List UInt8) : List UInt8 → List UInt8
-  | [] => []
-  | b :: bs => if hasPrefix pat (b :: bs) then repl ++ bs.drop (pat.length - 1)
-               else b :: replaceFirst pat repl bs
-
-/-- Replace every non-overlapping occurrence of a literal pattern in
-`value` with `repl`, scanning left to right. An empty pattern leaves the
-value unchanged. -/
-def replaceAll : List UInt8 → List UInt8 → List UInt8 → List UInt8
-  | [], _, value => value
-  | _ :: _, _, [] => []
-  | pat@(_ :: _), repl, b :: bs =>
-    if hasPrefix pat (b :: bs) then repl ++ replaceAll pat repl (bs.drop (pat.length - 1))
-    else b :: replaceAll pat repl bs
-termination_by _ _ value => value.length
-decreasing_by
-  · rw [List.length_drop]
-    simp only [List.length_cons]
-    omega
-  · simp only [List.length_cons]
-    omega
-
-/-- Replace a literal pattern according to the mode: the first occurrence,
-every occurrence, or the occurrence anchored at the start or end. -/
-def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → List UInt8
-  | .first, pat, repl, value => replaceFirst pat repl value
-  | .all, pat, repl, value => replaceAll pat repl value
-  | .anchored .start, pat, repl, value =>
-    if hasPrefix pat value then repl ++ value.drop pat.length else value
-  | .anchored .finish, pat, repl, value =>
-    if pat.length ≤ value.length && hasPrefix pat (value.drop (value.length - pat.length))
-    then value.take (value.length - pat.length) ++ repl else value
-
 /-- Is `s` a plain variable name: a letter or `_` followed by letters,
 digits or `_`? Bash rejects an indirect expansion whose referrer value
 is not a valid name (`: invalid variable name`). -/
@@ -225,6 +174,13 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
 
+/-- One segment of a compiled replacement: literal bytes, or the
+matched text itself for an unquoted `&`. -/
+inductive ReplSeg where
+  | lit (bs : List UInt8)
+  | matched
+  deriving Repr, DecidableEq
+
 mutual
 /-- Expand one statically determined word part. Dynamic parts return
 `none`. -/
@@ -285,54 +241,110 @@ def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool 
       | .assignDefault | .errorIfUnset => none
 termination_by _ _ _ _ operand => sizeOf operand + 1
 
-/-- Whether a pattern or replacement byte string is a plain literal: no
-glob metacharacters, quoting characters, backslashes or substitution
-syntax. Any other byte stays legal in the pattern language but would need
-matching against a glob or against quoting rules this fragment does not
-model, so it is rejected. -/
-def literalBytesOk : List UInt8 → Bool
-  | [] => true
-  | b :: bs => !([42, 63, 91, 93, 92, 39, 34, 36, 96].contains b) && literalBytesOk bs
-
-/-- Whether a replacement is a plain literal. Bash 5.2 replaces an unquoted `&`
-with the matched text, so `&` is rejected too. -/
-def replacementBytesOk (bs : List UInt8) : Bool :=
-  literalBytesOk bs && !bs.contains 38
-
-/-- Whether a pattern or replacement operand is built only from unquoted
-literals and continuations: a quoted or escaped piece expands to the same
-bytes as the plain literal, but Bash keeps the quote or backslash in the
-pattern and matches that byte, so such operands are rejected rather than
-matched literally. -/
-def literalPartsOk : List WordPart → Bool
-  | [] => true
-  | .literal _ :: ps => literalPartsOk ps
-  | .continuation :: ps => literalPartsOk ps
-  | _ :: _ => false
-
 /-- Expand pattern removal `${NAME#pat}` / `${NAME##pat}` / `${NAME%pat}` /
-`${NAME%%pat}` for a named variable. -/
+`${NAME%%pat}` for a named variable. The pattern compiles as a glob
+(see `compilePattern`): quoted and escaped pieces are literal bytes,
+unquoted `*`, `?` and bracket classes are operators, and an unquoted
+expansion is re-parsed as glob syntax. A literal pattern removes its
+single occurrence; a glob pattern removes the shortest (`#` / `%`) or
+longest (`##` / `%%`) prefix or suffix match. -/
 def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
     Option (List UInt8)
-  | env, p, side, _, pattern =>
+  | env, p, side, longest, pattern =>
     match lookupVar p env with
     | none => none
     | some val =>
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
-        | some bs => if !bs.isEmpty && literalBytesOk bs && literalPartsOk pattern
-                     then some (match side with
-                      | .start => removePrefix bs v.toUTF8.toList
-                      | .finish => removeSuffix bs v.toUTF8.toList)
-                     else none
+        match compilePattern env pattern with
+        | some toks => if globPatternOk toks
+                       then some (match side with
+                         | .start => globRemovePrefix toks longest v.toUTF8.toList
+                         | .finish => globRemoveSuffix toks longest v.toUTF8.toList)
+                       else none
         | none => none
 termination_by _ _ _ _ pattern => sizeOf pattern + 1
 
+/-- Compile a replacement operand into segments. Unquoted literals
+contribute literal bytes except `&`, which stands for the matched
+text; quoted, escaped and expanded pieces contribute literal bytes,
+including `&`. Dynamic parts reject. -/
+def compileReplacement (env : Env) : List WordPart → Option (List ReplSeg)
+  | [] => some []
+  | .literal b :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some ((b.toList.flatMap fun c =>
+        if c == 38 then [ReplSeg.matched] else [ReplSeg.lit [c]]) ++ rest)
+  | .escaped b :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (ReplSeg.lit [b] :: rest)
+  | .continuation :: ps => compileReplacement env ps
+  | .singleQuoted b :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (ReplSeg.lit b.toList :: rest)
+  | .ansiCQuoted spelling :: ps =>
+    match decodeAnsiC spelling with
+    | .error _ => none
+    | .ok b =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (ReplSeg.lit b.toList :: rest)
+  | .doubleQuoted parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (ReplSeg.lit bs :: rest)
+  | .localized parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (ReplSeg.lit bs :: rest)
+  | .parameter (.bare p) :: ps =>
+    match expandParam env p with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (ReplSeg.lit bs :: rest)
+  | .parameter (.braced false p op) :: ps =>
+    match expandBraced env false p op with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (ReplSeg.lit bs :: rest)
+  | .star :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (ReplSeg.lit [42] :: rest)
+  | .question :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (ReplSeg.lit [63] :: rest)
+  | _ :: _ => none
+termination_by ps => sizeOf ps
+
+/-- Substitute the matched bytes for every `matched` segment of a
+compiled replacement. -/
+def substReplacement (segs : List ReplSeg) (matched : List UInt8) : List UInt8 :=
+  segs.flatMap fun s => match s with
+    | .lit bs => bs
+    | .matched => matched
+
 /-- Expand replacement `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` for a named variable. An
-absent replacement deletes the matched bytes. -/
+absent replacement deletes the matched bytes. The pattern compiles as
+a glob; the replacement compiles with `&` standing for the matched
+text, so a match of length `n` substitutes `value.take n` dropped
+after the scan position. -/
 def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, mode, pattern, replacement =>
@@ -342,17 +354,17 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
-        | some pat => if !pat.isEmpty && literalBytesOk pat && literalPartsOk pattern
-                      then match replacement with
-                      | none => some (replaceMode mode pat [] v.toUTF8.toList)
-                      | some replParts =>
-                        match expandParts env replParts with
-                        | some repl => if replacementBytesOk repl && literalPartsOk replParts
-                                       then some (replaceMode mode pat repl v.toUTF8.toList)
-                                       else none
-                        | none => none
-                      else none
+        match compilePattern env pattern with
+        | some toks => if globPatternOk toks
+                       then match replacement with
+                       | none => some (globReplaceMode mode toks
+                           (fun _ => []) v.toUTF8.toList)
+                       | some replParts =>
+                         match compileReplacement env replParts with
+                         | some segs => some (globReplaceMode mode toks
+                             (substReplacement segs) v.toUTF8.toList)
+                         | none => none
+                       else none
         | none => none
 termination_by _ _ _ pattern replacement => sizeOf pattern + sizeOf replacement + 1
 

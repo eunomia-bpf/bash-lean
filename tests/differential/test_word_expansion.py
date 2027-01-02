@@ -95,7 +95,75 @@ PATTERN_CASES = [
     ("a#a%a", "${X/#a/x}", "x#a%a"),
     ("a#a%a", "${X/%a/x}", "a#a%x"),
     ("a&b", "${X/&/x}", "axb"),
-    ("hello", "${X#*}", "hello"),  # glob: not part of the static fragment
+    ("hello", "${X#*}", "hello"),
+    ("hello", "${X##*}", ""),
+    ("hello", "${X%%*}", ""),
+    ("hello", "${X#?}", "ello"),
+    ("hello", "${X%?}", "hell"),
+    ("hello", "${X%*o}", "hell"),
+    ("hello", "${X#h*}", "ello"),
+    ("hello", "${X##h*}", ""),
+    ("hello", "${X%l*}", "hel"),
+    ("hello", "${X%%l*}", "he"),
+    ("abc", "${X#*b}", "c"),
+    ("abc", "${X##*b}", "c"),
+    ("abc", "${X%*b}", "abc"),
+    ("abc", "${X%%*b}", "abc"),
+    ("abc", "${X%*}", "abc"),
+    ("abc", "${X/[ab]*/X}", "X"),
+    ("abc", "${X//[ab]/-}", "--c"),
+    ("abc", "${X//[^a]/-}", "a--"),
+    ("hello", "${X//l*/X}", "heX"),
+    ("hello", "${X//o*/X}", "hellX"),
+    ("hello", "${X//?*/X}", "X"),
+    ("hello", "${X//*l/X}", "Xo"),
+    ("hello", "${X//h*/X}", "X"),
+    ("hello", "${X//*o/X}", "X"),
+    ("hello", "${X//*e/X}", "Xllo"),
+    ("hello", "${X//he*/X}", "X"),
+    ("hello", "${X//*lo/X}", "X"),
+    ("hello", "${X//*ll*/X}", "X"),
+    ("hello", "${X//**/X}", "X"),
+    ("hello", "${X/#h*/X}", "X"),
+    ("hello", "${X/%l*/X}", "heX"),
+    ("hello", "${X/#*/X}", "X"),
+    ("hello", "${X/%*/X}", "X"),
+    ("hello", "${X/#he*lo/X}", "X"),
+    ("hello", "${X/%he*lo/X}", "X"),
+    ("hello", "${X/h?/X}", "Xllo"),
+    ("hello", "${X//h?/X}", "Xllo"),
+    ("abc", "${X/#*a/X}", "Xbc"),
+    ("abc", "${X/%*b/X}", "abc"),
+    ("abc", "${X/#*b/X}", "Xc"),
+    ("ab", "${X//*/X}", "X"),
+    ("ab", "${X//?/X}", "XX"),
+    ("ab", "${X//?*/X}", "X"),
+    ("ab", "${X//*?/X}", "X"),
+    ("ab", "${X//a*/X}", "X"),
+    ("ab", "${X//*a/X}", "Xb"),
+    ("a", "${X//*/X}", "X"),
+    ("", "${X//*/X}", "X"),
+    ("", "${X/*/X}", "X"),
+    ("", "${X//?/X}", ""),
+    ("", "${X/?/X}", ""),
+    ("abcabc", "${X//a*/X}", "X"),
+    ("abcabc", "${X/*b/X}", "Xc"),
+    ("abcabc", "${X//*b/X}", "Xc"),
+    ("ba", "${X//a*/X}", "bX"),
+    ("ba", "${X//*a/X}", "X"),
+    ("aaa", "${X//a*/X}", "X"),
+    ("ababa", "${X//a*a/X}", "X"),
+    ("ababa", "${X//*a/X}", "X"),
+    ("ababa", "${X/*a/X}", "X"),
+    ("hello", "${X/l/&}", "hello"),
+    ("hello", "${X/l/\\&}", "he&lo"),
+    ("hello", "${X//l/\\&}", "he&&o"),
+    ("hello", "${X/l/*}", "he*lo"),
+    ("hello", "${X/l/\\*}", "he*lo"),
+    ("hello", "${X/l/\"L\"}", "heLlo"),
+    ("hello", "${X/l/'L'}", "heLlo"),
+    ("hello", "${X/\\h/H}", "Hello"),
+    ("hello", "${X#\\he}", "llo"),
 ]
 
 
@@ -108,22 +176,16 @@ def bash_pattern(value, expr):
 
 
 class WordExpansionPatterns(unittest.TestCase):
-    def test_literal_patterns_match_lean_guards(self):
-        for value, expr, expected in PATTERN_CASES[:-1]:
+    def test_literal_and_glob_patterns_match_lean_guards(self):
+        for value, expr, expected in PATTERN_CASES:
             with self.subTest(value=value, expr=expr):
                 self.assertEqual(bash_pattern(value, expr), expected)
 
-    def test_glob_pattern_is_not_static(self):
-        # ``${X#*}`` matches in Bash but is a glob pattern; the Lean guards
-        # assert ``none`` for ``.star`` patterns, which is the fail-closed
-        # boundary, not a value difference.
-        self.assertEqual(bash_pattern("hello", "${X#*}"), "hello")
-
-    def test_ampersand_replacement_is_not_static(self):
+    def test_ampersand_replacement(self):
         # Bash 5.2 replaces an unquoted ``&`` with the matched text.
         self.assertEqual(bash_pattern("hello", "${X/h/&&}"), "hhello")
 
-    def test_quoted_and_empty_patterns_are_not_static(self):
+    def test_quoted_and_empty_patterns_stay_rejected(self):
         # Quoted pattern pieces keep their quotes in Bash and match the
         # quote bytes, and empty patterns match everywhere; both are
         # rejected by the Lean fragment rather than approximated.
