@@ -1,5 +1,7 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.Unset
+import BashLean.Semantics.Let
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.Conditional
@@ -47,9 +49,11 @@ What is modelled:
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
+  arguments as arithmetic expressions, `return` reports `2` outside a
+  function (this layer defines no functions), and `unset` removes
+  names from the environment (prefix assignments restored afterwards,
+  as for `let`), and the other builtins (`unmodelledBuiltins`) are
+  rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
@@ -134,31 +138,6 @@ def exitStatus (prev : UInt8) (args : List String) : Option UInt8 :=
     | none => some 2
   | _ :: _ => none
 
-/-- Is this `let` argument an error before evaluating? Only the
-empty string is: a bare decimal number is a valid arithmetic
-expression (`let "1"` succeeds, `let "0"` reports `1`), so it is
-evaluated like any other argument. -/
-def letArgIsError (s : String) : Bool :=
-  s.isEmpty
-
-/-- Run `let`'s arguments, stopping at the first error. The status
-is the last argument's when all succeed, `1` on an error or when
-there are no arguments, and the environment reached at the error
-(including mutations completed before it) is kept. -/
-def evalLetArgs (env : Env) (args : List String) : UInt8 × Env :=
-  match args with
-  | [] => (1, env)
-  | a :: rest =>
-    if letArgIsError a then (1, env)
-    else
-      match evalArithText env a with
-      | .err env' => (1, env')
-      | .ok v env' =>
-        match rest with
-        | [] => ((if v == 0 then 1 else 0), env')
-        | _ =>
-          match evalLetArgs env' rest with
-          | (st, env'') => (st, env'')
 
 /-- Put each prefix-assignment name back to its value in `before`
 (removing it when it was absent), in reverse order so an earlier
@@ -256,6 +235,13 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- continues in every case.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "unset" =>
+            -- `unset` runs in the prefix-assignment environment and
+            -- its deletions persist, but the prefix names go back
+            -- to their pre-assignment values, as in Bash.
+            let (st, envAfter) := evalUnset envRun args
+            let envFinal := restorePrefix env envAfter assignments
+            some (.normal st, (restoreShellWorld w wSetup, envFinal))
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with
