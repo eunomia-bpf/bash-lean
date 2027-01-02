@@ -192,7 +192,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .continuation => some []
   | .singleQuoted b => some b.toList
   | .ansiCQuoted spelling =>
-    match decodeAnsiC spelling with
+    match decodeAnsiC .utf8 spelling with
     | .ok b => some b.toList
     | .error _ => none
   | .doubleQuoted parts => whenQuotedOk parts (expandParts env parts)
@@ -367,7 +367,7 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
     | none => none
     | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .ansiCQuoted spelling :: ps =>
-    match decodeAnsiC spelling with
+    match decodeAnsiC .utf8 spelling with
     | .error _ => none
     | .ok b =>
       match compilePattern env ps with

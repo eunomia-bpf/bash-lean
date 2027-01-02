@@ -66,7 +66,7 @@ def compileCondPattern (env : Env) : List WordPart → Option (List GlobTok)
     | none => none
     | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .ansiCQuoted spelling :: ps =>
-    match decodeAnsiC spelling with
+    match decodeAnsiC .utf8 spelling with
     | .error _ => none
     | .ok b =>
       match compileCondPattern env ps with
@@ -193,7 +193,7 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
     | none => none
     | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
   | .ansiCQuoted spelling :: ps =>
-    match decodeAnsiC spelling with
+    match decodeAnsiC .utf8 spelling with
     | .error _ => none
     | .ok b =>
       match compilePatSeg env expand ps with

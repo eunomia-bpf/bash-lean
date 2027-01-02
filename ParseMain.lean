@@ -27,6 +27,10 @@ private def readBytes (input : IO.FS.Stream) (size : Option Nat) : IO ByteArray 
 private def options (ctx : ParseCtx) : List String → ParseCtx × List String
   | "--posix" :: rest => options { ctx with posix := true } rest
   | "--extglob" :: rest => options { ctx with extglob := true } rest
+  | "--locale" :: name :: rest =>
+      match localeKind? name with
+      | some locale => options { ctx with locale } rest
+      | none => (ctx, "--locale" :: name :: rest)
   | rest => (ctx, rest)
 
 def main (args : List String) : IO UInt32 := do
@@ -45,5 +49,5 @@ def main (args : List String) : IO UInt32 := do
   | ["-c", src] => report ctx src.toUTF8
   | [file] | ["--", file] => report ctx (← IO.FS.readBinFile file)
   | _ =>
-    IO.eprintln "usage: bashlean-parse [--posix] [--extglob] [FILE | -c SOURCE | --batch]"
+    IO.eprintln "usage: bashlean-parse [--posix] [--extglob] [--locale C|UTF-8] [FILE | -c SOURCE | --batch]"
     return 1

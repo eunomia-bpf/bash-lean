@@ -32,7 +32,8 @@ private def unquote (ps : Parts) : P (ByteArray × Bool) := do
     | .escaped b => quoted := true; bytes := bytes.push b
     | .ansiCQuoted spelling =>
       quoted := true
-      match decodeAnsiC (if outer then unquoteHereLine spelling else spelling) with
+      match decodeAnsiC (← get).ctx.locale
+          (if outer then unquoteHereLine spelling else spelling) with
       | .ok b => bytes := bytes ++ b
       | .error why => unsupported why
     -- In the absence of a message catalog the localized spelling is unchanged.
