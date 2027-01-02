@@ -351,8 +351,26 @@ def literalPartsOk : List WordPart → Bool
   | .continuation :: ps => literalPartsOk ps
   | _ :: _ => false
 
+/-- Whether an empty pattern expansion is the identity in Bash: the
+operand is built only from unquoted literals, continuations and
+expansions, and every expansion inside it is itself unquoted. A
+quoted or escaped piece keeps its quote or backslash byte in the
+pattern in Bash, so it matches that byte instead and rejects, as does
+any expansion that would leave a glob metacharacter behind. -/
+def emptyPatternOk : List WordPart → Bool
+  | [] => true
+  | .literal b :: ps => b.isEmpty && emptyPatternOk ps
+  | .continuation :: ps => emptyPatternOk ps
+  | .parameter (.bare _) :: ps => emptyPatternOk ps
+  | .parameter (.braced false _ (.defaulting _ _ operand : ParamOp (List WordPart))) :: ps =>
+    emptyPatternOk operand && emptyPatternOk ps
+  | .parameter (.braced false _ _) :: ps => emptyPatternOk ps
+  | _ :: _ => false
+
 /-- Expand pattern removal `${NAME#pat}` / `${NAME##pat}` / `${NAME%pat}` /
-`${NAME%%pat}` for a named variable. -/
+`${NAME%%pat}` for a named variable. An empty pattern from
+unquoted parts is the identity: the empty string matches at the start
+of the value, and removing it changes nothing. -/
 def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
     Option (List UInt8)
   | env, p, side, _, pattern =>
@@ -363,11 +381,14 @@ def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List 
       | none => some []
       | some v =>
         match expandParts env pattern with
-        | some bs => if !bs.isEmpty && literalBytesOk bs && literalPartsOk pattern
-                     then some (match side with
-                      | .start => removePrefix bs v.toUTF8.toList
-                      | .finish => removeSuffix bs v.toUTF8.toList)
-                     else none
+        | some bs =>
+          if bs.isEmpty then
+            if emptyPatternOk pattern then some v.toUTF8.toList else none
+          else if literalBytesOk bs && literalPartsOk pattern
+          then some (match side with
+            | .start => removePrefix bs v.toUTF8.toList
+            | .finish => removeSuffix bs v.toUTF8.toList)
+          else none
         | none => none
 termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
@@ -384,16 +405,38 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
       | none => some []
       | some v =>
         match expandParts env pattern with
-        | some pat => if !pat.isEmpty && literalBytesOk pat && literalPartsOk pattern
-                      then match replacement with
-                      | none => some (replaceMode mode pat [] v.toUTF8.toList)
-                      | some replParts =>
-                        match expandParts env replParts with
-                        | some repl => if replacementBytesOk repl && literalPartsOk replParts
-                                       then some (replaceMode mode pat repl v.toUTF8.toList)
-                                       else none
-                        | none => none
-                      else none
+        | some pat =>
+          if pat.isEmpty then
+            if emptyPatternOk pattern then
+              match mode with
+              | .anchored .start =>
+                match replacement with
+                | none => some v.toUTF8.toList
+                | some replParts =>
+                  match expandParts env replParts with
+                  | some repl => if replacementBytesOk repl && literalPartsOk replParts
+                                 then some (repl ++ v.toUTF8.toList) else none
+                  | none => none
+              | .anchored .finish =>
+                match replacement with
+                | none => some v.toUTF8.toList
+                | some replParts =>
+                  match expandParts env replParts with
+                  | some repl => if replacementBytesOk repl && literalPartsOk replParts
+                                 then some (v.toUTF8.toList ++ repl) else none
+                  | none => none
+              | _ => some v.toUTF8.toList
+            else none
+          else if literalBytesOk pat && literalPartsOk pattern
+          then match replacement with
+          | none => some (replaceMode mode pat [] v.toUTF8.toList)
+          | some replParts =>
+            match expandParts env replParts with
+            | some repl => if replacementBytesOk repl && literalPartsOk replParts
+                           then some (replaceMode mode pat repl v.toUTF8.toList)
+                           else none
+            | none => none
+          else none
         | none => none
 termination_by _ _ _ pattern replacement  => (sizeOf pattern + sizeOf replacement + 1, 0)
 
@@ -476,9 +519,31 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
   | _ :: _ => none
 termination_by ps  => (sizeOf ps, 0)
 
+/-- Whether a case-conversion pattern operand is built only from
+unquoted pieces: literals, continuations, escapes, unquoted
+expansions and glob operators, recursing into nested defaulting
+operands. Any other piece -- a quoted string, a double-quoted group,
+a tilde or a brace -- is quoted. -/
+def casePatternUnquoted : List WordPart → Bool
+  | [] => true
+  | .literal _ :: ps => casePatternUnquoted ps
+  | .continuation :: ps => casePatternUnquoted ps
+  | .escaped _ :: ps => casePatternUnquoted ps
+  | .parameter (.bare _) :: ps => casePatternUnquoted ps
+  | .parameter (.braced false _ (.defaulting _ _ operand : ParamOp (List WordPart))) :: ps =>
+    casePatternUnquoted operand && casePatternUnquoted ps
+  | .parameter (.braced false _ _) :: ps => casePatternUnquoted ps
+  | .star :: ps => casePatternUnquoted ps
+  | .question :: ps => casePatternUnquoted ps
+  | .bracket parts :: ps => casePatternUnquoted parts && casePatternUnquoted ps
+  | _ :: _ => false
+
 /-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
 `${NAME,,pat}` for a named variable. Values and patterns outside
-`caseSupported`, including an empty pattern, reject the word. -/
+`caseSupported` reject the word. A pattern that compiles to no tokens
+from unquoted pieces only -- `${NAME^^$UNSET}` -- is treated as an
+absent pattern, while a quoted piece such as `${NAME^^""}` keeps the
+pattern present and empty, which is the identity. -/
 def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
     Option (List WordPart) → Option (List UInt8)
   | env, p, upper, all, pattern =>
@@ -493,13 +558,20 @@ def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
                   then some (applyCase upper all none v.toUTF8.toList) else none
         | some patParts =>
           match compilePattern env patParts with
+          | some [] => if casePatternUnquoted patParts
+                       then if caseSupported none v.toUTF8.toList
+                            then some (applyCase upper all none v.toUTF8.toList) else none
+                       else if caseSupported (some []) v.toUTF8.toList
+                            then some (applyCase upper all (some []) v.toUTF8.toList) else none
           | some toks => if caseSupported (some toks) v.toUTF8.toList
                          then some (applyCase upper all (some toks) v.toUTF8.toList) else none
           | none => none
 termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand `${NAME~pat}` / `${NAME~~pat}` for a named variable,
-toggling the case of matching characters. -/
+toggling the case of matching characters. The empty-pattern rule is
+the same as for `expandChangeCase`: unquoted pieces only mean an
+absent pattern, a quoted piece means a present empty pattern. -/
 def expandToggleCase : Env → Parameter (List WordPart) → Bool →
     Option (List WordPart) → Option (List UInt8)
   | env, p, all, pattern =>
@@ -514,6 +586,11 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
                   then some (toggleApply all none v.toUTF8.toList) else none
         | some patParts =>
           match compilePattern env patParts with
+          | some [] => if casePatternUnquoted patParts
+                       then if caseSupported none v.toUTF8.toList
+                            then some (toggleApply all none v.toUTF8.toList) else none
+                       else if caseSupported (some []) v.toUTF8.toList
+                            then some (toggleApply all (some []) v.toUTF8.toList) else none
           | some toks => if caseSupported (some toks) v.toUTF8.toList
                          then some (toggleApply all (some toks) v.toUTF8.toList) else none
           | none => none

@@ -102,8 +102,9 @@ PATTERN_CASES = [
 def bash_pattern(value, expr):
     proc = subprocess.run(
         ["bash", "--noprofile", "--norc", "-c",
-         f"X={value!r}\nprintf '%s' \"{expr}\"\n"],
-        capture_output=True, text=True, check=True)
+         f"unset UNSET EMPTY\nX={value!r}\nprintf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k not in ("X", "UNSET", "EMPTY")})
     return proc.stdout
 
 
@@ -125,13 +126,40 @@ class WordExpansionPatterns(unittest.TestCase):
 
     def test_quoted_and_empty_patterns_are_not_static(self):
         # Quoted pattern pieces keep their quotes in Bash and match the
-        # quote bytes, and empty patterns match everywhere; both are
-        # rejected by the Lean fragment rather than approximated.
+        # quote bytes, so quoted patterns are rejected by the Lean
+        # fragment rather than approximated. Empty patterns from
+        # unquoted parts are the identity and are now modelled; see
+        # ``test_empty_patterns_match_lean_guards``.
         # The backslashes keep the quotes inside the pattern in the
         # double-quoted printf argument, as in the Lean guards.
         self.assertEqual(bash_pattern("hello", r'${X#\"h\"}'), "hello")
         self.assertEqual(bash_pattern("hello", r'${X#\"\"}'), "hello")
         self.assertEqual(bash_pattern("hello", r'${X/\\l/L}'), "hello")
+
+    def test_empty_patterns_match_lean_guards(self):
+        # An empty pattern from unquoted parts matches the empty string
+        # at the start of the value: removal and unanchored replacement
+        # are the identity, and anchored replacement inserts the
+        # replacement at the start or end. The Lean guards in
+        # tests/Redirection.lean assert the same values.
+        for expr, expected in [
+                ("${X#}", "hello"), ("${X##}", "hello"),
+                ("${X%}", "hello"), ("${X%%}", "hello"),
+                ("${X/}", "hello"), ("${X//}", "hello"),
+                ("${X/$UNSET/L}", "hello"), ("${X//$UNSET/L}", "hello"),
+                ("${X#$UNSET}", "hello"), ("${X#$EMPTY}", "hello"),
+                ("${X/#}", "hello"), ("${X/%}", "hello"),
+                ("${X/#$UNSET}", "hello"), ("${X/%$UNSET}", "hello"),
+                ("${X/#$UNSET/L}", "Lhello"), ("${X/%$UNSET/L}", "helloL"),
+                ("${X/#$EMPTY/L}", "Lhello"), ("${X/%$EMPTY/L}", "helloL"),
+                ("${X/#$UNSET/}", "hello")]:
+            with self.subTest(expr=expr):
+                self.assertEqual(bash_pattern("hello", expr), expected)
+        # A quoted empty pattern keeps its quote byte and rejects in
+        # the Lean fragment (the guard asserts ``none``); Bash leaves
+        # the value unchanged here only because the value has no quote
+        # byte to match.
+        self.assertEqual(bash_pattern("hello", r'${X#\"\"}'), "hello")
 
 
 # (environment assignments, expression, expected expansion)
@@ -213,14 +241,29 @@ class WordExpansionCaseConversion(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertEqual(bash_case({"X": "ab]"}, "${X^^" + pattern + "}"), expected)
 
-    def test_empty_patterns_are_not_static(self):
-        # Bash 5.2 distinguishes the two empty forms: an unquoted
-        # expansion that yields nothing acts like no pattern at all,
-        # while a quoted empty pattern matches nothing. The fragment
-        # rejects both as unstatically determined; the Lean guards
-        # assert ``none`` for ``$UNSET`` and ``""`` patterns.
-        self.assertEqual(bash_case({"X": "hello"}, "${X^^$UNSET}"), "HELLO")
-        self.assertEqual(bash_case({"X": "hello"}, r'${X^^""}'), "hello")
+    def test_empty_patterns_match_lean_guards(self):
+        # An unquoted expansion that yields nothing is treated as an
+        # absent pattern, so case conversion converts as if no pattern
+        # were given. A quoted piece makes the pattern present and
+        # empty, which matches no character and is the identity. The
+        # Lean guards in tests/Redirection.lean assert the same values.
+        for env, expr, expected in [
+                ({"X": "hello"}, "${X^^$UNSET}", "HELLO"),
+                ({"X": "hello"}, "${X^^$EMPTY}", "HELLO"),
+                ({"X": "hello"}, "${X^$UNSET}", "Hello"),
+                ({"X": "hello"}, "${X,,$UNSET}", "hello"),
+                ({"X": "hello"}, "${X~~$UNSET}", "HELLO"),
+                ({"X": "hello"}, "${X~$UNSET}", "Hello"),
+                ({"X": "hello"}, "${X^^${UNSET:-}}", "HELLO"),
+                ({"X": "HELLO"}, "${X^^$UNSET}", "HELLO"),
+                ({"X": "hello"}, r'${X^^""}', "hello"),
+                ({"X": "hello"}, "${X^^''}", "hello"),
+                ({"X": "hello"}, r'${X^^"$UNSET"}', "hello"),
+                ({"X": "hello"}, r'${X^^$UNSET""}', "hello"),
+                ({"X": "hello"}, r'${X^^""$UNSET}', "hello"),
+                ({"X": "hello"}, r'${X^^${UNSET:-""}}', "hello")]:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_case(env, expr), expected)
 
 
 class WordExpansionDefaults(unittest.TestCase):

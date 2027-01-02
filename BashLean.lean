@@ -16,6 +16,8 @@ import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.StaticWordLength
+import BashLean.Semantics.StaticWordEmptyPatternProofs
+import BashLean.Semantics.StaticWordIndirectProofs
 import BashLean.Semantics.Substring
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.CaseConversionProofs
