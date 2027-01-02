@@ -383,10 +383,14 @@ def evalLoopLast (fuel : Nat) (state : ShellState) (prev : UInt8)
               | some (loopFlow, finalState) => some (loopFlow, finalState)
         else some (.normal last, state')
 
-/-- Run a `for` / `select` loop. The loop variable is set before
+/- Run a `for` / `select` loop. The loop variable is set before
 each body run; the status is the body's last status, or `0` when
 there is no iteration. `select` prompts on the terminal, which this
-layer does not model, so it rejects. -/
+layer does not model, so it rejects. An omitted `in` iterates over
+the positional parameters, which the environment model does not
+carry, so that source rejects too rather than reporting success
+without running the body; an explicit empty `in` still runs zero
+iterations. -/
 def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
     (kind : IterationKind) (name : ByteArray)
     (source : IterationSource Word) (body : CommandList) :
@@ -400,7 +404,7 @@ def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
       if !assignNameOk name then none
       else
         match source with
-        | .positional => some (.normal 0, state)
+        | .positional => none
         | .explicitWords words =>
           match expandArgs state.2 words with
           | none => none
