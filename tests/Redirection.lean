@@ -215,11 +215,25 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [] (trWord .upper) == some []
 #guard staticWord? [] (trWord .lower) == some []
 #guard staticWord? [] (trWord .upperFirst) == some []
--- Non-ASCII values are locale-dependent, so every transform rejects them.
-#guard staticWord? [("V", "é")] (trWord .upper) == none
-#guard staticWord? [("V", "É")] (trWord .lower) == none
-#guard staticWord? [("V", "éabc")] (trWord .upperFirst) == none
-#guard staticWord? [("V", "é")] (trWord .quoted) == none
+-- Latin-1 pairs case-convert byte-wise; three-byte characters the maps
+-- leave unchanged convert, but Greek letters and characters whose case
+-- changes shape (ÿ to Ÿ) reject.
+#guard staticWord? [("V", "é")] (trWord .upper) == some "É".toUTF8.toList
+#guard staticWord? [("V", "É")] (trWord .lower) == some "é".toUTF8.toList
+#guard staticWord? [("V", "éabc")] (trWord .upperFirst) == some "Éabc".toUTF8.toList
+#guard staticWord? [("V", "héllo")] (trWord .upper) == some "HÉLLO".toUTF8.toList
+#guard staticWord? [("V", "héllo")] (trWord .lower) == some "héllo".toUTF8.toList
+#guard staticWord? [("V", "héllo")] (trWord .upperFirst) == some "Héllo".toUTF8.toList
+#guard staticWord? [("V", "aé")] (trWord .upper) == some "AÉ".toUTF8.toList
+#guard staticWord? [("V", "é")] (trWord .quoted) == some "'é'".toUTF8.toList
+#guard staticWord? [("V", "€")] (trWord .upper) == some "€".toUTF8.toList
+#guard staticWord? [("V", "€")] (trWord .lower) == some "€".toUTF8.toList
+#guard staticWord? [("V", "€")] (trWord .upperFirst) == some "€".toUTF8.toList
+#guard staticWord? [("V", "α")] (trWord .upper) == none
+#guard staticWord? [("V", "α")] (trWord .lower) == none
+#guard staticWord? [("V", "α")] (trWord .upperFirst) == none
+#guard staticWord? [("V", "ÿ")] (trWord .upper) == none
+#guard staticWord? [("V", "Ÿ")] (trWord .lower) == none
 #guard staticWord? [("V", "a\x01b")] (trWord .upper) == some "A\x01B".toUTF8.toList
 -- @Q: printable values take single quotes, with embedded quotes escaped.
 #guard staticWord? [("V", "abc")] (trWord .quoted) == some "'abc'".toUTF8.toList
@@ -237,6 +251,14 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "'")] (trWord .quoted) == some "\\'".toUTF8.toList
 #guard staticWord? [("V", "''")] (trWord .quoted) == some "''\\'''\\'''".toUTF8.toList
 #guard staticWord? [("V", "a'")] (trWord .quoted) == some "'a'\\'''".toUTF8.toList
+#guard staticWord? [("V", "héllo")] (trWord .quoted) == some "'héllo'".toUTF8.toList
+#guard staticWord? [("V", "€")] (trWord .quoted) == some "'€'".toUTF8.toList
+#guard staticWord? [("V", "α")] (trWord .quoted) == some "'α'".toUTF8.toList
+#guard staticWord? [("V", "a\t\u00e9b")] (trWord .quoted) == some "$'a\\téb'".toUTF8.toList
+#guard staticWord? [("V", "a\t\u00e9b")] (trWord .quotedPairs) == some "$'a\\téb'".toUTF8.toList
+#guard staticWord? [("V", "a\t\u00e9b")] (trWord .splitPairs) == some "$'a\\téb'".toUTF8.toList
+#guard staticWord? [("V", "\u0080")] (trWord .quoted) == some [36, 39, 194, 92, 50, 48, 48, 39]
+#guard staticWord? [("V", "a\u00a0b")] (trWord .quoted) == some "'a\u00a0b'".toUTF8.toList
 -- @E decodes ANSI-C escapes in the value, as `decodeAnsiC` does.
 #guard staticWord? [("V", "a\\tb\\nc")] (trWord .escaped) == some "a\tb\nc".toUTF8.toList
 #guard staticWord? [("V", "a\\x41\\x4a\\101\\e[1m")] (trWord .escaped) ==
@@ -252,7 +274,7 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "\\x4")] (trWord .escaped) == some "\x04".toUTF8.toList
 #guard staticWord? [("V", "abc")] (trWord .escaped) == some "abc".toUTF8.toList
 #guard staticWord? [] (trWord .escaped) == some []
-#guard staticWord? [("V", "é")] (trWord .escaped) == none
+#guard staticWord? [("V", "\\n\u00e9")] (trWord .escaped) == some "\n\u00e9".toUTF8.toList
 -- @A reports the export attribute, which Env does not record, so a set
 -- variable rejects; an unset variable expands to empty, as Bash does.
 #guard staticWord? [("V", "abc")] (trWord .assignment) == none
@@ -278,7 +300,7 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "a\nb")] (trWord .quotedPairs) == some "$'a\\nb'".toUTF8.toList
 #guard staticWord? [("V", "'")] (trWord .quotedPairs) == some "\\'".toUTF8.toList
 #guard staticWord? [] (trWord .quotedPairs) == some []
-#guard staticWord? [("V", "é")] (trWord .quotedPairs) == none
+#guard staticWord? [("V", "é")] (trWord .quotedPairs) == some "'é'".toUTF8.toList
 #guard staticWord? [("V", "abc")] (trWord .splitPairs) == some "'abc'".toUTF8.toList
 #guard staticWord? [("V", "")] (trWord .splitPairs) == some "''".toUTF8.toList
 #guard staticWord? [("V", "a b")] (trWord .splitPairs) == some "'a b'".toUTF8.toList
@@ -286,7 +308,7 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "a\nb")] (trWord .splitPairs) == some "$'a\\nb'".toUTF8.toList
 #guard staticWord? [("V", "'")] (trWord .splitPairs) == some "\\'".toUTF8.toList
 #guard staticWord? [] (trWord .splitPairs) == some []
-#guard staticWord? [("V", "é")] (trWord .splitPairs) == none
+#guard staticWord? [("V", "é")] (trWord .splitPairs) == some "'é'".toUTF8.toList
 -- @P decodes the state-free fragment of the prompt-string escapes.
 #guard staticWord? [("V", "abc")] (trWord .promptString) == some "abc".toUTF8.toList
 #guard staticWord? [("V", "a\\ab\\ec\\nd\\re")] (trWord .promptString) ==

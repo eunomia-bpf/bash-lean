@@ -598,16 +598,20 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
 termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 
-/-- Expand a transform `${NAME@…}`. Only plain named variables with an
-ASCII value are statically determined, with an unset variable treated
-as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
-only the first, no pattern); `@Q`, `@K` and `@k` re-quote the value's
-bytes (for a scalar, Bash 5.2 prints `@K` and `@k` exactly as `@Q`);
-`@E` decodes ANSI-C escapes in the value (see `decodeEscapes`); `@P`
-decodes the state-free fragment of the prompt-string escapes (see
-`decodePrompt`), rejecting escapes that read shell state or run a
-substitution. The remaining transforms (`@A`, `@a`) read variable
-attributes, as do non-ASCII values. An unset variable expands
+/-- Expand a transform `${NAME@…}`. Only plain named variables are
+statically determined, with an unset variable treated as empty.
+`@U`, `@L` and `@u` reuse `applyCase` (every character, or only the
+first, no pattern) and accept values whose characters `transformCaseOk`
+admits: ASCII and Latin-1 pairs, plus the multibyte characters the
+bytewise maps leave unchanged. `@Q`, `@K` and `@k` re-quote the
+value's bytes (for a scalar, Bash 5.2 prints `@K` and `@k` exactly
+as `@Q`) with `quoteBytesUtf8`, which prints well-formed multibyte
+characters unchanged; `@E` decodes ANSI-C escapes in the value (see
+`decodeEscapes`), which is bytewise; `@P` decodes the state-free
+fragment of the prompt-string escapes (see `decodePrompt`),
+rejecting escapes that read shell state or run a substitution.
+The remaining transforms (`@A`, `@a`) read variable attributes, as
+do values outside the accepted fragments. An unset variable expands
 to empty for every transform, matching Bash, where only a set-but-empty
 value quotes as `''` under `@Q`, `@K` and `@k`. `@A` and `@a` report
 whether a variable is exported, and `Env` records no attributes, so a
@@ -622,15 +626,14 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
     | none => some []
     | some v =>
       let bs := v.toUTF8.toList
-      if !asciiBytes bs then none
-      else match t with
-        | .upper => some (applyCase true true none bs)
-        | .lower => some (applyCase false true none bs)
-        | .upperFirst => some (applyCase true false none bs)
-        | .quoted => some (quoteBytes bs)
-        | .quotedPairs | .splitPairs => some (quoteBytes bs)
+      match t with
+        | .upper => if transformCaseOk bs then some (applyCase true true none bs) else none
+        | .lower => if transformCaseOk bs then some (applyCase false true none bs) else none
+        | .upperFirst => if transformCaseOk bs then some (applyCase true false none bs) else none
+        | .quoted => some (quoteBytesUtf8 bs)
+        | .quotedPairs | .splitPairs => some (quoteBytesUtf8 bs)
         | .escaped => some (decodeEscapes bs)
-        | .promptString => decodePrompt bs
+        | .promptString => if asciiBytes bs then decodePrompt bs else none
         | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form
