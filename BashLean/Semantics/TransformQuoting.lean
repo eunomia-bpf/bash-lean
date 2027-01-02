@@ -60,20 +60,56 @@ def charLen? : List UInt8 → Nat
     if n == 0 || rest.length < n - 1 then 0
     else if (rest.take (n - 1)).all isContinuationByte then n else 0
 
+/-- The code point of a well-formed character, decoded from its
+lead byte and continuation bytes. Callers only use this on a
+character `charLen?` accepted, so the arithmetic below is total
+on the byte shapes it is given. -/
+def codePointOf (bytes : List UInt8) : Nat :=
+  match bytes with
+  | [] => 0
+  | [b] => b.toNat
+  | [b, b1] => (b.toNat - 192) * 64 + (b1.toNat - 128)
+  | [b, b1, b2] => (b.toNat - 224) * 4096 + (b1.toNat - 128) * 64 + (b2.toNat - 128)
+  | [b, b1, b2, b3] =>
+      (b.toNat - 240) * 262144 + (b1.toNat - 128) * 4096 +
+        (b2.toNat - 128) * 64 + (b3.toNat - 128)
+  | _ => 0
+
+/-- Whether a multibyte character prints unchanged inside a
+single-quoted or `$'…'` string in a UTF-8 locale. Every
+well-formed character prints raw except the C1 controls
+(`U+0080..U+009F`), the unassigned Greek code points
+(`U+0378`, `U+0379`, `U+0380..U+0383`, `U+038B`, `U+038D`,
+`U+03A2`), the line and paragraph separators (`U+2028`,
+`U+2029`), and the non-characters (`U+FDD0..U+FDEF` and
+`U+FFFE`/`U+FFFF` at the end of each plane). Other
+unassigned code points print raw, as do private-use
+characters. -/
+def isPrintableCode (n : Nat) : Bool :=
+  !(128 ≤ n && n ≤ 159 ||
+    n == 0x378 || n == 0x379 || (0x380 ≤ n && n ≤ 0x383) ||
+    n == 0x38B || n == 0x38D || n == 0x3A2 ||
+    n == 0x2028 || n == 0x2029 ||
+    (0xFDD0 ≤ n && n ≤ 0xFDEF) ||
+    n % 0x10000 ∈ [0xFFFE, 0xFFFF])
+
 /-- Whether every character in `bytes` prints unchanged in a
 single-quoted string: a printable ASCII byte, or a well-formed
-multibyte character that is not a C1 control (a two-byte character
-`194` with a second byte `128..159`). A control byte (below `32`
-or `127`) or a malformed head forces the `$'…'` form instead. -/
+multibyte character that is printable (`isPrintableCode`). A
+control byte (below `32` or `127`) or a malformed head forces
+the `$'…'` form instead. -/
 def allPlainQuote : List UInt8 → Bool
   | [] => true
   | b :: bs =>
     match charLen? (b :: bs) with
     | 0 => false
     | 1 => (32 ≤ b && b ≤ 126) && allPlainQuote bs
-    | 2 => (b != 194 || 159 < bs.getD 0 0) && allPlainQuote ((b :: bs).drop 2)
-    | 3 => allPlainQuote ((b :: bs).drop 3)
-    | _ => allPlainQuote ((b :: bs).drop 4)
+    | 2 => isPrintableCode (codePointOf (List.take 2 (b :: bs))) &&
+             allPlainQuote ((b :: bs).drop 2)
+    | 3 => isPrintableCode (codePointOf (List.take 3 (b :: bs))) &&
+             allPlainQuote ((b :: bs).drop 3)
+    | _ => isPrintableCode (codePointOf (List.take 4 (b :: bs))) &&
+             allPlainQuote ((b :: bs).drop 4)
 termination_by bytes => bytes.length
 decreasing_by
   all_goals
@@ -81,23 +117,35 @@ decreasing_by
     omega
 
 /-- The body of a `$'…'` string for a value: printable ASCII bytes
-print unchanged, control bytes escape through `quoteByteAnsi`, and
-multibyte characters print unchanged except for C1 controls
-(`194` with a second byte `128..159`), whose second byte escapes
-as three-digit octal. -/
+print unchanged except for `'` and `\`, which escape through
+`quoteByteAnsi`, control bytes escape through `quoteByteAnsi`,
+and a well-formed multibyte character prints unchanged only when
+its code point is printable (`isPrintableCode`); otherwise each
+of its bytes escapes as three-digit octal, as Bash prints
+`U+0085` and `U+2028` byte by byte. -/
 def ansiQuoteBytes : List UInt8 → List UInt8
   | [] => []
   | b :: bs =>
     match charLen? (b :: bs) with
     | 0 => quoteByteAnsi b ++ ansiQuoteBytes bs
-    | 1 => (if isPrintableByte b then [b] else quoteByteAnsi b) ++ ansiQuoteBytes bs
+    | 1 => (if b == 39 || b == 92 then quoteByteAnsi b
+            else if isPrintableByte b then [b] else quoteByteAnsi b) ++ ansiQuoteBytes bs
     | 2 =>
-      let c := bs.getD 0 0
-      let head := if b == 194 && c ≤ 159 then [b, 92] ++ octal3 c.toNat else [b, c]
-      head ++ ansiQuoteBytes ((b :: bs).drop 2)
-    | 3 => [b, bs.getD 0 0, ((bs.drop 1).getD 0 0)] ++ ansiQuoteBytes ((b :: bs).drop 3)
-    | _ => [b, bs.getD 0 0, ((bs.drop 1).getD 0 0), ((bs.drop 2).getD 0 0)] ++
-             ansiQuoteBytes ((b :: bs).drop 4)
+      if isPrintableCode (codePointOf (List.take 2 (b :: bs))) then
+        [b, bs.getD 0 0] ++ ansiQuoteBytes ((b :: bs).drop 2)
+      else quoteByteAnsi b ++ quoteByteAnsi (bs.getD 0 0) ++ ansiQuoteBytes ((b :: bs).drop 2)
+    | 3 =>
+      if isPrintableCode (codePointOf (List.take 3 (b :: bs))) then
+        [b, bs.getD 0 0, ((bs.drop 1).getD 0 0)] ++ ansiQuoteBytes ((b :: bs).drop 3)
+      else quoteByteAnsi b ++ quoteByteAnsi (bs.getD 0 0) ++
+        quoteByteAnsi ((bs.drop 1).getD 0 0) ++ ansiQuoteBytes ((b :: bs).drop 3)
+    | _ =>
+      if isPrintableCode (codePointOf (List.take 4 (b :: bs))) then
+        [b, bs.getD 0 0, ((bs.drop 1).getD 0 0), ((bs.drop 2).getD 0 0)] ++
+          ansiQuoteBytes ((b :: bs).drop 4)
+      else quoteByteAnsi b ++ quoteByteAnsi (bs.getD 0 0) ++
+        quoteByteAnsi ((bs.drop 1).getD 0 0) ++ quoteByteAnsi ((bs.drop 2).getD 0 0) ++
+        ansiQuoteBytes ((b :: bs).drop 4)
 termination_by bytes => bytes.length
 decreasing_by
   all_goals
@@ -115,12 +163,18 @@ def quoteBytesUtf8 (bytes : List UInt8) : List UInt8 :=
   else [36, 39] ++ ansiQuoteBytes bytes ++ [39]
 
 /-- Whether the value's characters can be case-converted by the
-bytewise maps in `CaseConversion`: ASCII bytes, Latin-1 pairs
-(`194`/`195` with a second byte in `128..190`, excluding `183` and
-`151`), and three- and four-byte characters, which the maps leave
-unchanged. A lead byte outside `194`/`195`/`224..247` (a bare
-continuation, or a two-byte character such as U+0100 or U+0178,
-whose uppercase is a different three-byte form) rejects. -/
+bytewise maps in `CaseConversion`. ASCII bytes convert directly,
+and Latin-1 pairs (`194`/`195` with a second byte in `128..190`,
+excluding `183` and `151`) convert when the pair is a letter
+whose case stays within Latin-1: `µ` (second byte `181`) is
+excluded because Bash uppercases it to `Μ` (U+039C), and `ß`
+(second byte `159`) because its uppercase `ẞ` is a three-byte
+form. Every other multibyte character rejects: three- and
+four-byte characters have case mappings the bytewise maps
+cannot show (e.g. `ḁ` → `Ḁ`, `ａ` → `Ａ`, `𐐨` → `𐐀`), and
+two-byte characters outside the Latin-1 pairs (e.g. U+0100 or
+U+0178) change shape between cases. A bare continuation byte
+rejects too. -/
 def transformCaseOk : List UInt8 → Bool
   | [] => true
   | b :: bs =>
@@ -128,20 +182,10 @@ def transformCaseOk : List UInt8 → Bool
     else if b == 194 || b == 195 then
       match bs with
       | b' :: rest =>
-        if b' < 128 || 190 < b'.toNat || b'.toNat == 183 || b'.toNat == 151 then false
+        if b' < 128 || 190 < b'.toNat || b'.toNat == 183 || b'.toNat == 151 ||
+            b'.toNat == 181 || b'.toNat == 159 then false
         else transformCaseOk rest
       | [] => false
-    else if b < 224 then false
-    else if b ≤ 239 then
-      match bs with
-      | b1 :: b2 :: rest => if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 then false else transformCaseOk rest
-      | _ => false
-    else if b ≤ 247 then
-      match bs with
-      | b1 :: b2 :: b3 :: rest =>
-        if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 || b3 < 128 || b3 > 191 then false
-        else transformCaseOk rest
-      | _ => false
     else false
 
 /-- The value of a hexadecimal digit byte, or `16` when `b` is not one. -/

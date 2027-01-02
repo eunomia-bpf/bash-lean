@@ -585,10 +585,14 @@ if __name__ == "__main__":
 # a NUL truncates the value. Case conversion accepts ASCII and Latin-1
 # pairs (é, É) plus multibyte characters the bytewise maps leave
 # unchanged (€); Greek letters and characters whose case changes
-# shape (ÿ) reject, so they are not in this table. @Q, @K and @k
-# print well-formed multibyte characters unchanged inside single
-# quotes, and take the $'…' form for control bytes and C1 controls
-# (U+0080), where only the control's second byte escapes as octal.
+# shape (ÿ) reject, so they are not in this table. Case conversion
+# also rejects every other multibyte character (ḁ, ａ, 𐐨, Ā, µ,
+# ß, €), whose case mappings the bytewise maps cannot show.
+# @Q, @K and @k print printable characters unchanged inside
+# single quotes, and take the $'…' form for control bytes and
+# non-printable characters (U+0080, U+2028, U+FFFF, U+0378),
+# where each byte escapes as three-digit octal. A quote or
+# backslash inside the $'…' form escapes as \' and \\.
 TRANSFORM_CASES = [
     ("hello World", "U", "HELLO WORLD"),
     ("MiXeD 123 !", "L", "mixed 123 !"),
@@ -605,9 +609,7 @@ TRANSFORM_CASES = [
     ("héllo", "U", "HÉLLO"),
     ("héllo", "L", "héllo"),
     ("héllo", "u", "Héllo"),
-    ("€", "U", "€"),
-    ("€", "L", "€"),
-    ("€", "u", "€"),
+    ("À", "L", "à"),
     ("abc", "Q", "'abc'"),
     ("", "Q", "''"),
     ("a b", "Q", "'a b'"),
@@ -617,6 +619,13 @@ TRANSFORM_CASES = [
     ("α", "Q", "'α'"),
     ("a\t\u00e9b", "Q", "$'a\\téb'"),
     ("\u0080", "Q", "$'\\302\\200'"),
+    ("\u0085", "Q", "$'\\302\\205'"),
+    ("\u2028", "Q", "$'\\342\\200\\250'"),
+    ("\uffff", "Q", "$'\\357\\277\\277'"),
+    ("\u0378", "Q", "$'\\315\\270'"),
+    ("a'\tb", "Q", "$'a\\'\\tb'"),
+    ("\\\tb", "Q", "$'\\\\\\tb'"),
+    ("a\t\u00b5b", "Q", "$'a\\t\u00b5b'"),
     ("a\u00a0b", "Q", "'a\u00a0b'"),
     ("a\\b", "Q", "'a\\b'"),
     (None, "Q", ""),

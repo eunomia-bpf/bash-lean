@@ -8,44 +8,36 @@ import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.Brace
 
-/-!
-# Static word expansion
-
+/-! # Static word expansion
 The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, brace expansion `{a,b,...}` and `{x..y[..step]}`
-through the word-list layer in `BashLean.Semantics.Brace` (a word
-expanding to zero or several words is rejected by `staticWord?`), the non-assigning, non-aborting default
-operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, and the literal
-pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
-`${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
-`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
-expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, and the case-conversion
-operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
-`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), and the
-substring operators `${NAME:offset[:length]}` (see
-`BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), the prefix name lists
-`${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
-`${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`,
-`${NAME@K}`, `${NAME@k}` and `${NAME@P}` (state-free fragment) on
-plain named variables (ASCII values only; see `expandTransform`), and
-pure arithmetic expansions `$(( ... ))` and `$[...]` (see
-`expandArith`). Every other construct — command or process
-substitution, mutating arithmetic, globs, tilde, the
-assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
-`${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
-expansion exists), the other transforms (`@A`, `@a`), positional and
-special parameters,
-subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+`${NAME}` / `${#NAME}` lookups, brace expansion `{a,b,...}` and
+`{x..y[..step]}` through the word-list layer in `BashLean.Semantics.Brace` (a
+word expanding to zero or several words is rejected by `staticWord?`), the
+non-assigning, non-aborting default operators `${NAME-word}`, `${NAME:-word}`,
+`${NAME+word}` and `${NAME:+word}` with recursively expanded operands, and the pattern removal and replacement operators `${NAME#pat}`,
+`${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`,
+`${NAME//pat/repl}`, `${NAME/#pat/repl}` and `${NAME/%pat/repl}`, and the
+case-conversion operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`,
+`${NAME,,pat}`, `${NAME~pat}` and `${NAME~~pat}` (see
+`BashLean.Semantics.CaseConversion` for the bytewise maps and single-character
+glob matcher), and the substring operators `${NAME:offset[:length]}` (see
+`BashLean.Semantics.Substring` for the bound parsing and character slicing),
+and indirect expansions `${!NAME}` whose value names the variable to expand
+(see `resolveIndirect`), the prefix name lists `${!prefix*}` and `${!prefix@}`
+(see `expandNames`), the scalar indices `${!name[@]}` and `${!name[*]}` (see
+`expandIndices`), and the transforms `${NAME@U}`, `${NAME@L}`, `${NAME@u}`,
+`${NAME@Q}`, `${NAME@E}`, `${NAME@K}`, `${NAME@k}` and `${NAME@P}` (state-free
+fragment) on plain named variables (see `expandTransform`), and pure
+arithmetic expansions `$(( ... ))` and `$[...]` (see `expandArith`). Every
+other construct — command or process substitution, mutating arithmetic, globs,
+tilde, the assigning defaults `${NAME=word}` / `${NAME:=word}` and the
+aborting `${NAME?word}` / `${NAME:?word}` (both change state or exit, so no
+pure expansion exists), the other transforms (`@A`, `@a`), positional and
+special parameters, subscripts — is rejected with `none` rather than
+approximated. This is the boundary at which the redirection and pipeline layer
+below takes over: a redirect operand is only acted on when its expansion is
+statically determined.
 -/
 
 namespace BashLean.Semantics
@@ -607,23 +599,23 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 /-- Expand a transform `${NAME@…}`. Only plain named variables are
 statically determined, with an unset variable treated as empty.
-`@U`, `@L` and `@u` reuse `applyCase` (every character, or only the
-first, no pattern) and accept values whose characters `transformCaseOk`
-admits: ASCII and Latin-1 pairs, plus the multibyte characters the
-bytewise maps leave unchanged. `@Q`, `@K` and `@k` re-quote the
-value's bytes (for a scalar, Bash 5.2 prints `@K` and `@k` exactly
-as `@Q`) with `quoteBytesUtf8`, which prints well-formed multibyte
-characters unchanged; `@E` decodes ANSI-C escapes in the value (see
-`decodeEscapes`), which is bytewise; `@P` decodes the state-free
-fragment of the prompt-string escapes (see `decodePrompt`),
-rejecting escapes that read shell state or run a substitution.
+`@U`, `@L` and `@u` reuse `applyCase` and accept values whose
+characters `transformCaseOk` admits: ASCII and Latin-1 pairs whose
+case stays within Latin-1, rejecting every other multibyte
+character. `@Q`, `@K` and `@k` re-quote the value's bytes with
+`quoteBytesUtf8` (Bash 5.2 prints `@K` and `@k` as `@Q` for a
+scalar), printing printable characters unchanged and
+octal-escaping non-printable ones; `@E` decodes ANSI-C escapes
+(see `decodeEscapes`); `@P` decodes the state-free fragment of
+the prompt-string escapes (see `decodePrompt`). These transforms
+model the UTF-8 locale; `Env` records no locale, so values Bash
+prints differently under `LC_ALL=C` (e.g. `é` with `@Q`) are
+outside the model.
 The remaining transforms (`@A`, `@a`) read variable attributes, as
 do values outside the accepted fragments. An unset variable expands
-to empty for every transform, matching Bash, where only a set-but-empty
-value quotes as `''` under `@Q`, `@K` and `@k`. `@A` and `@a` report
+to empty for every transform, matching Bash. `@A` and `@a` report
 whether a variable is exported, and `Env` records no attributes, so a
-set variable rejects: an environment variable is exported in Bash and
-would report `declare -x` / `x`, which this model cannot show. -/
+set variable rejects. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
   match varName? p with
