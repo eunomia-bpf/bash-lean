@@ -239,6 +239,26 @@ def parsedButUnsupported (src : String) : Bool :=
 
 #guard statusOf "for (( i = 0; i < 3; i++ )); do false; done" == some 1
 #guard statusOf "for (( i = 0; i < 0; i++ )); do false; done" == some 0
+-- An arithmetic error in any `for (( … ))` header field reports
+-- status `1`, keeps the environment reached at the failure, and
+-- lets the next command run: an init or test failure skips the
+-- body and step, a step failure keeps the completed body and
+-- step assignments and skips the next test.
+#guard (runSrc "B=9; C=9; for (( B=2, 1/0; 1; C=3 )); do C=4; done").map
+  (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C")) ==
+  some (1, some "2", some "9")
+#guard (runSrc "B=9; C=9; for (( B=1; B=2, 2**-1; C=3 )); do C=4; done").map
+  (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C")) ==
+  some (1, some "2", some "9")
+#guard (runSrc "B=9; C=9; for (( B=1; 1; B=2, 1/0 )); do C=4; done").map
+  (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C")) ==
+  some (1, some "2", some "4")
+#guard (runSrc "B=9; C=9; for (( B=2, 1/0; 1; C=3 )); do C=4; done; B=5").map
+  (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C")) ==
+  some (0, some "5", some "9")
+#guard statusOf "B=9; C=9; for (( B=2, 1/0; 1; C=3 )); do C=4; done; exit" == some 1
+#guard statusOf "B=9; C=9; for (( B=1; B=2, 2**-1; C=3 )); do C=4; done; exit" == some 1
+#guard statusOf "B=9; C=9; for (( B=1; 1; B=2, 1/0 )); do C=4; done; exit" == some 1
 #guard statusOf "while false; do false; done" == some 0
 #guard statusOf "until true; do false; done" == some 0
 #guard statusOf "while true; do false; break; done" == none

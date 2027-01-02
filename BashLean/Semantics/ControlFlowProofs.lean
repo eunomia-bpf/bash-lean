@@ -613,4 +613,48 @@ theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : S
     evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
   simp only [evalArithCommand, hs, he]
 
+/-! ## Arithmetic `for` header errors -/
+
+/-- An arithmetic error in the init field ends the loop with
+status `1` and the environment reached at the failure; the body,
+test and step never run. -/
+theorem evalArithFor_init_err {fuel : Nat} {w : World} {env env' : Env}
+    {prev : UInt8} {init test step : Option Word} {body : CommandList}
+    {word : Word} {src : String}
+    (hinit : init = some word) (hs : staticString? env word = some src)
+    (he : evalArithText env src = .err env') :
+    evalArithFor (fuel + 1) (w, env) prev init test step body =
+      some (.normal 1, (w, env')) := by
+  simp [evalArithFor, hinit, evalArithField, hs, he]
+
+/-- An arithmetic error in the test field ends the loop with
+status `1` and the environment reached at the failure; the body
+and step never run. -/
+theorem evalArithForRoundLast_test_err {fuel : Nat} {w : World} {env env' : Env}
+    {prev : UInt8} {last : UInt8} {test step : Option Word} {body : CommandList}
+    {word : Word} {src : String}
+    (htest : test = some word) (hs : staticString? env word = some src)
+    (he : evalArithText env src = .err env') :
+    evalArithForRoundLast (fuel + 1) (w, env) prev test step body last =
+      some (.normal 1, (w, env')) := by
+  simp [evalArithForRoundLast, htest, arithFieldNonzero, hs, he]
+
+/-- An arithmetic error in the step field ends the loop with
+status `1`, keeping the environment reached by the body and by
+the step itself; the next test never runs. -/
+theorem evalArithForRoundLast_step_err {fuel : Nat} {w : World} {env envBody envStep : Env}
+    {prev : UInt8} {last : UInt8} {test step : Option Word} {body : CommandList}
+    {word : Word} {src : String} {flow : ExitFlow} {st : UInt8}
+    (htest : arithFieldNonzero env test = some (true, 0, env))
+    (hbody : evalList fuel (w, env) prev body = some (flow, (w, envBody)))
+    (hflow : flow = .normal st)
+    (hstep : step = some word) (hs : staticString? envBody word = some src)
+    (he : evalArithText envBody src = .err envStep) :
+    evalArithForRoundLast (fuel + 1) (w, env) prev test step body last =
+      some (.normal 1, (w, envStep)) := by
+  subst hflow
+  simp only [evalArithForRoundLast, htest, hbody, hstep, evalArithField, hs, he,
+    flowIsExit, flowStatus]
+  simp
+
 end BashLean.Semantics

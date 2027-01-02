@@ -980,6 +980,30 @@ class WordExpansionArith(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual((proc.stdout, proc.returncode), ("", 1))
 
+    def test_arith_for_header_errors_match_lean_guards(self):
+        # An arithmetic error in any `for (( … ))` header field
+        # reports status 1, keeps the environment reached at the
+        # failure, and lets the next command run: an init or test
+        # failure skips the body and step, a step failure keeps the
+        # completed body and step assignments and skips the next
+        # test.  Each row is (script, status, B afterwards,
+        # C afterwards).  The Lean side is the `runSrc` guard suite
+        # in tests/ControlFlow.lean.
+        for script, status, b, c in [
+                ("B=9; C=9; for (( B=2, 1/0; 1; C=3 )); do C=4; done",
+                 1, "2", "9"),
+                ("B=9; C=9; for (( B=1; B=2, 2**-1; C=3 )); do C=4; done",
+                 1, "2", "9"),
+                ("B=9; C=9; for (( B=1; 1; B=2, 1/0 )); do C=4; done",
+                 1, "2", "4")]:
+            with self.subTest(script=script):
+                proc = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c",
+                     script + "; rc=$?; "
+                     "printf '%s %s %s' \"$rc\" \"${B-unset}\" \"${C-unset}\""],
+                    capture_output=True, text=True)
+                self.assertEqual(proc.stdout, f"{status} {b} {c}")
+
     def test_mutating_forms_change_the_environment(self):
         for src in ("x=3", "x+=1", "x++", "++x", "x--"):
             with self.subTest(src=src):
