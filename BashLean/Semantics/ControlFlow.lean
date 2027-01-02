@@ -45,7 +45,9 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, and the other builtins
+  `false`, `:` and `exit` are modelled directly, `let` evaluates its
+  arguments as arithmetic expressions and `return` reports `2` outside a
+  function (this layer defines no functions), and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
@@ -130,6 +132,46 @@ def exitStatus (prev : UInt8) (args : List String) : Option UInt8 :=
     | none => some 2
   | _ :: _ => none
 
+/-- Is this `let` argument an error before evaluating? Only the
+empty string is: a bare decimal number is a valid arithmetic
+expression (`let "1"` succeeds, `let "0"` reports `1`), so it is
+evaluated like any other argument. -/
+def letArgIsError (s : String) : Bool :=
+  s.isEmpty
+
+/-- Run `let`'s arguments, stopping at the first error. The status
+is the last argument's when all succeed, `1` on an error or when
+there are no arguments, and the environment reached at the error
+(including mutations completed before it) is kept. -/
+def evalLetArgs (env : Env) (args : List String) : UInt8 × Env :=
+  match args with
+  | [] => (1, env)
+  | a :: rest =>
+    if letArgIsError a then (1, env)
+    else
+      match evalArithText env a with
+      | .err env' => (1, env')
+      | .ok v env' =>
+        match rest with
+        | [] => ((if v == 0 then 1 else 0), env')
+        | _ =>
+          match evalLetArgs env' rest with
+          | (st, env'') => (st, env'')
+
+/-- Put each prefix-assignment name back to its value in `before`
+(removing it when it was absent), in reverse order so an earlier
+assignment to the same name wins over a later one, as in Bash
+when the prefix assignment's value is restored. -/
+def restorePrefix (before after : Env)
+    (assignments : List (Located (Assignment Word))) : Env :=
+  assignments.reverse.foldl (fun env a =>
+    match String.fromUTF8? a.value.name with
+    | none => env
+    | some name =>
+      match Env.lookup before name with
+      | some v => Env.set env name v
+      | none => Env.delete env name) after
+
 /-- Run an external command through the OS model: PATH lookup, then
 `execve` in the loaded world. A lookup failure reports `127` and a
 load failure reports `126`, with the world unchanged, matching
@@ -196,6 +238,22 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             match exitStatus prev args with
             | some st => some (.exit st, (restoreShellWorld w wSetup, env))
             | none => none
+          | "let" =>
+            -- `let` runs in the prefix-assignment environment and
+            -- its mutations persist, but the prefix names go back
+            -- to their pre-assignment values, as in Bash.
+            let (st, envAfter) := evalLetArgs envRun args
+            let envFinal := restorePrefix env envAfter assignments
+            some (.normal st, (restoreShellWorld w wSetup, envFinal))
+          | "return" =>
+            -- No function definition is modelled, so there is no
+            -- enclosing function to return from. Bash 5.2 still
+            -- validates the arguments first: too many arguments
+            -- report `1`, and a single argument that is not a plain
+            -- integer (or no argument) reports `2`; the shell
+            -- continues in every case.
+            some (.normal (if args.length > 1 then 1 else 2),
+              (restoreShellWorld w wSetup, env))
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with

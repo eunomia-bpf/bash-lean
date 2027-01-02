@@ -22,6 +22,12 @@ def Env.set : Env → String → String → Env
   | (k, v') :: rest, n, v =>
     if k = n then (k, v) :: rest else (k, v') :: Env.set rest n v
 
+/-- Remove every binding of a variable, preserving the order of the
+rest. -/
+def Env.delete : Env → String → Env
+  | [], _ => []
+  | (k, v) :: rest, n => if k = n then Env.delete rest n else (k, v) :: Env.delete rest n
+
 theorem Env.lookup_set_same (env : Env) (name val : String) :
     Env.lookup (Env.set env name val) name = some val := by
   induction env with

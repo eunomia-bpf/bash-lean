@@ -37,6 +37,18 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "X=0; while [[ $X -eq 0 ]]; do X=1; done" == some 0
 #guard evalStatus "(( 1 + 1 ))" == some 0
 #guard evalStatus "(( 0 ))" == some 1
+#guard evalStatus "let \"x=1+2\"" == some 0
+#guard evalStatus "let \"x=0\"" == some 1
+#guard evalStatus "let \"1\"" == some 0
+#guard evalStatus "let \"0\"" == some 1
+#guard evalStatus "let" == some 1
+#guard evalStatus "let \"bad syntax\"" == some 1
+#guard evalStatus "let \"x=1\" \"x=x+1\"" == some 0
+#guard evalStatus "let \"x=1\" \"x=0\"" == some 1
+#guard evalStatus "return" == some 2
+#guard evalStatus "return 3" == some 2
+#guard evalStatus "return 1 2" == some 1
+#guard evalStatus "return abc" == some 2
 -- `&` and multi-stage pipelines fail closed: parsed, but `none`.
 #guard evalStatus "true &" == none
 #guard evalStatus "true | true" == none

@@ -185,7 +185,8 @@ theorem casePatternMatches_lits (bs : List UInt8) :
 and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
-    (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit")
+    (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
+      name ≠ "let" ∧ name ≠ "return")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
@@ -196,9 +197,9 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, hm]
+  simp [h1, h2, h3, h4, h5, h6, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -206,17 +207,59 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     {name : String} (hb : name ∈ unmodelledBuiltins) :
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
-  have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" := by
-    refine ⟨?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+  have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
+      name ≠ "let" ∧ name ≠ "return" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
-  obtain ⟨h1, h2, h3, h4⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
-  simp [h1, h2, h3, h4, hb]
+  simp [h1, h2, h3, h4, h5, h6, hb]
+
+/-! ## `let` and `return` builtins -/
+
+/-- A `let` with no arguments reports `1` and keeps the environment. -/
+theorem evalLetArgs_nil (env : Env) :
+    evalLetArgs env [] = (1, env) := rfl
+
+/-- An empty `let` argument is an error before evaluation: it
+reports `1` and keeps the environment, without touching the
+remaining arguments. -/
+theorem evalLetArgs_errorArg {env : Env} {a : String} {rest : List String}
+    (h : letArgIsError a = true) :
+    evalLetArgs env (a :: rest) = (1, env) := by
+  simp [evalLetArgs, h]
+
+/-- A single successful `let` argument reports `0` when nonzero and
+`1` when zero, keeping the environment it reached. -/
+theorem evalLetArgs_single_ok {env : Env} {a : String} {v : Int} {env' : Env}
+    (he : letArgIsError a = false) (hv : evalArithText env a = .ok v env') :
+    evalLetArgs env [a] = ((if v == 0 then 1 else 0), env') := by
+  simp [evalLetArgs, he, hv]
+
+/-- A single failing `let` argument reports `1` and keeps the
+environment reached at the failure. -/
+theorem evalLetArgs_single_err {env : Env} {a : String} {env' : Env}
+    (he : letArgIsError a = false) (hv : evalArithText env a = .err env') :
+    evalLetArgs env [a] = (1, env') := by
+  simp [evalLetArgs, he, hv]
+
+/-- `return` with no argument outside a function reports `2` with
+the world and environment unchanged. -/
+theorem evalSimple_return {fuel : Nat} {w : World} {env : Env} {prev : UInt8} :
+    evalSimple (fuel + 1) (w, env) prev
+        ⟨.word ⟨⟨0, 0⟩, [.literal "return".toUTF8]⟩, []⟩ =
+      some (.normal 2, (w, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
 
 /-! ## Case arm selection and status -/
 
