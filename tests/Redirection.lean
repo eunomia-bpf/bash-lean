@@ -471,18 +471,49 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -1 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "2") (some (bound " -4 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -9223372036854775808 "))) == none
--- Non-decimal or dynamic bounds reject the word.
-#guard staticWord? [("X", "hello")] (substrWord (bound "0x2") none) == none
+-- Integer constants: hex, base#digits and leading-zero octal, as in
+-- arithmetic expansion.
+#guard staticWord? [("X", "hello")] (substrWord (bound "0x1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "0x2") none)
+    == some "llo".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "0X1f") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "0x") none)
+    == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " -0x1 ") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "2#101") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "16#ff") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "36#z") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "37#1") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "64#_") none) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "010") none) == some []
-#guard staticWord? [("X", "hello")] (substrWord (bound "08") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "011") none) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "01") none) == some "ello".toUTF8.toList
 #guard staticWord? [("X", "hello")] (substrWord (bound " -010 ") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " - 1 ") none) == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " + 1 ") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "0x2")))
+    == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2#10")))
+    == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "0x2")))
+    == some "he".toUTF8.toList
+-- A digit too large for its base, a base outside 2..64, a base# with
+-- no digits, or an operator or name bound rejects the word.
+#guard staticWord? [("X", "hello")] (substrWord (bound "08") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "0xG") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1#1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "65#1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "2#102") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "2#") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "-") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1+1") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "x") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1.5") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2x"))) == none
-#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "0x2"))) == none
 #guard staticWord? [("X", "hello")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
     == some "hello".toUTF8.toList
 #guard staticWord? [("X", "hello"), ("Y", "2")] (substrWord [.parameter (.bare (.variable "Y".toUTF8 none))] none)
@@ -496,13 +527,25 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord [.singleQuoted "1".toUTF8] none) == none
 #guard staticWord? [("X", "hello")] (substrWord [.escaped 49] none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some [.singleQuoted "1".toUTF8])) == none
+-- An empty offset reads as `0` before a length; `${X:}` is a bad
+-- substitution in Bash.
 #guard staticWord? [("X", "hello")] (substrWord [] none) == none
 #guard staticWord? [("X", "hello")] (substrWord [] (some (bound "2"))) == some "he".toUTF8.toList
--- A bound that does not fit in 64 bits overflows in Bash.
+-- Bounds wrap into signed 64 bits, as in arithmetic expansion:
+-- `9223372036854775808` is `-2^63`, `18446744073709551615` is `-1`,
+-- `18446744073709551617` is `1`.
 #guard staticWord? [("X", "hello")] (substrWord (bound "0") (some (bound "9223372036854775807")))
     == some "hello".toUTF8.toList
-#guard ["9223372036854775808", "18446744073709551617", "01000000000000000000000"].all fun n =>
-  staticWord? [("X", "hello")] (substrWord (bound n) none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "9223372036854775808") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "18446744073709551615") none)
+    == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "18446744073709551617") none)
+    == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "01000000000000000000000") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "-9223372036854775809") none) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "18446744073709551617")))
+    == some "e".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "9223372036854775808"))) == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced true (.variable "X".toUTF8 none)
     (.substring (bound "1") none))]⟩ == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1)

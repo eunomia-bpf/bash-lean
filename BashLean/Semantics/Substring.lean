@@ -1,13 +1,16 @@
 import BashLean.Parser.Parser
+import BashLean.Semantics.ArithParser
 
 /-!
 # Substring bounds
 
 The pure character arithmetic behind `${NAME:offset[:length]}`: reading a
-statically determined bound as an integer and cutting a string by
-character position. These helpers depend on nothing but `String`, `Int`
-and `List`; `BashLean.Semantics.StaticWord` wires them into word
-expansion.
+statically determined bound as an integer constant and cutting a string by
+character position. A bound is read with the same integer-constant grammar
+as arithmetic expansion (`ArithParser.parseNumber`: hex, `base#digits`,
+leading-zero octal, decimal), wrapped into signed 64 bits. These helpers
+depend only on `String`, `Int`, `List` and that grammar;
+`BashLean.Semantics.StaticWord` wires them into word expansion.
 -/
 
 namespace BashLean.Semantics
@@ -27,33 +30,41 @@ def boundPartsOk : List WordPart → Bool
   | _ :: _ => false
 termination_by ps => sizeOf ps
 
-/-- Are these bounds free of quoting, with an offset present? Bash accepts
-an empty offset only before a length. -/
+/-- Are these bounds free of quoting? An empty offset reads as `0` in
+Bash only before a length: `${X::2}` is valid but `${X:}` is a bad
+substitution. -/
 def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :=
   boundPartsOk offset && match length with
     | none => !offset.isEmpty
     | some ps => boundPartsOk ps
 
-/-- Whether a bound's expanded bytes are a statically determined integer:
-after trimming surrounding spaces, an optional sign followed by digits.
-A leading zero with more digits reads as octal, as in Bash arithmetic,
-and an 8 or 9 there is an error. Empty or all-space bounds are zero,
-matching Bash's arithmetic reading of a blank offset. Hex, arithmetic
-operators, names, quotes and backslashes are dynamic. So is a magnitude
-of `2 ^ 63` or more, which overflows in Bash. -/
+/-- Trim spaces from both ends of a string, by character list. -/
+def trimSpaces (s : String) : String :=
+  String.ofList ((s.toList.dropWhile (· == ' ')).reverse.dropWhile (· == ' ') |>.reverse)
+
+/-- Whether a bound's expanded bytes are a statically determined integer
+constant: after trimming surrounding spaces, an optional sign, then
+spaces again, then an integer constant read by `parseNumber` — decimal,
+leading-zero octal, `0x`/`0X` hex, or `base#digits` — and wrapped into
+signed 64 bits, as in arithmetic expansion. Empty or all-space bounds
+are zero, matching Bash's arithmetic reading of a blank offset. A
+digit too large for its base, a base outside `2..64`, a `base#` with
+no digits, or any other shape (operators, names, quotes, backslashes)
+is dynamic. -/
 def intBound? (bs : List UInt8) : Option Int :=
-  let trimmed := (bs.dropWhile (· == 32)).reverse.dropWhile (· == 32) |>.reverse
-  match trimmed with
-  | [] => some 0
-  | b :: rest =>
-    let (neg, digits) := if b == 43 || b == 45 then (b == 45, rest) else (false, b :: rest)
-    if !digits.isEmpty && (digits.head? == some 48 && digits.length > 1 →
-        digits.all (fun d => 48 ≤ d && d ≤ 55)) &&
-        digits.all (fun d => 48 ≤ d && d ≤ 57) then
-      let base := if digits.head? == some 48 && digits.length > 1 then 8 else 10
-      let mag := digits.foldl (fun acc d => acc * base + (d.toNat - 48 : Nat)) 0
-      if mag < 2 ^ 63 then some (if neg then -((mag : Int)) else (mag : Int)) else none
-    else none
+  match String.fromUTF8? bs.toByteArray with
+  | none => none
+  | some src =>
+    let trimmed := trimSpaces src
+    if trimmed.isEmpty then some 0
+    else
+      let (neg, rest) :=
+        if trimmed.startsWith "-" then (true, String.ofList (trimmed.toList.drop 1))
+        else if trimmed.startsWith "+" then (false, String.ofList (trimmed.toList.drop 1))
+        else (false, trimmed)
+      let digits := trimSpaces rest
+      if digits.isEmpty then none
+      else (parseNumber digits).map fun v => if neg then wrap64 (-v) else v
 
 /-- Take `n` characters from the front of a string, by character list. -/
 def takeChars (n : Nat) (s : String) : String := String.ofList (s.toList.take n)
@@ -116,5 +127,45 @@ theorem substringOf_past_end (s : String) {off : Int} (h : (s.length : Int) ≤ 
       rw [String.length_toList]; omega
     exact drop_nil_of_length_le s.toList hle
   simp [substringChars, hd]
+
+/-- An empty bound is `0`, matching Bash's blank offset. -/
+theorem intBound?_empty : intBound? [] = some 0 := by
+  simp only [intBound?]
+  rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
+  simp [trimSpaces]
+
+/-- An unsigned bound is the `parseNumber` constant, unwrapped only by
+the grammar itself: `intBound?` delegates to the arithmetic-constant
+reader, so hex, `base#digits`, octal and wrapping all agree with
+`$((...))` literals. -/
+theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
+    (hdec : String.fromUTF8? bs.toByteArray = some src)
+    (ht : trimSpaces src = digits) (htrim : trimSpaces digits = digits)
+    (hne : digits ≠ "")
+    (hsign : !digits.startsWith "-" && !digits.startsWith "+") :
+    intBound? bs = parseNumber digits := by
+  simp only [intBound?, hdec, ht]
+  have h1 : digits.startsWith "-" = false := by
+    have h := hsign
+    simp only [Bool.and_eq_true] at h
+    cases hb : digits.startsWith "-" <;> simp_all
+  have h2 : digits.startsWith "+" = false := by
+    have h := hsign
+    simp only [Bool.and_eq_true] at h
+    cases hb : digits.startsWith "+" <;> simp_all
+  rw [h1, h2]
+  simp [htrim, hne]
+
+/-- `${X:}` is a bad substitution in Bash, so an empty offset without
+a length is rejected by `boundsOk`. -/
+theorem boundsOk_empty_offset_none : boundsOk [] none = false := by
+  simp [boundsOk]
+
+/-- An empty offset before a length reads as `0`, so `boundsOk`
+depends only on the length. -/
+theorem boundsOk_empty_offset_some (ps : List WordPart) :
+    boundsOk [] (some ps) = boundPartsOk ps := by
+  unfold boundsOk
+  simp [boundPartsOk]
 
 end BashLean.Semantics
