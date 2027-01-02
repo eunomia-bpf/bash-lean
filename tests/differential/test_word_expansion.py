@@ -577,13 +577,15 @@ if __name__ == "__main__":
 # does not record, so only the unset cases (which expand to empty) are
 # in this table. @E decodes ANSI-C escapes in the value (named, \cX,
 # octal, hex, \u/\U); unknown or digit-less escapes stay literal and
-# a NUL truncates the value. Case conversion accepts ASCII and Latin-1
-# pairs (é, É) plus multibyte characters the bytewise maps leave
-# unchanged (€); Greek letters and characters whose case changes
-# shape (ÿ) reject, so they are not in this table. @Q, @K and @k
-# print well-formed multibyte characters unchanged inside single
-# quotes, and take the $'…' form for control bytes and C1 controls
-# (U+0080), where only the control's second byte escapes as octal.
+# a NUL truncates the value. Case conversion accepts only ASCII and
+# Latin-1 pairs (é, É): every other multibyte character rejects,
+# including € (a three-byte character whose case has other lengths)
+# and µ (whose uppercase is three-byte), so they are not in this
+# table. @Q, @K and @k print assigned characters unchanged inside
+# single quotes, and take the $'…' form for control bytes, C1
+# controls, unassigned code points and noncharacters, escaping
+# every byte of such a character as three-digit octal. A `'` or
+# `\` in a $'…' result escapes as `\'` or `\\`.
 TRANSFORM_CASES = [
     ("hello World", "U", "HELLO WORLD"),
     ("MiXeD 123 !", "L", "mixed 123 !"),
@@ -600,9 +602,19 @@ TRANSFORM_CASES = [
     ("héllo", "U", "HÉLLO"),
     ("héllo", "L", "héllo"),
     ("héllo", "u", "Héllo"),
-    ("€", "U", "€"),
-    ("€", "L", "€"),
-    ("€", "u", "€"),
+    ("a'\tb", "Q", "$'a\\'\\tb'"),
+    ("a\\b\tc", "Q", "$'a\\\\b\\tc'"),
+    ("a'\tb", "K", "$'a\\'\\tb'"),
+    ("a'\tb", "k", "$'a\\'\\tb'"),
+    ("\u0085", "Q", "$'\\302\\205'"),
+    ("\u0085", "K", "$'\\302\\205'"),
+    ("\u0085", "k", "$'\\302\\205'"),
+    ("\u2028", "Q", "$'\\342\\200\\250'"),
+    ("\uffff", "Q", "$'\\357\\277\\277'"),
+    ("\u0378", "Q", "$'\\315\\270'"),
+    ("\u4e2d", "Q", "'\u4e2d'"),
+    ("\U0001f600", "Q", "'\U0001f600'"),
+    ("€", "Q", "'€'"),
     ("abc", "Q", "'abc'"),
     ("", "Q", "''"),
     ("a b", "Q", "'a b'"),
@@ -612,6 +624,8 @@ TRANSFORM_CASES = [
     ("α", "Q", "'α'"),
     ("a\t\u00e9b", "Q", "$'a\\téb'"),
     ("\u0080", "Q", "$'\\302\\200'"),
+    ("\u0080", "K", "$'\\302\\200'"),
+    ("\u0080", "k", "$'\\302\\200'"),
     ("a\u00a0b", "Q", "'a\u00a0b'"),
     ("a\\b", "Q", "'a\\b'"),
     (None, "Q", ""),
