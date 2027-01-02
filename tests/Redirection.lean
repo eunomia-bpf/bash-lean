@@ -1,4 +1,5 @@
 import BashLean.Semantics.Redirection
+import BashLean.Semantics.StaticWordLength
 import BashLean.Semantics.StageWire
 import BashLean.Semantics.PipelineWire
 import BashLean.Semantics.ForkStage
@@ -1999,5 +2000,68 @@ def wordsOf (ps : List WordPart) : Option (List String) :=
   some ["1".toUTF8.toList, "2".toUTF8.toList]
 #guard staticWords? [] ⟨⟨0, 0⟩, [.literal "plain".toUTF8]⟩ ==
   some ["plain".toUTF8.toList]
+
+-- Brace expansion runs before parameter expansion: a bare `$NAME`
+-- directly before a brace group reads the name into the group, so
+-- the word is not statically determined and fails closed. Values
+-- probed against GNU Bash 5.3.0: `a$V{1..1}` is `a` (from `a$V1`),
+-- `$V{a..a}x` is empty (from `$Vax`), `$V{a,b}` is empty (from
+-- `$Va` `$Vb`), and `{$N,2}{3,$N}` is `23` `2` (from `$N3`).
+def bareW (n : String) : WordPart := .parameter (.bare (.variable n.toUTF8 none))
+def bracedW (n : String) : WordPart :=
+  .parameter (.braced false (.variable n.toUTF8 none) .value)
+#guard staticWords? [("V", "hello")] ⟨⟨0, 0⟩,
+    [litW "a", bareW "V", seqW "1" "1" none]⟩ == none
+#guard staticWords? [("V", "hello")] ⟨⟨0, 0⟩,
+    [bareW "V", seqW "a" "a" none, litW "x"]⟩ == none
+#guard staticWords? [("V", "hello")] ⟨⟨0, 0⟩,
+    [bareW "V", altW [[litW "a"], [litW "b"]]]⟩ == none
+#guard staticWords? [] ⟨⟨0, 0⟩,
+    [altW [[bareW "N"], [litW "2"]], altW [[litW "3"], [bareW "N"]]]⟩ == none
+#guard staticWords? [] ⟨⟨0, 0⟩,
+    [altW [[bareW "N"], [litW "2"]]]⟩ == some
+      ["".toUTF8.toList, "2".toUTF8.toList]
+#guard staticWords? [("V", "hello")] ⟨⟨0, 0⟩,
+    [bracedW "V", seqW "1" "1" none]⟩ == some ["hello1".toUTF8.toList]
+#guard staticWords? [("V", "hello")] ⟨⟨0, 0⟩,
+    [litW "a", bracedW "V", altW [[litW "b"], [litW "c"]]]⟩ ==
+      some ["ahellob".toUTF8.toList, "ahelloc".toUTF8.toList]
+#guard staticWords? [("V", "hello")] ⟨⟨0, 0⟩,
+    [litW "a", bareW "V", altW [[litW "b"], [litW "c"]]]⟩ == none
+#guard staticWord? [("V", "hello")] ⟨⟨0, 0⟩,
+    [litW "a", bareW "V", seqW "1" "1" none]⟩ == none
+#guard staticWord? [("V", "hello")] ⟨⟨0, 0⟩,
+    [bracedW "V", seqW "1" "1" none]⟩ == some "hello1".toUTF8.toList
+
+-- Letter sequences crossing the punctuation between the letter
+-- ranges are re-expanded by Bash after the brace, so they fail
+-- closed; walks within one case and steps that skip the punctuation
+-- stay accepted. Probes against GNU Bash 5.3.0.
+#guard staticWords? [] ⟨⟨0, 0⟩, [seqW "Z" "a" none]⟩ == none
+#guard staticWords? [] ⟨⟨0, 0⟩, [seqW "a" "Z" none]⟩ == none
+#guard staticWords? [] ⟨⟨0, 0⟩, [litW "a", seqW "Z" "a" none, litW "b"]⟩ == none
+#guard staticWords? [] ⟨⟨0, 0⟩, [seqW "Z" "a" (some "7")]⟩ == some ["Z".toUTF8.toList, "a".toUTF8.toList]
+#guard staticWords? [] ⟨⟨0, 0⟩, [seqW "Z" "a" (some "6")]⟩ == none
+#guard staticWords? [] ⟨⟨0, 0⟩, [seqW "a" "z" none]⟩ ==
+  some (["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+        "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"].map
+    fun s => s.toUTF8.toList)
+#guard staticWords? [] ⟨⟨0, 0⟩, [seqW "Z" "z" none]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [seqW "Z" "a" none]⟩ == none
+
+-- Parsed forms of the same words, through `parseScript`.
+def parsedStaticWords (src : String) (env : Env) : Option (List (List UInt8)) :=
+  match firstCommand src with
+  | some (.simple parts) =>
+      match (parts.toList.find? fun p => match p with | .word _ => true | _ => false) with
+      | some (.word w) => staticWords? env w
+      | _ => none
+  | _ => none
+#guard parsedStaticWords "a$V{1..1}" [("V", "hello")] == none
+#guard parsedStaticWords "${V}{1..1}" [("V", "hello")] == some ["hello1".toUTF8.toList]
+#guard parsedStaticWords "$V{a,b}" [("V", "hello")] == none
+#guard parsedStaticWords "{Z..a}" [] == none
+#guard parsedStaticWords "{a..c}" [] ==
+  some ["a".toUTF8.toList, "b".toUTF8.toList, "c".toUTF8.toList]
 
 end RedirectionTests

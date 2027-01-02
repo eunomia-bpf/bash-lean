@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.StaticWordLength
 import BashLean.Semantics.Heredoc
 import BashLean.OS.Refinement
 

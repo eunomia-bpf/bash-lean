@@ -95,6 +95,41 @@ theorem expandPartsWordsAux_eq_singleton {env : Env} {ps : List WordPart}
               List.flatMap_cons, List.flatMap_nil, List.map_cons, List.map_nil,
               List.cons_append, List.nil_append, ite_false] <;> rfl
 
+-- A brace-free part list never triggers the bare-parameter-before-
+-- brace guard: there is no brace part for a name to run into.
+theorem listBareBeforeBrace_of_brace_free {moreAfter : Bool} {ps : List WordPart}
+    (h : ∀ p ∈ ps, isBracePart p = false) :
+    listBareBeforeBrace moreAfter ps = false := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    have hp : isBracePart p = false := h p (by simp)
+    have hps : ∀ q ∈ ps, isBracePart q = false := fun q hq => h q (by simp [hq])
+    have hrest : ps.any isBracePartB = false := by
+      rw [List.any_eq_false]
+      intro q hq ht
+      have hqbrace : isBracePartB q = false := by
+        cases q with
+        | alternatives a b rs => have hh := hps _ hq; simp [isBracePart] at hh
+        | sequence a b c => have hh := hps _ hq; simp [isBracePart] at hh
+        | _ => rfl
+      rw [hqbrace] at ht
+      simp at ht
+    unfold listBareBeforeBrace
+    rw [hrest]
+    simp only [Bool.and_false, Bool.false_or]
+    cases p with
+    | alternatives a b rs =>
+      simp [isBracePart] at hp
+    | sequence =>
+      simp [isBracePart] at hp
+    | _ => exact ih hps
+
+theorem bareBeforeBrace_of_brace_free {ps : List WordPart}
+    (h : ∀ p ∈ ps, isBracePart p = false) :
+    bareBeforeBrace ps = false :=
+  listBareBeforeBrace_of_brace_free h
+
 /-- A brace-free part list expands through the word-list layer to a
 single word exactly when the single-word expander expands it. -/
 theorem expandPartsWords_eq_singleton {env : Env} {ps : List WordPart}
@@ -102,8 +137,10 @@ theorem expandPartsWords_eq_singleton {env : Env} {ps : List WordPart}
     expandPartsWords (fun p => expandPart env p) (fun ps => expandParts env ps) ps =
       match expandParts env ps with
       | some bs => some [bs]
-      | none => none :=
-  expandPartsWordsAux_eq_singleton (Nat.le_refl _) h
+      | none => none := by
+  unfold expandPartsWords
+  simp only [bareBeforeBrace_of_brace_free h, Bool.false_eq_true, if_false]
+  exact expandPartsWordsAux_eq_singleton (Nat.le_refl _) h
 
 /-- A successful single-word expansion rules out a brace part:
 `expandPart` rejects brace parts, which the word-list layer owns. -/
@@ -194,8 +231,13 @@ zero or several words. -/
 theorem expandPartsWords_eq_of_expandParts {env : Env} {ps : List WordPart}
     {bs : List UInt8} (h : expandParts env ps = some bs) :
     expandPartsWords (fun p => expandPart env p) (fun ps => expandParts env ps) ps =
-      some [bs] :=
-  expandPartsWordsAux_eq_of_expandParts (Nat.le_refl _) h
+      some [bs] := by
+  have hb : bareBeforeBrace ps = false :=
+    bareBeforeBrace_of_brace_free
+      (isBracePart_false_of_expandParts_some ⟨bs, h⟩)
+  unfold expandPartsWords
+  simp only [hb, Bool.false_eq_true, if_false]
+  exact expandPartsWordsAux_eq_of_expandParts (Nat.le_refl _) h
 
 
 /-- Bridge theorems for `staticWord?` that need the
@@ -233,6 +275,16 @@ theorem staticWord?_useDefault_unset (env : Env) (operand : List WordPart)
   simp only [expandParts, expandPart, expandBraced,
     expandDefaulting_useDefault_unset h]
   cases expandParts env operand <;> simp
+
+/-- A `${!ZZ*}` word joins the matching names with the UTF-8 bytes of the
+first character of `IFS`. -/
+theorem staticWord?_names_multibyte_sep :
+    staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")]
+        ⟨⟨0, 0⟩, [.parameter (.names "ZZ".toUTF8 .star)]⟩ =
+      some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
+  rw [staticWord?_of_expandParts (fun _ h => by
+    simp only [List.mem_singleton] at h; subst h; simp [isBracePart])]
+  simp only [expandParts, expandPart, expandNames_star_multibyte_sep, List.append_nil]
 
 /-- Top level: a set, nonempty variable selects the `${V:+word}` alternate. -/
 theorem staticWord?_useAlternate_set (env : Env) (operand : List WordPart)

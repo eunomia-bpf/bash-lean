@@ -80,6 +80,8 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
+    bareBeforeBrace, listBareBeforeBrace, partBareBeforeBrace,
+    anyListBareBeforeBrace, endsBareParam, bareParamBeforeBrace, isBracePartB,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList]
 
@@ -91,6 +93,8 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
+    bareBeforeBrace, listBareBeforeBrace, partBareBeforeBrace,
+    anyListBareBeforeBrace, endsBareParam, bareParamBeforeBrace, isBracePartB,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList]
 
@@ -170,6 +174,8 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
+    bareBeforeBrace, listBareBeforeBrace, partBareBeforeBrace,
+    anyListBareBeforeBrace, endsBareParam, bareParamBeforeBrace, isBracePartB,
     runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
@@ -429,6 +435,8 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     splitAssignmentPrefix, expandPrefix, staticString?, staticWord?, staticWords?,
     expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords, expandParts, expandPart, expandArgs, h,
+    bareBeforeBrace, listBareBeforeBrace, partBareBeforeBrace,
+    anyListBareBeforeBrace, endsBareParam, bareParamBeforeBrace, isBracePartB,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap]
 

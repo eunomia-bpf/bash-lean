@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.StaticWordLength
 import BashLean.Semantics.Arithmetic
 import BashLean.OS.Env
 import BashLean.Syntax.Ast

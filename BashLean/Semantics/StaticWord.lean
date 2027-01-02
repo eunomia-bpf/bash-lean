@@ -784,20 +784,6 @@ def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
   | some [bs] => some bs
   | _ => none
 
-/-- The same expansion decoded as a UTF-8 string, or `none` when the word
-is dynamic or its expansion is not valid UTF-8. -/
-def staticString? (env : Env) (w : Word) : Option String :=
-  (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
-
-/-- The character count of a statically determined word, or `none` when the
-word is dynamic or its expansion is not valid UTF-8. Characters, not
-bytes: the count is `String.length` of the decoded expansion, so
-`staticLength?` is the word-level form of the `${#NAME}` length, which
-is defined only on a named variable. -/
-def staticLength? (env : Env) (w : Word) : Option Nat :=
-  (staticString? env w).map String.length
-
 /-- Whether any part of the word is quoted. An unquoted word whose
 expansion is empty yields no field; a quoted word always yields
 exactly one field, possibly empty, as in Bash. -/

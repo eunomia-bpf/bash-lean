@@ -175,12 +175,34 @@ def expandLetterSequence (start stop : ByteArray) (step : Option ByteArray) :
             | some st => seqWalk braceWordBound ai bi st (ai ≤ bi) (fun n => [n.toNat.toUInt8])
   | _, _ => none
 
-/-- Expand a `.sequence` part: an integer sequence when both
-endpoints are signed decimals, a letter sequence when both are
-single ASCII letters, and `none` otherwise. -/
+/-- A letter sequence whose walk emits a byte that is not a letter:
+`{Z..a}` walks through `[`, `\`, `]`, `^`, `_` and `` ` ``, and
+Bash re-expands those words after the brace, so a backtick can start
+a command substitution and a backslash can vanish. Such sequences
+fail closed. Walks that stay within one letter case, and steps that
+skip over the punctuation, emit only letters and stay accepted. -/
+def letterSeqOkB (start stop : ByteArray) (step : Option ByteArray) : Bool :=
+  match start.toList, stop.toList with
+  | [a], [b] =>
+      if isAsciiLetter a && isAsciiLetter b then
+        let lo := min a.toNat b.toNat
+        let hi := max a.toNat b.toNat
+        let stepLen := match step with
+          | none => 1
+          | some s => match stepValue? s.toList with
+              | some v => v.natAbs
+              | none => 0
+        stepLen = 0 ||
+          ((List.range' lo (hi - lo + 1)).filter
+            (fun n => (n - lo) % stepLen = 0)).all
+            (fun n => isAsciiLetter n.toUInt8)
+      else true
+  | _, _ => true
+
 def expandSequence (start stop : ByteArray) (step : Option ByteArray) :
     Option (List (List UInt8)) :=
-  if (signedDecimal? start.toList).isSome && (signedDecimal? stop.toList).isSome then
+  if !(letterSeqOkB start stop step) then none
+  else if (signedDecimal? start.toList).isSome && (signedDecimal? stop.toList).isSome then
     expandIntSequence start stop step
   else if start.toList.length = 1 && stop.toList.length = 1 &&
       isAsciiLetter (start.toList.headD 0) && isAsciiLetter (stop.toList.headD 0) then
@@ -200,6 +222,59 @@ def braceAlternatives (words : List WordPart → Option (List (List UInt8)))
     match words ps, acc with
     | some ws, some rest => some (ws ++ rest)
     | _, _ => none) (some [])
+
+/-- A bare parameter whose name is followed directly by a brace group:
+Bash scans the whole word for braces before any parameter expansion,
+so the name runs into the group and `$V{1..1}` reads the variable
+`V1`, not `V`. `${V}{1..1}` is safe, because the brace has an end. -/
+def bareParamBeforeBrace : WordPart → Bool
+  | .parameter (.bare (.variable _ _)) => true
+  | _ => false
+
+/-- Whether a part is a brace-expansion part. -/
+def isBracePartB : WordPart → Bool
+  | .alternatives _ _ _ | .sequence _ _ _ => true
+  | _ => false
+
+/-- A part list ends with a bare parameter. -/
+def endsBareParam : List WordPart → Bool
+  | [] => false
+  | [p] => bareParamBeforeBrace p
+  | _ :: ps => endsBareParam ps
+
+-- A word containing an unquoted bare parameter directly before a
+-- brace group, or at the end of an alternative with more text after
+-- the group, is not statically determined: brace expansion runs
+-- first, so the text the group yields joins the name (`$V{1..1}`
+-- reads `V1`). Such a word fails closed instead of returning the
+-- parameter-then-braces expansion. `moreAfter` records whether text
+-- follows the list being checked (inside an enclosing alternative).
+-- Only unquoted alternatives arms are descended into; braces do not
+-- expand inside quotes.
+mutual
+/-- Check a part list for a bare parameter before a brace group. -/
+def listBareBeforeBrace (moreAfter : Bool) : List WordPart → Bool
+  | [] => false
+  | p :: rest =>
+      (bareParamBeforeBrace p && rest.any isBracePartB) ||
+      (match p with
+       | .alternatives _ _ _ => partBareBeforeBrace (moreAfter || !rest.isEmpty) p
+       | _ => false) ||
+      listBareBeforeBrace moreAfter rest
+
+def partBareBeforeBrace (moreAfter : Bool) : WordPart → Bool
+  | .alternatives a b rs =>
+      ((endsBareParam a || endsBareParam b || rs.any endsBareParam) && moreAfter) ||
+        listBareBeforeBrace moreAfter a || listBareBeforeBrace moreAfter b ||
+        anyListBareBeforeBrace moreAfter rs
+  | _ => false
+
+def anyListBareBeforeBrace (moreAfter : Bool) : List (List WordPart) → Bool
+  | [] => false
+  | arm :: rest => listBareBeforeBrace moreAfter arm || anyListBareBeforeBrace moreAfter rest
+end
+
+def bareBeforeBrace (ps : List WordPart) : Bool := listBareBeforeBrace false ps
 
 /-- Expand one word part to its list of byte strings. Alternatives
 and sequences expand through their dedicated generators; every other
@@ -257,6 +332,7 @@ words fails the whole expansion. -/
 def expandPartsWords (single : WordPart → Option (List UInt8))
     (parts : List WordPart → Option (List UInt8)) (ps : List WordPart) :
     Option (List (List UInt8)) :=
-  expandPartsWordsAux single parts (listMeasure ps + 1) ps
+  if bareBeforeBrace ps then none
+  else expandPartsWordsAux single parts (listMeasure ps + 1) ps
 
 end BashLean.Semantics
