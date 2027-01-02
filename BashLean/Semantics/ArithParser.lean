@@ -351,55 +351,140 @@ def eatOp (st : PState) (op : String) : Option PState :=
   | _ => none
 
 
-/-- The value of an expression that is a literal under a chain of
-unary `+`, `-`, `!` and `~` (`-1`, `-+1`, `~0`), or `none` when
-the sign chain reaches anything else. `!` and `~` are handled
-exactly: `!n` is `1` for `n = 0` and `0` otherwise, `~n` is
-`-n - 1`. -/
-def literalVal? : Arith → Option Int
-  | .lit n => some n
-  | .neg e => literalVal? e |>.map (· * -1)
-  | .pos e => literalVal? e
-  | .not e => literalVal? e |>.map fun n => if n = 0 then 1 else 0
-  | .bitNot e => literalVal? e |>.map fun n => -n - 1
-  | _ => none
+/-- Parse-time fold of an arithmetic expression, as Bash evaluates
+a `**` exponent when deciding whether it is negative: every name
+is `0` (its text is never read and assignments do not persist —
+`2 ** (B = 2, B - 1)` is rejected as `0 - 1`), division by zero
+yields its dividend (so `2 ** (-1 / 0)` is rejected while
+`2 ** (1 / 0 - 1)` is not), remainder by zero yields `0`, and
+`&&`, `||` and `?:` fold only the side they select. A `**` whose
+own exponent folds to a negative value folds to `0` (its error
+is reported by `foldNegExp`). -/
+def foldArith : Arith → Int
+  | .lit n => wrap64 n
+  | .var _ => 0
+  | .neg e => wrap64 (-foldArith e)
+  | .pos e => foldArith e
+  | .not e => if foldArith e = 0 then 1 else 0
+  | .bitNot e => bitNot (foldArith e)
+  | .add l r => wrap64 (foldArith l + foldArith r)
+  | .sub l r => wrap64 (foldArith l - foldArith r)
+  | .mul l r => wrap64 (foldArith l * foldArith r)
+  | .div l r => if foldArith r = 0 then foldArith l else wrap64 (tdiv (foldArith l) (foldArith r))
+  | .mod l r => if foldArith r = 0 then 0 else wrap64 (tmod (foldArith l) (foldArith r))
+  | .pow l r => if foldArith r < 0 then 0 else powNat (foldArith l) (foldArith r).toNat
+  | .shl l r => shl (foldArith l) (foldArith r)
+  | .shr l r => shr (foldArith l) (foldArith r)
+  | .lt l r => if foldArith l < foldArith r then 1 else 0
+  | .le l r => if foldArith l ≤ foldArith r then 1 else 0
+  | .gt l r => if foldArith l > foldArith r then 1 else 0
+  | .ge l r => if foldArith l ≥ foldArith r then 1 else 0
+  | .eq l r => if foldArith l = foldArith r then 1 else 0
+  | .ne l r => if foldArith l ≠ foldArith r then 1 else 0
+  | .bitAnd l r => bitAnd (foldArith l) (foldArith r)
+  | .bitXor l r => bitXor (foldArith l) (foldArith r)
+  | .bitOr l r => bitOr (foldArith l) (foldArith r)
+  | .land l r => if foldArith l = 0 then 0 else (if foldArith r ≠ 0 then 1 else 0)
+  | .lor l r => if foldArith l ≠ 0 then 1 else (if foldArith r ≠ 0 then 1 else 0)
+  | .preInc _ => 1
+  | .preDec _ => -1
+  | .postInc _ => 0
+  | .postDec _ => 0
+  | .subscript _ _ => 0
+  | .preIncSub _ _ => 1
+  | .preDecSub _ _ => -1
+  | .postIncSub _ _ => 0
+  | .postDecSub _ _ => 0
+  | .assign _ e => wrap64 (foldArith e)
+  | .addAssign _ e => wrap64 (0 + foldArith e)
+  | .subAssign _ e => wrap64 (0 - foldArith e)
+  | .mulAssign _ e => wrap64 (0 * foldArith e)
+  | .divAssign _ e => if foldArith e = 0 then 0 else wrap64 (tdiv 0 (foldArith e))
+  | .modAssign _ e => if foldArith e = 0 then 0 else wrap64 (tmod 0 (foldArith e))
+  | .shlAssign _ e => shl 0 (foldArith e)
+  | .shrAssign _ e => shr 0 (foldArith e)
+  | .bitAndAssign _ e => bitAnd 0 (foldArith e)
+  | .bitXorAssign _ e => bitXor 0 (foldArith e)
+  | .bitOrAssign _ e => bitOr 0 (foldArith e)
+  | .assignSub _ _ e => wrap64 (foldArith e)
+  | .addAssignSub _ _ e => wrap64 (0 + foldArith e)
+  | .subAssignSub _ _ e => wrap64 (0 - foldArith e)
+  | .mulAssignSub _ _ e => wrap64 (0 * foldArith e)
+  | .divAssignSub _ _ e => if foldArith e = 0 then 0 else wrap64 (tdiv 0 (foldArith e))
+  | .modAssignSub _ _ e => if foldArith e = 0 then 0 else wrap64 (tmod 0 (foldArith e))
+  | .shlAssignSub _ _ e => shl 0 (foldArith e)
+  | .shrAssignSub _ _ e => shr 0 (foldArith e)
+  | .bitAndAssignSub _ _ e => bitAnd 0 (foldArith e)
+  | .bitXorAssignSub _ _ e => bitXor 0 (foldArith e)
+  | .bitOrAssignSub _ _ e => bitOr 0 (foldArith e)
+  | .ternary cond thenE elseE => if foldArith cond ≠ 0 then foldArith thenE else foldArith elseE
+  | .comma _ r => foldArith r
 
-/-- `some true` when the expression is statically negative, `some
-false` when it is statically non-negative, `none` when its sign is
-not known without evaluating (`2 ** -X`, `2 ** (-1 ** 2)`). A
-power is negative only for a negative literal base to an odd
-literal exponent; otherwise the sign chain is decided by
-`literalVal?` (`-0` is not negative, `~0` is). -/
-def staticallyNeg? : Arith → Option Bool
+/-- `true` when any `**` in `e` has an exponent whose parse-time
+fold is negative. Each `**` folds its exponent independently:
+a nested exponent is checked on its own, and the fold of an
+enclosing exponent does not feed into it. -/
+def foldNegExp (e : Arith) : Bool :=
+  match e with
   | .pow l r =>
-      match literalVal? l, literalVal? r with
-      | some a, some b => some (a < 0 && b % 2 ≠ 0)
-      | _, _ => none
-  | e => (literalVal? e).map fun n => n < 0
-
-/-- `true` when the expression contains a `**` whose exponent is
-statically negative (`2 ** -1`, `2 ** -+1`, `2 ** - 1`, even
-inside a branch `&&`, `||` or `?:` never evaluates). Bash reports
-these at parse time, before any short-circuiting. A named exponent
-is not flagged: its value is only known when evaluated. -/
-def staticallyNegExp : Arith → Bool
-  | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
-  | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
+      foldNegExp l || foldNegExp r || (foldArith r < 0)
+  | .neg e | .pos e | .not e | .bitNot e => foldNegExp e
   | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
   | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
   | .bitAnd l r | .bitXor l r | .bitOr l r | .land l r | .lor l r
-  | .comma l r => staticallyNegExp l || staticallyNegExp r
-  | .ternary c t e => staticallyNegExp c || staticallyNegExp t || staticallyNegExp e
+  | .comma l r => foldNegExp l || foldNegExp r
+  | .ternary c t e => foldNegExp c || foldNegExp t || foldNegExp e
   | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
   | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
-  | .bitXorAssign _ e | .bitOrAssign _ e => staticallyNegExp e
+  | .bitXorAssign _ e | .bitOrAssign _ e => foldNegExp e
   | .assignSub _ idx e | .addAssignSub _ idx e | .subAssignSub _ idx e
   | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
   | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
   | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
-    staticallyNegExp idx || staticallyNegExp e
+    foldNegExp idx || foldNegExp e
   | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
-  | .postIncSub _ idx | .postDecSub _ idx => staticallyNegExp idx
+  | .postIncSub _ idx | .postDecSub _ idx => foldNegExp idx
   | _ => false
+
+/-- `true` when the expression contains a `**` whose exponent is
+negative under the parse-time fold, even inside a branch `&&`,
+`||` or `?:` never evaluates. Bash reports these at parse time,
+before any short-circuiting. The fold treats every name as `0`,
+division by zero as its dividend and remainder by zero as `0`,
+so `2 ** (1 - 2)`, `2 ** (B - 1)` and `2 ** (-1 / 0)` are
+rejected while `2 ** (B - 0)`, `2 ** (X)`, `2 ** (1 / 0)` and
+`2 ** (1 / 0 - 1)` are not. -/
+def staticallyNegExp (e : Arith) : Bool := foldNegExp e
+
+theorem foldArith_lit (n : Int) : foldArith (.lit n) = wrap64 n := rfl
+
+theorem foldArith_var (name : String) : foldArith (.var name) = 0 := rfl
+
+theorem foldArith_neg {e : Arith} {v : Int} (h : foldArith e = v) :
+    foldArith (.neg e) = wrap64 (-v) := by simp only [foldArith, h]
+
+theorem foldArith_add {l r : Arith} {a b : Int}
+    (hl : foldArith l = a) (hr : foldArith r = b) :
+    foldArith (.add l r) = wrap64 (a + b) := by simp only [foldArith, hl, hr]
+
+theorem foldArith_div_zero {l r : Arith} {a : Int}
+    (hl : foldArith l = a) (hr : foldArith r = 0) :
+    foldArith (.div l r) = a := by simp only [foldArith, hl, hr]; split <;> simp_all
+
+theorem foldArith_mod_zero {l r : Arith} {a : Int}
+    (hl : foldArith l = a) (hr : foldArith r = 0) :
+    foldArith (.mod l r) = 0 := by simp only [foldArith, hl, hr]; split <;> simp_all
+
+theorem foldArith_subscript (name : String) (idx : Arith) :
+    foldArith (.subscript name idx) = 0 := rfl
+
+theorem staticallyNegExp_pow_neg_exp {l r : Arith} (h : foldArith r < 0) :
+    staticallyNegExp (.pow l r) = true := by
+  simp [staticallyNegExp, foldNegExp, h]
+
+theorem staticallyNegExp_pow_nonneg {l r : Arith} (h : 0 ≤ foldArith r) :
+    staticallyNegExp (.pow l r) = (staticallyNegExp l || staticallyNegExp r) := by
+  have h1 : ¬(foldArith r < 0) := by omega
+  simp [staticallyNegExp, foldNegExp, h1]
 
 end BashLean.Semantics

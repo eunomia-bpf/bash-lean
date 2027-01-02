@@ -269,6 +269,146 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
 
 -- Direct number and parse checks.
+-- Parenthesized exponents fold at parse time with names as `0`.
+#guard value "0 && 2 ** (1 - 2)" = none
+#guard value "0 && 2 ** (1 - 1)" = some 0
+#guard value "0 && 2 ** (5 - 6)" = none
+#guard value "0 && 2 ** (B - 1)" = none
+#guard value "0 && 2 ** (B - 0)" = some 0
+#guard value "0 && 2 ** (B + -1)" = none
+#guard value "0 && 2 ** (B * -1)" = some 0
+#guard value "0 && 2 ** (B ^ -1)" = none
+#guard value "0 && 2 ** (B | -1)" = none
+#guard value "0 && 2 ** (B & -1)" = some 0
+#guard value "0 && 2 ** (1 << -1)" = none
+#guard value "0 && 2 ** (1 << 63)" = none
+#guard value "0 && 2 ** (1 << 64)" = some 0
+#guard value "0 && 2 ** (~B)" = none
+#guard value "0 && 2 ** (-B)" = some 0
+#guard value "0 && 2 ** (!B)" = some 0
+#guard value "0 && 2 ** (1 / 0)" = some 0
+#guard value "0 && 2 ** (1 / 0 - 1)" = some 0
+#guard value "0 && 2 ** (-1 / 0)" = none
+#guard value "0 && 2 ** (-2 / 0)" = none
+#guard value "0 && 2 ** (2 / 0)" = some 0
+#guard value "0 && 2 ** (0 / 0)" = some 0
+#guard value "0 && 2 ** (5 / 0 - 4)" = some 0
+#guard value "0 && 2 ** (5 / 0 - 5)" = some 0
+#guard value "0 && 2 ** (5 / 0 - 6)" = none
+#guard value "0 && 2 ** (5 / 0 * -1)" = none
+#guard value "0 && 2 ** (-5 / 0 + 4)" = none
+#guard value "0 && 2 ** (-5 / 0 + 5)" = some 0
+#guard value "0 && 2 ** (-5 / 0 + 6)" = some 0
+#guard value "0 && 2 ** (2 / 0 - 1)" = some 0
+#guard value "0 && 2 ** (2 / 0 - 2)" = some 0
+#guard value "0 && 2 ** (2 / 0 - 3)" = none
+#guard value "0 && 2 ** (1 % 0)" = some 0
+#guard value "0 && 2 ** (-1 % 0)" = some 0
+#guard value "0 && 2 ** (1 % 0 - 1)" = none
+#guard value "0 && 2 ** (2 % 0 - 1)" = none
+#guard value "0 && 2 ** (5 % 0 * -1)" = some 0
+#guard value "0 && 2 ** (1 / 0 * -1)" = none
+#guard value "0 && 2 ** (1 / 0 * 1)" = some 0
+#guard value "0 && 2 ** (1 / 0 + -1)" = some 0
+#guard value "0 && 2 ** (1 / 0 + 1)" = some 0
+#guard value "0 && 2 ** (1 / 0 - 0)" = some 0
+#guard value "0 && 2 ** (1 / 0 / -1)" = none
+#guard value "0 && 2 ** (1 / 0 / 1)" = some 0
+#guard value "0 && 2 ** (1 / 0 % -1)" = some 0
+#guard value "0 && 2 ** (1 / 0 % 1)" = some 0
+#guard value "0 && 2 ** (1 / 0 << -1)" = none
+#guard value "0 && 2 ** (1 / 0 >> -1)" = some 0
+#guard value "0 && 2 ** (1 / 0 < 1)" = some 0
+#guard value "0 && 2 ** (1 / 0 == 1)" = some 0
+#guard value "0 && 2 ** (1 / 0 & -1)" = some 0
+#guard value "0 && 2 ** (1 / 0 ^ -1)" = none
+#guard value "0 && 2 ** (1 / 0 | -1)" = none
+#guard value "0 && 2 ** (1 / 0 ** -1)" = none
+#guard value "0 && 2 ** (1 / 0 ** 1)" = some 0
+#guard value "0 && 2 ** (1 / 0 , -1)" = none
+#guard value "0 && 2 ** (1 / 0 , 1)" = some 0
+#guard value "0 && 2 ** (~(1 / 0))" = none
+#guard value "0 && 2 ** (-(1 / 0))" = none
+#guard value "0 && 2 ** (!(1 / 0))" = some 0
+#guard value "0 && 2 ** ((1 / 0) && 1)" = some 0
+#guard value "0 && 2 ** ((1 / 0) || 1)" = some 0
+#guard value "0 && 2 ** ((1 / 0) ? 1 : 2)" = some 0
+#guard value "0 && 2 ** ((1 / 0) ? -1 : 2)" = none
+#guard value "0 && 2 ** (1 ? (1 / 0) : 2)" = some 0
+#guard value "0 && 2 ** (0 ? 1 : (1 / 0))" = some 0
+#guard value "0 && 2 ** (1 && (1 / 0))" = some 0
+#guard value "0 && 2 ** (1 || (1 / 0))" = some 0
+#guard value "0 && 2 ** ((1 / 0) - 1 - 1)" = none
+#guard value "0 && 2 ** ((1 / 0) - -1)" = some 0
+#guard value "0 && 2 ** (2 ** (1 - 2))" = none
+#guard value "0 && 2 ** ((1 - 2) * -1)" = some 0
+#guard value "0 && 2 ** ((1 - 2) + 3)" = some 0
+#guard value "0 && 2 ** (1, -1)" = none
+#guard value "0 && 2 ** (1 ? -1 : 2)" = none
+#guard value "0 && 2 ** (0 ? -1 : 2)" = some 0
+#guard value "0 && 2 ** (X)" = some 0
+#guard value "0 && 2 ** (X - 0)" = some 0
+#guard value "0 && 2 ** (X - 1)" = none
+#guard value "0 && 2 ** (X - (1 + 0))" = none
+#guard value "0 && 2 ** (X - Y)" = some 0
+#guard value "0 && 2 ** (1 - X)" = some 0
+#guard value "0 && 2 ** (--B)" = none
+#guard value "0 && 2 ** (B--)" = some 0
+#guard value "0 && 2 ** (B = -1)" = none
+#guard value "0 && 2 ** (B = 2, B - 2)" = none
+#guard value "0 && 2 ** (B = 2, B - 1)" = none
+#guard value "0 && 2 ** (B = 2, B - 3)" = none
+#guard value "0 && 2 ** (B = 2, B + 1)" = some 0
+#guard value "0 && 2 ** (B = 2, 2 ** (B - 1))" = none
+#guard value "0 && 2 ** (B = 2, 2 ** (B - 0))" = some 0
+#guard value "0 && 2 ** (B[0] = -1)" = none
+#guard value "0 && 2 ** (B[1] = -1)" = none
+#guard value "0 && 2 ** (B[0] - 1)" = none
+#guard value "0 && 2 ** (B[1-2])" = some 0
+#guard value "0 && 2 ** (B = 5, B)" = some 0
+#guard value "0 && 2 ** (B -= 1)" = none
+#guard value "0 && 2 ** (B += -1)" = none
+#guard value "0 && 2 ** (B ^= -1)" = none
+#guard value "0 && 2 ** (B &= -1)" = some 0
+#guard value "0 && 2 ** ((1 - 2) ? 5 : 6)" = some 0
+#guard value "0 && 2 ** (1 ? (1 - 2) : 6)" = none
+#guard value "0 && 2 ** ((B = 2, B) - 1)" = none
+#guard value "0 && 2 ** (B = 2)" = some 0
+#guard value "0 && 2 ** (B = 2, B - 2)" = none
+#guard value "0 && 2 ** (18446744073709551615)" = none
+#guard value "0 && 2 ** (9223372036854775807 + 1)" = none
+#guard value "0 && 2 ** (010 - 9)" = none
+#guard value "0 && 2 ** (2 ** 70)" = some 0
+#guard value "1 && 2 ** (B - 1)" = none
+#guard value "2 ** (B - 1)" = none
+#guard value "1 && 2 ** (B - 20)" = none
+#guard value "2 ** (B - 20)" = none
+#guard value "0 && 2 ** (B - 1) - 1" = none
+#guard value "0 && 2 ** (B = 2, B) - 1" = some 0
+#guard parseArith "0 && 2 ** (1 - 2)" = none
+#guard parseArith "0 && 2 ** (B - 1)" = none
+#guard parseArith "0 && 2 ** (B - 0)" =
+  some (.land (.lit 0) (.pow (.lit 2) (.sub (.var "B") (.lit 0))))
+#guard parseArith "0 && 2 ** (B = 2, B - 2)" = none
+#guard parseArith "0 && 2 ** (B = 2, B - 1)" = none
+#guard parseArith "0 && 2 ** (B = 2, B + 1)" =
+  some (.land (.lit 0) (.pow (.lit 2) (.comma (.assign "B" (.lit 2)) (.add (.var "B") (.lit 1)))))
+#guard parseArith "0 && 2 ** (B[0] = -1)" = none
+#guard parseArith "0 && 2 ** (1 / 0)" =
+  some (.land (.lit 0) (.pow (.lit 2) (.div (.lit 1) (.lit 0))))
+#guard parseArith "0 && 2 ** (1 / 0 - 1)" =
+  some (.land (.lit 0) (.pow (.lit 2) (.sub (.div (.lit 1) (.lit 0)) (.lit 1))))
+#guard parseArith "0 && 2 ** (-1 / 0)" = none
+#guard parseArith "0 && 2 ** (-2 / 0)" = none
+#guard parseArith "0 && 2 ** (2 / 0)" =
+  some (.land (.lit 0) (.pow (.lit 2) (.div (.lit 2) (.lit 0))))
+#guard parseArith "0 && 2 ** (1 % 0 - 1)" = none
+#guard parseArith "0 && 2 ** (X - (1 + 0))" = none
+#guard parseArith "0 && 2 ** (X - Y)" =
+  some (.land (.lit 0) (.pow (.lit 2) (.sub (.var "X") (.var "Y"))))
+#guard parseArith "0 && 2 ** (--B)" = none
+#guard parseArith "0 && 2 ** (B--)" =
+  some (.land (.lit 0) (.pow (.lit 2) (.postDec "B")))
 #guard parseNumber "0x10" = some 16
 #guard parseNumber "08" = none
 #guard parseNumber "16#ff" = some 255
