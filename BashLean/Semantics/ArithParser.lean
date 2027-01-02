@@ -475,19 +475,6 @@ is not constant (`2 ** -X`) or its evaluation would error. -/
 def staticallyNeg? (e : Arith) : Option Bool :=
   (constVal? e).map fun n => n < 0
 
-/-- Top-level statically-negative exponent: a `2 ** <constant>` whose
-exponent folds negative, not nested in a branch, comma or
-assignment. Such a form errors before evaluation, so `parseArith`
-rejects it; forms nested deeper are gated during evaluation,
-which preserves the environment reached before the error. -/
-def topNegExp : Arith → Bool
-  | .pow _ r => staticallyNeg? r = some true
-  | .neg e | .pos e | .not e | .bitNot e => topNegExp e
-  | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
-  | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
-  | .bitAnd l r | .bitXor l r | .bitOr l r => topNegExp l || topNegExp r
-  | _ => false
-
 def staticallyNegExp : Arith → Bool
   | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
   | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e

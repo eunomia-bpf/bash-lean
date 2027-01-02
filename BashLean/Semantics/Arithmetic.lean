@@ -636,6 +636,55 @@ theorem evalArith_pow_neg_exp {fuel : Nat} {env env2 env3 : Env} {l r : Arith} {
   simp [evalArith, hl, hr]
   simp [powOpt, hb]
 
+/-- A negative exponent in a skipped `&&` operand errors with the
+environment as it stands: the operand's effects never run. -/
+theorem evalArith_land_zero_neg_exp {fuel : Nat} {env env2 : Env} {l r : Arith}
+    (hl : evalArith fuel env l = .ok 0 env2) (hr : staticallyNegExp r = true) :
+    evalArith (fuel + 1) env (.land l r) = .err env2 := by
+  simp [evalArith, hl, gateNegExp, hr]
+
+/-- A negative exponent in the untaken ternary branch errors with
+the environment as it stands: the branch's effects never run. -/
+theorem evalArith_ternary_neg_exp_untaken {fuel : Nat} {env env2 : Env}
+    {cond thenE elseE : Arith} {c : Int}
+    (hc : evalArith fuel env cond = .ok c env2) (h0 : c ≠ 0)
+    (hr : staticallyNegExp elseE = true) :
+    evalArith (fuel + 1) env (.ternary cond thenE elseE) = .err env2 := by
+  simp [evalArith, hc, h0, gateNegExp, hr]
+
+/-- A negative exponent in the taken ternary branch errors after the
+condition has run, forwarding the environment the condition reached. -/
+theorem evalArith_ternary_neg_exp_taken {fuel : Nat} {env env2 env3 : Env}
+    {cond thenE elseE : Arith} {c : Int}
+    (hc : evalArith fuel env cond = .ok c env2) (h0 : c = 0)
+    (hgt : staticallyNegExp thenE = false)
+    (ht : evalArith fuel env2 elseE = .err env3) :
+    evalArith (fuel + 1) env (.ternary cond thenE elseE) = .err env3 := by
+  simp [evalArith, hc, h0, gateNegExp, hgt, ht]
+
+/-- A constant negative exponent in a power whose base assigns
+errors after the base runs: the assignment survives. -/
+theorem evalArith_pow_neg_exp_base_assign {fuel : Nat} {env : Env}
+    {name : String} {v : Int} (hv : v = wrap64 v) :
+    evalArith (fuel + 2) env (.pow (.assign name (.lit v)) (.neg (.lit 1))) =
+      .err (Env.set env name (toString v)) := by
+  have h1 : evalArith fuel env (.lit v) = .ok (wrap64 v) env :=
+    evalArith_lit fuel env v
+  have h2 : evalArith (fuel + 1) env (.assign name (.lit v)) =
+      .ok (wrap64 (wrap64 v)) (Env.set env name (toString (wrap64 (wrap64 v)))) :=
+    evalArith_assign h1
+  rw [show wrap64 (wrap64 v) = wrap64 v from wrap64_idem v, ← hv] at h2
+  have h3 : evalArith fuel (Env.set env name (toString (wrap64 v))) (.lit 1) =
+      .ok (wrap64 1) (Env.set env name (toString (wrap64 v))) :=
+    evalArith_lit fuel _ 1
+  have h4 : evalArith (fuel + 1) (Env.set env name (toString (wrap64 v)))
+      (.neg (.lit 1)) = .ok (wrap64 (-wrap64 1)) (Env.set env name (toString (wrap64 v))) :=
+    evalArith_neg h3
+  rw [← hv] at h3 h4
+  rw [show wrap64 (1 : Int) = (1 : Int) from by simp [wrap64]] at h4
+  rw [show wrap64 (-(1 : Int)) = (-1 : Int) from by simp [wrap64]] at h4
+  exact evalArith_pow_neg_exp (b := -1) (by omega) h2 h4
+
 /-- An error in the left operand of a comma stops the right
 operand and forwards the environment reached by the left. -/
 theorem evalArith_comma_err {fuel : Nat} {env env2 : Env} {l r : Arith}

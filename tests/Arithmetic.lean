@@ -301,7 +301,10 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 
 -- A statically negative exponent is an error even in a branch
 -- `&&`, `||` or `?:` never evaluates; a named exponent is not
--- flagged statically.
+-- flagged statically. Such a power now parses: the error is
+-- reported when the power is evaluated, after the base runs, and
+-- the `gateNegExp` gate reports it in a skipped branch without
+-- running the branch's effects.
 #guard value "0 && 2 ** -1" = none
 #guard value "1 ? 255 : 2 ** -1" = none
 #guard value "1 ? 2 ** -1 : 3" = none
@@ -319,8 +322,25 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("X", "-1")] "0 && 2 ** -X" = some (0, [("X", "-1")])
 #guard inEnv [("Y", "3")] "0 && 2 ** -Y" = some (0, [("Y", "3")])
 #guard parseArith "0 && 2 ** -1" = some (.land (.lit 0) (.pow (.lit 2) (.neg (.lit 1))))
-#guard parseArith "2 ** -1" = none
+#guard parseArith "2 ** -1" = some (.pow (.lit 2) (.neg (.lit 1)))
 #guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
+#guard parseArith "2 ** (1-2)" = some (.pow (.lit 2) (.sub (.lit 1) (.lit 2)))
+#guard parseArith "2 ** (1+1)" = some (.pow (.lit 2) (.add (.lit 1) (.lit 1)))
+-- The base of a power with a negative exponent runs before the
+-- error: its increments and assignments survive, as in Bash.
+#guard evalArithText [("B", "2")] "--B ** -1" = .err [("B", "1")]
+#guard evalArithText [("B", "2")] "(B=5) ** -1 + 1" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) ** -1" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) ** (1-2)" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "(B=5) ** (2 ** -1)" = .err [("B", "5")]
+#guard evalArithText [("B", "2")] "B++, 2 ** -1" = .err [("B", "3")]
+#guard evalArithText [("B", "2")] "2 ** -1, B=5" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "--B ** -1 ** 2" = .ok 1 [("B", "1")]
+#guard evalArithText [("B", "2")] "0 && (B=9) ** -1" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "1 || (B=9) ** -1" = .err [("B", "2")]
+#guard evalArithText [("B", "2")] "1 ? (B=9) ** -1 : 3" = .err [("B", "9")]
+#guard evalArithText [("B", "2")] "0 ? 3 : (B=9) ** -1" = .err [("B", "9")]
+#guard evalArithText [("B", "2")] "0 || (B=9) ** -1" = .err [("B", "9")]
 
 -- A `++`/`--` pair after `)` follows the same rule as after a number:
 -- only the first sign is an operator, and a pair before a name is an
@@ -338,8 +358,9 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "(1)++1" = some (.add (.lit 1) (.pos (.lit 1)))
 #guard parseArith "(1)++B" = none
 
--- A constant exponent that folds to a negative value is an error at
--- parse time, even in a branch never evaluated; a constant exponent
+-- A constant exponent that folds to a negative value errors when
+-- the power is evaluated, even in a branch never evaluated (the
+-- gate reports it without running the branch); a constant exponent
 -- that folds non-negative, or a division by zero, is not flagged
 -- statically (the latter still errors when evaluated).
 #guard value "2 ** (1-2)" = none
@@ -359,7 +380,7 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard value "0 && 2 ** (1/0)" = some 0
 #guard value "1 ? 2 : 2 ** (1-2)" = none
 #guard value "0 && 2 ** ((1-2) ** 2)" = some 0
-#guard parseArith "2 ** (1-2)" = none
+#guard parseArith "2 ** (1-2)" = some (.pow (.lit 2) (.sub (.lit 1) (.lit 2)))
 #guard parseArith "2 ** (1+1)" = some (.pow (.lit 2) (.add (.lit 1) (.lit 1)))
 
 -- Direct number and parse checks.
