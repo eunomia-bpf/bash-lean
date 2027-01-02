@@ -16,8 +16,13 @@ def pipeline (parse : ReadList) (read : ReadParts) : P Pipeline := do
       flags := flags.push (.time format endOpts)
     else break
     spaces
+  -- A bare `!` / `time` prefix is a complete pipeline only at a list
+  -- terminator: end of input, `;` or a newline. Before `&` or `)` the
+  -- prefix still needs a command, so fall through and let `command`
+  -- reject the bare operator, as GNU Bash does for `! &`, `(!)` and
+  -- `(time)`.
   if let x :: xs := flags.toList then
-    if ["", ";", "\n", "&", ")"].contains (← token) then return .prefixOnly ⟨x, xs⟩
+    if ["", ";", "\n"].contains (← token) then return .prefixOnly ⟨x, xs⟩
   let first ← command parse read
   let mut rest := #[]
   for _ in [:(← remaining)] do
