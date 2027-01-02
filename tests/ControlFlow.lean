@@ -287,19 +287,57 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
 -- A builtin that is not modelled rejects: 127 would select a wrong branch.
 #guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard statusOf "X=new echo $X" == some 1
 #guard unmodelledBuiltins.all fun name => statusOf name == none
 
+-- A shell starts with descriptors `0`, `1` and `2` open. The
+-- default world has none of them, so `echo` on it fails with
+-- `1` (a closed descriptor `1`) — the descriptor behaviour,
+-- not Bash's status. `stdoutWorld` opens a file and installs
+-- it on descriptor `1` through the ordinary `dup2` syscall,
+-- the way a shell's initial standard output is installed, so
+-- the `echo` guards below report Bash's status: `0` when the
+-- write succeeds. The unredirected cases use `runStdout` and
+-- the redirected ones keep the default world, where the
+-- redirection itself installs descriptor `1`.
+def stdoutWorld : World :=
+  let (a, _, w1) := OS.run {} (.syscall (.open "stdout" { access := .wronly, creat := true }))
+  match a with
+  | .ok (.okFd f) =>
+      let (b, _, w2) := OS.run w1 (.syscall (.dup2 f 1))
+      match b with
+      | .ok _ => w2
+      | _ => {}
+  | _ => {}
+
+def runStdout (src : String) : Option FlowResult := runSrcIn stdoutWorld src
+
+def stdoutStatusOf (src : String) : Option UInt8 :=
+  (runStdout src).map (fun p => flowStatus p.1)
+
 -- `echo` writes through descriptor `1`, so a redirection captures
--- it; on the default world descriptor `1` is closed, so a bare
--- `echo` reports `1` rather than writing anywhere.
+-- it. With descriptor `1` open, a bare `echo` reports `0`, as
+-- Bash 5.2 does; on the default world the closed descriptor
+-- still reports `1`.
+#guard stdoutStatusOf "echo hi" == some 0
+#guard stdoutStatusOf "echo" == some 0
+#guard stdoutStatusOf "echo -n hi" == some 0
+#guard stdoutStatusOf "echo -e \"a\\tb\"" == some 0
+#guard stdoutStatusOf "echo -- -n" == some 0
+-- `echo` succeeds, so `||` short-circuits and `false` never runs.
+#guard stdoutStatusOf "echo a || false" == some 0
+#guard stdoutStatusOf "echo a && false" == some 1
+#guard stdoutStatusOf "echo a || true" == some 0
+-- `X=new echo $X` runs `echo` in the prefix environment; with
+-- descriptor `1` open it reports `0`.
+#guard stdoutStatusOf "X=new echo $X" == some 0
+-- The default world's closed descriptor `1` is a world
+-- property, not a Bash status, so this one stays in `runSrc`
+-- form and out of the Bash-replayed `statusOf` guards.
+#guard (runSrc "echo").map (fun p => flowStatus p.1) == some 1
 #guard statusOf "echo hi > out" == some 0
-#guard statusOf "echo" == some 1
 #guard statusOf "echo -n hi > out" == some 0
 #guard statusOf "echo -e \"a\\tb\" > out" == some 0
 #guard statusOf "echo -- -n > out" == some 0
-#guard statusOf "echo a || false" == some 1
-#guard statusOf "echo a && false" == some 1
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
@@ -394,9 +432,11 @@ def toolWorld : World :=
 #guard ((runSrcIn toolWorld "X=old; PATH=/bin X=new tool \"$X\"").map
     fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "old")
 
--- A quoted builtin name, and a name from an expansion, reject too.
-#guard statusOf "\"echo\" a" == some 1
-#guard statusOf "C=echo; $C a" == some 1
+-- A quoted builtin name, and a name from an expansion, still
+-- dispatch on the expanded name, so `echo` runs (with
+-- descriptor `1` open it reports `0`).
+#guard stdoutStatusOf "\"echo\" a" == some 0
+#guard stdoutStatusOf "C=echo; $C a" == some 0
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []

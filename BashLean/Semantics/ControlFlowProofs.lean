@@ -277,14 +277,14 @@ theorem evalSimple_prefix_external
     (hExec : runExternal w envRun name [arg] = some (st, wAfter))
     (hne : name ≠ "" ∧ arg ≠ "")
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo")
     (hb : unmodelledBuiltins.contains name = false) :
     evalSimple (fuel + 2) (w, env) prev
         ⟨.assignment a,
           [.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩,
            .word ⟨⟨0, 0⟩, [.literal arg.toUTF8]⟩]⟩ =
       some (.normal st, (restoreShellWorld w wAfter, env)) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     leadingAssignments, List.filterMap, SimplePartF.redirection?,
@@ -293,7 +293,7 @@ theorem evalSimple_prefix_external
     expandPartWords, expandParts, expandPart, expandArgs, ha, hExec, hb,
     fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨hn0, ha0⟩ := hne
-  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, hm, hExec]
+  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, h7, hm, hExec]
 /-! ## Case arm selection and status -/
 
 section
