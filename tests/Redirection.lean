@@ -685,7 +685,8 @@ def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt
 def namesWord (stem : String) (mode : AllElements) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.names stem.toUTF8 mode)]⟩
 
--- Prefix name lists: environment order, each name once, `@` space-joined.
+-- Prefix name lists: bytewise order of UTF-8 bytes, each name once,
+-- `@` space-joined. Order is independent of environment order.
 #guard staticWord? [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")]
     (namesWord "F" .at) == some "FOO FOO_BAR".toUTF8.toList
 #guard staticWord? [("FOO", "1"), ("FOO_BAR", "2"), ("BAR", "3"), ("foo", "4")]
@@ -721,6 +722,16 @@ def namesWord (stem : String) (mode : AllElements) : Word :=
 -- `@` ignores `IFS` and still joins with a space.
 #guard staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] (namesWord "ZZ" .at)
     == some "ZZ_A ZZ_B".toUTF8.toList
+-- Reversed environment order still sorts bytewise: `A` before `B` even
+-- when `B` is bound first, and `FOO_10` before `FOO_2` (`1` < `2`).
+#guard staticWord? [("ZEBRA", "1"), ("ALPHA", "2"), ("MIDDLE", "3"), ("APPLE", "4")]
+    (namesWord "A" .at) == some "ALPHA APPLE".toUTF8.toList
+#guard staticWord? [("FOO_2", "3"), ("FOO_BAR", "2"), ("FOO_10", "4"), ("FOO", "1")]
+    (namesWord "FOO" .at) == some "FOO FOO_10 FOO_2 FOO_BAR".toUTF8.toList
+#guard staticWord? [("FoO", "6"), ("FOO", "1")] (namesWord "F" .at)
+    == some "FOO FoO".toUTF8.toList
+#guard staticWord? [("FOO", "1"), ("FOO_BAR", "2")] (namesWord "F" .at)
+    == some "FOO FOO_BAR".toUTF8.toList
 #guard patExpand "cmd ${!ZZ_*}" [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ==
     some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList)
 -- Empty or non-name stems are bad substitutions.

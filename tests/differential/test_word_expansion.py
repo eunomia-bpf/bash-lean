@@ -505,6 +505,17 @@ NAMES_CASES = [
     ([("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")], "ZZ", "*", "ZZ_AĀZZ_B"),
     ([("IFS", "€"), ("ZZ_A", "1"), ("ZZ_B", "2")], "ZZ", "*", "ZZ_A€ZZ_B"),
     ([("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")], "ZZ", "@", "ZZ_A ZZ_B"),
+    # Bytewise order, independent of binding order: `FOO_10` before
+    # `FOO_2` (`1` < `2`), uppercase before lowercase, prefix first.
+    ([("FOO_2", "3"), ("FOO_BAR", "2"), ("FOO_10", "4"), ("FOO", "1")], "FOO", "@",
+     "FOO FOO_10 FOO_2 FOO_BAR"),
+    ([("ZEBRA", "1"), ("ALPHA", "2"), ("MIDDLE", "3"), ("APPLE", "4")], "A", "@",
+     "ALPHA APPLE"),
+    ([("FoO", "6"), ("FOO", "1")], "F", "@", "FOO FoO"),
+    ([("FOO", "1"), ("FOO_BAR", "2"), ("FOO_2", "3"), ("FOO_10", "4"), ("FoO", "6"),
+      ("foo", "5")], "F", "@", "FOO FOO_10 FOO_2 FOO_BAR FoO"),
+    ([("FOO", "1"), ("FOO_BAR", "2"), ("FOO_2", "3"), ("FOO_10", "4"), ("FoO", "6"),
+      ("foo", "5")], "f", "@", "foo"),
 ]
 
 

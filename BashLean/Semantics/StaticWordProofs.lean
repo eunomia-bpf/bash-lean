@@ -1,5 +1,7 @@
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.ByteList
+import BashLean.Semantics.NameList
+import BashLean.Semantics.NameListProofs
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
@@ -426,14 +428,15 @@ theorem dedupNames_nodup (l : List String) : (dedupNames l).Nodup := by
   exact (dedupNamesAux_nodup (by simp)).1
 
 /-- A returned prefix-list name is an environment name carrying the
-prefix, and every such name is returned. -/
+prefix, and every such name is returned. The sorted list contains the
+same names as the deduplicated prefix matches. -/
 theorem matchingNames_mem {env : Env} {stem n : String} :
     n ∈ matchingNames env stem ↔ n ∈ env.map Prod.fst ∧ hasNamePrefix stem n = true := by
-  simp only [matchingNames, dedupNames_mem, List.mem_filter]
+  rw [matchingNames_perm env stem |>.mem_iff, dedupNames_mem, List.mem_filter]
 
 theorem matchingNames_nodup (env : Env) (stem : String) :
     (matchingNames env stem).Nodup :=
-  dedupNames_nodup _
+  ((matchingNames_perm env stem).nodup_iff).mpr (dedupNames_nodup _)
 
 /-- An unset `IFS` joins `${!prefix*}` with a space. -/
 theorem starSeparator_unset (env : Env) (h : Env.lookup env "IFS" = none) :

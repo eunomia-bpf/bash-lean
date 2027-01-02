@@ -7,6 +7,7 @@ import BashLean.Semantics.Substring
 import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.Brace
+import BashLean.Semantics.NameList
 
 /-!
 # Static word expansion
@@ -122,29 +123,6 @@ def isVarName (s : String) : Bool :=
   match s.toList with
   | [] => false
   | c :: cs => (c.isAlpha || c == '_') && cs.all (fun d => d.isAlpha || d.isDigit || d == '_')
-
-/-- Character-list form of `hasNamePrefix`. -/
-def hasNamePrefixList : List Char → List Char → Bool
-  | [], _ => true
-  | _, [] => false
-  | p :: ps, c :: cs => (p == c) && hasNamePrefixList ps cs
-
-/-- Does `name` begin with `prefix`, on character lists? -/
-def hasNamePrefix (stem name : String) : Bool :=
-  hasNamePrefixList stem.toList name.toList
-
-/-- Deduplicate a name list, keeping the first occurrence. -/
-def dedupNamesAux : List String → List String → List String
-  | [], seen => seen
-  | n :: ns, seen =>
-    if n ∈ seen then dedupNamesAux ns seen
-    else dedupNamesAux ns (n :: seen)
-
-def dedupNames (l : List String) : List String := (dedupNamesAux l []).reverse
-
-/-- The names in `env` beginning with `prefix`, once each, in order. -/
-def matchingNames (env : Env) (stem : String) : List String :=
-  dedupNames ((env.map Prod.fst).filter (hasNamePrefix stem))
 
 /-- The separator joining a `${!prefix*}` result: the UTF-8 bytes of
 the first character of `IFS`, so a multibyte separator is kept whole

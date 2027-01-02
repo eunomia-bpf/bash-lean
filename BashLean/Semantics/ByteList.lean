@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.NameListProofs
 
 /-!
 # Byte-array contents as lists
@@ -103,7 +104,18 @@ theorem expandNames_star_multibyte_sep :
     expandNames [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] "ZZ".toUTF8 .star =
       some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
   have hmn : matchingNames [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] "ZZ" =
-      ["ZZ_A", "ZZ_B"] := rfl
+      ["ZZ_A", "ZZ_B"] := by
+    have hdedup : dedupNames (([("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] : Env).map Prod.fst
+        |>.filter (hasNamePrefix "ZZ")) = ["ZZ_A", "ZZ_B"] := by decide
+    rw [matchingNames, hdedup, List.mergeSort_pair]
+    rw [if_pos (show nameLe "ZZ_A" "ZZ_B" = true by
+      have hZ : "ZZ_A".toUTF8.toList = [90, 90, 95, 65] := by
+        rw [byteArray_toList_eq_data_toList]; decide
+      have hB : "ZZ_B".toUTF8.toList = [90, 90, 95, 66] := by
+        rw [byteArray_toList_eq_data_toList]; decide
+      rw [nameLe, hZ, hB]
+      rw [byteLe_of_head_eq rfl, byteLe_of_head_eq rfl, byteLe_of_head_eq rfl]
+      exact byteLe_of_head_lt (by decide : (65 : Nat) < 66))]
   rw [expandNames, fromUTF8?_toUTF8]; simp [isVarName, hmn]
   rw [show starSeparator [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] = [196, 128] from
     starSeparator_multibyte _ rfl]; rfl
@@ -114,5 +126,26 @@ theorem staticWord?_names_multibyte_sep :
     staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")]
         ⟨⟨0, 0⟩, [.parameter (.names "ZZ".toUTF8 .star)]⟩ =
       some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
-  simp only [staticWord?, expandParts, expandPart, expandNames_star_multibyte_sep, List.append_nil]
+  have hsingle : expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")]
+      (.parameter (.names "ZZ".toUTF8 .star)) =
+      some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
+    simp only [expandPart, expandNames_star_multibyte_sep]
+  rw [staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux]
+  rw [show expandPartWords (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+      (fun ps => expandPartsWordsAux (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+        (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps)
+        (listMeasure [.parameter (.names "ZZ".toUTF8 .star)]) ps)
+      (.parameter (.names "ZZ".toUTF8 .star)) =
+      some ["ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList] from by
+    show expandPartWords _ _ _ = _
+    unfold expandPartWords
+    simp only [hsingle]]
+  have hnil : expandPartsWordsAux (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+      (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps)
+      (listMeasure [WordPartF.parameter (Expansion.names "ZZ".toUTF8 AllElements.star)]) [] =
+      some [[]] := by cases listMeasure [WordPartF.parameter (Expansion.names "ZZ".toUTF8 AllElements.star)] <;> rfl
+  rw [hnil]
+  simp only [List.isEmpty_cons, Bool.false_or, List.flatMap_singleton, List.map_singleton,
+    List.append_nil]
+  rfl
 
