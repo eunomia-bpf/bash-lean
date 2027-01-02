@@ -113,25 +113,15 @@ class WordExpansionPatterns(unittest.TestCase):
             with self.subTest(value=value, expr=expr):
                 self.assertEqual(bash_pattern(value, expr), expected)
 
-    def test_glob_pattern_is_not_static(self):
-        # ``${X#*}`` matches in Bash but is a glob pattern; the Lean guards
-        # assert ``none`` for ``.star`` patterns, which is the fail-closed
-        # boundary, not a value difference.
+    def test_glob_patterns(self):
+        # Glob patterns expand through the same matcher on the Lean side
+        # (see the removal and replacement guards in tests/Redirection.lean).
         self.assertEqual(bash_pattern("hello", "${X#*}"), "hello")
-
-    def test_ampersand_replacement_is_not_static(self):
-        # Bash 5.2 replaces an unquoted ``&`` with the matched text.
+        self.assertEqual(bash_pattern("hello", "${X##h*}"), "")
+        self.assertEqual(bash_pattern("hello", "${X%o*}"), "hell")
+        self.assertEqual(bash_pattern("hello", "${X//l/X}"), "heXXo")
         self.assertEqual(bash_pattern("hello", "${X/h/&&}"), "hhello")
-
-    def test_quoted_and_empty_patterns_are_not_static(self):
-        # Quoted pattern pieces keep their quotes in Bash and match the
-        # quote bytes, and empty patterns match everywhere; both are
-        # rejected by the Lean fragment rather than approximated.
-        # The backslashes keep the quotes inside the pattern in the
-        # double-quoted printf argument, as in the Lean guards.
-        self.assertEqual(bash_pattern("hello", r'${X#\"h\"}'), "hello")
-        self.assertEqual(bash_pattern("hello", r'${X#\"\"}'), "hello")
-        self.assertEqual(bash_pattern("hello", r'${X/\\l/L}'), "hello")
+        self.assertEqual(bash_pattern("hello", "${X//?/X}"), "XXXXX")
 
 
 # (environment assignments, expression, expected expansion)

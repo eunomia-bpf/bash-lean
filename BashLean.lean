@@ -13,7 +13,9 @@ import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.TransformQuoting
+import BashLean.Semantics.GlobPattern
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.GlobPatternProofs
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.TransformProofs
 import BashLean.Semantics.PromptProofs

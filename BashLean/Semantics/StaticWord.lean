@@ -1,6 +1,7 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
+import BashLean.Semantics.GlobPattern
 import BashLean.Semantics.BracketRun
 import BashLean.Semantics.Substring
 import BashLean.Semantics.TransformQuoting
@@ -93,12 +94,6 @@ end
 def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
     Option (List UInt8) :=
   if quotedPartsOk parts then bytes else none
-
-
-
-
-
-
 
 /-- Is `s` a plain variable name? -/
 def isVarName (s : String) : Bool :=
@@ -415,16 +410,21 @@ def bracketTailParts (b : ByteArray) : List WordPart :=
 def bracketMidParts (b : ByteArray) : List WordPart :=
   if b.toList.getLast? == some 93 then bracketTailParts b else [.literal b]
 
-/-- Compile a case-conversion pattern operand into glob tokens.
-Literals, escapes and quoted pieces are literal bytes; `star`,
-`question` and `bracket` parts are glob operators. Unquoted
-expansions are re-read as glob syntax; quoted ones are literal. -/
+/-- Compile a pattern operand into glob tokens. Unquoted literal
+bytes and `star` / `question` / `bracket` parts are glob operators;
+escapes and quoted pieces are literal bytes; unquoted expansions
+are re-read as glob syntax. -/
 def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
   | [] => some []
   | .literal b :: ps =>
-    match compilePattern env ps with
+    -- Unquoted literal bytes are glob syntax: `*`, `?` and `[...]` in
+    -- them are operators, as for an unquoted expansion.
+    match compileBytes b.toList with
     | none => none
-    | some rest => some (b.toList.map GlobTok.lit ++ rest)
+    | some toks =>
+      match compilePattern env ps with
+      | none => none
+      | some rest => some (toks ++ rest)
   | .escaped b :: ps =>
     match compilePattern env ps with
     | none => none
