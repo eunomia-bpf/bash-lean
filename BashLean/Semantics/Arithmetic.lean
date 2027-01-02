@@ -505,7 +505,7 @@ def evalArith : Nat → Env → Arith → ArithResult
 empty values evaluate to `0`, as in Bash. Running out of fuel rejects
 with `none`, so a self-referential variable errors instead of reading
 as `0`. Unparseable text stops at its first syntax error, keeping the
-effects before it (see `stopAt` in `ArithReplay`); a recursive read
+effects before it (see `stopAt` in `ArithStop`); a recursive read
 then fails with the environment reached, so the error propagates as
 before, but no completed effect inside the text is lost. The replay
 itself lives in `ArithStop` to keep the import graph acyclic:
