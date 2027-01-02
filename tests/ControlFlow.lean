@@ -700,3 +700,66 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; (( 1 ? B=2 : )); [[ $B == 2 ]]" == some 0
 #guard statusOf "B=5; (( 1 ? B=2 )); [[ $B == 2 ]]" == some 0
 
+
+-- `umask` reads and sets the current process's mask through the
+-- `umask` syscall. The default mask is `0o022`; setting one keeps
+-- the mask on the process and leaves it visible to later commands,
+-- while a malformed mode reports `1` (a bad option reports `2`)
+-- and leaves the mask unchanged.
+#guard (runSrc "umask").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 077").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x003F, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 0").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 00077").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x003F, 0, [], []⟩ : ProcState))
+#guard statusOf "umask 7777" == some 1
+#guard (runSrc "umask 7777").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard statusOf "umask 10000" == some 1
+#guard statusOf "umask 08" == some 1
+#guard statusOf "umask 022x" == some 1
+#guard statusOf "umask ''" == some 1
+#guard (runSrc "umask 08").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard statusOf "umask -x" == some 2
+#guard statusOf "umask -S -x" == some 2
+#guard statusOf "umask -- -S" == some 1
+#guard statusOf "umask -" == some 0
+#guard statusOf "umask 077 extra" == some 0
+#guard statusOf "umask 077; umask -S u=rwx,g=rx,o=rx" == some 0
+#guard (runSrc "umask 0777; umask -S u=rwx,g=rx,o=rx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 0777; umask -S u=rwx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x003F, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 0777; umask -S u=rwx,g=rx,o=x").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0016, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 022; umask -S u+rwx,g-x").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x001A, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 022; umask -S a=rwx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 022; umask -S ug=rwx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0002, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 022; umask -S u=").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x01D2, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 022; umask -S u+").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 0777; umask -S g=u").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x01FF, 0, [], []⟩ : ProcState))
+#guard statusOf "umask 022; umask -S u=g" == some 1
+#guard statusOf "umask 022; umask -S u=rwx,,g=rx" == some 1
+#guard statusOf "umask 022; umask -S u" == some 1
+#guard statusOf "umask 022; umask -S u=rwx,g=rx,o=rx,umask" == some 1
+#guard (runSrc "umask -S u=rwx,g=rx,o=rx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 077; umask u=rwx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x003F, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 077; umask +x").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0036, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 022; umask -S u=rwx,g=rx,o=rx,umask").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x0012, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask 0777; umask -S u=rwx,g=rwx,o=rwx; umask -S u-rwx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x01C0, 0, [], []⟩ : ProcState))
+#guard (runSrc "umask -pS; umask -Sp 077; umask -S -p u=rwx").map (fun p => p.2.1.fs.procs.get 1) ==
+  some (some (⟨0, 0, 0x003F, 0, [], []⟩ : ProcState))

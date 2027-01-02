@@ -1,5 +1,6 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.Umask
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -87,26 +88,24 @@ What is modelled:
   a comparison persist for later conditions). `[[ … ]]` answers file
   tests from the OS filesystem; regexes and `-R` / `-o` options still
   reject.
-  `((  …  ))` evaluates the
-  arithmetic fragment and reports `0` when nonzero, `1` when zero.
-  `[[ … ]]` evaluates the conditional fragment against the static
-  word expansion.
-* `(( expr ))` as a command and `for (( … ))` use the same verified
-  arithmetic evaluator (`evalArithText`) as `$(( … ))`.
+  `((  …  ))` evaluates the arithmetic fragment, reporting `0` when
+  nonzero and `1` when zero; `[[ … ]]` evaluates the conditional
+  fragment against the static word expansion.
+* `(( expr ))` and `for (( … ))` use the same verified arithmetic
+  evaluator (`evalArithText`) as `$(( … ))`.
 
-Fuel bounds every recursion that can loop: one unit per list chain,
-one per pipeline stage, one per loop iteration, one per `case` arm.
-Running out of fuel returns `none`, as does any unmodelled form.
+Fuel bounds every recursion that can loop: one unit per list chain, pipeline stage,
+loop iteration and `case` arm. Running out of fuel returns `none`.
 
-The evaluator is deliberately pure in the same shape as `runRedirs`:
-evaluators return `Option (ExitFlow × ShellState)`. `ExitFlow` is
+The evaluator is deliberately pure in the same shape as `runRedirs`,
+returning `Option (ExitFlow × ShellState)`. `ExitFlow` is
 `normal` for an ordinary completion and `exit` when `exit` ended the
 enclosing shell; every sequencing form propagates `exit` without
 running further commands, and only a subshell converts it back to
 `normal`. The theorems below pin the sequencing laws that follow from
 that shape: the empty list is the identity, a chain after a skipped
-connector does not run, and the status of a chain is the status of
-its last executed pipeline.
+connector does not run, and a chain's status is its last executed
+pipeline's status.
 -/
 
 namespace BashLean.Semantics
@@ -243,9 +242,8 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             | some st => some (.exit st, (restoreShellWorld w wSetup, env))
             | none => none
           | "let" =>
-            -- `let` runs in the prefix-assignment environment and
-            -- its mutations persist, but the prefix names go back
-            -- to their pre-assignment values, as in Bash.
+            -- Prefix assignments run first, but go back to their
+            -- pre-assignment values once `let` has run, as in Bash.
             let (st, envAfter) := evalLetArgs envRun args
             let envFinal := restorePrefix env envAfter assignments
             some (.normal st, (restoreShellWorld w wSetup, envFinal))
@@ -253,11 +251,13 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             match runEcho wSetup args with
             | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
             | none => none
+          | "umask" => -- a set persists on the current process
+            match runUmask wSetup args with
+            | some (st, wAfter) => some (.normal st, (wAfter, env))
+            | none => none
           | "return" =>
-            -- No function definition is modelled, so there is no
-            -- enclosing function to return from. Bash 5.2 still
-            -- validates the arguments first: too many arguments
-            -- report `1`, a non-integer reports `2`.
+            -- No function is modelled; Bash 5.2 still validates the
+            -- arguments: too many report `1`, a non-integer `2`.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
           | _ =>
