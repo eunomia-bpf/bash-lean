@@ -42,6 +42,7 @@ import BashLean.Semantics.DupPlan
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.ArithReplay
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.FileTest
 import BashLean.Semantics.ArithParseProofs
 import BashLean.Semantics.ArithParseChainProofs
 import BashLean.Semantics.ArithParseFacts
