@@ -42,22 +42,66 @@ def isAssignOp : Tok → Bool
   | .op o => o = "=" || (assignSubCtor o).isSome
   | _ => false
 
-/-- Does Bash fail as it reads the first of these tokens? After a name, it also
-reads the next token. -/
-def unreadAt (toks : List Tok) (unreadable : Bool) : Bool :=
-  match toks with
-  | .num text :: _ => (parseNumber text).isNone
-  | [.name _] | [] => unreadable
-  | .name _ :: .num text :: _ => (parseNumber text).isNone
-  | _ => false
+/-- Split the tokens after a name into its subscript `[ … ]`, if there is one,
+and the rest. `depth` counts the open brackets. A subscript without an end
+gives `none`. -/
+def splitSubscript (depth : Nat) : List Tok → Option (List Tok × List Tok)
+  | .op "[" :: rest => (splitSubscript (depth + 1) rest).map fun r => (.op "[" :: r.1, r.2)
+  | toks@(t :: rest) =>
+    if depth = 0 then some ([], toks)
+    else if t = .op "]" && depth = 1 then some ([t], rest)
+    else (splitSubscript (if t = .op "]" then depth - 1 else depth) rest).map
+      fun r => (t :: r.1, r.2)
+  | [] => if depth = 0 then some ([], []) else none
 
-/-- A prefix `++` or `--` at the end of `toks` has not run when Bash reads the
-next token, so this removes it. -/
-def dropPrefixStep (toks : List Tok) : List Tok :=
-  match toks.reverse with
-  | .name n :: .op o :: rest =>
-    if o = "++" || o = "--" then (.name n :: rest).reverse else toks
-  | _ => toks
+/-- Does Bash fail as it reads the first of these tokens? After a name, it also
+reads the next token. `unreadable` tells whether a character that is not a
+token follows `toks`. -/
+def unreadAt (unreadable : Bool) : Nat → List Tok → Bool
+  | _, [] => unreadable
+  | _, .num text :: _ => (parseNumber text).isNone
+  | fuel + 1, .name _ :: rest =>
+    match splitSubscript 0 rest with
+    | some (_, rest) => unreadAt unreadable fuel rest
+    | none => true
+  | _, .op o :: _ => o = "[" || o = "]"
+  | 0, .name _ :: _ => false
+
+/-- The tokens before the name, with its subscript, at the end of `toks`. -/
+def beforeLastName (toks : List Tok) : Option (List Tok) :=
+  (List.range toks.length).findSome? fun i =>
+    match toks.drop i with
+    | .name _ :: rest =>
+      match splitSubscript 0 rest with
+      | some (_, []) => some (toks.take i)
+      | _ => none
+    | _ => none
+
+/-- Is the last token `++` or `--`? -/
+def endsInStep (toks : List Tok) : Bool :=
+  toks.getLast? = some (.op "++") || toks.getLast? = some (.op "--")
+
+/-- Tokens that read the value of an unexpected name at the start of `toks`.
+They go after a complete operand `e` and give `e ** (name, 1)`, which has the
+value of `e`. Before `=`, Bash does not read the value, except if `e` is a step
+such as `++A` (`afterStep`). -/
+def readName (afterStep : Bool) (toks : List Tok) : List Tok :=
+  match toks with
+  | .name n :: rest =>
+    match splitSubscript 0 rest with
+    | some (sub, next) =>
+      if next.head? = some (.op "=") && !afterStep then []
+      else .op "**" :: .op "(" :: .name n :: sub ++ [.op ",", .num "1", .op ")"]
+    | none => []
+  | _ => []
+
+/-- Does each name in the first `k` tokens have a complete subscript or none?
+Bash reads a subscript as one unit. -/
+def subscriptsEnd (toks : List Tok) (k : Nat) : Bool :=
+  (List.range k).all fun i =>
+    match toks.drop i with
+    | .name _ :: rest => (splitSubscript 0 rest).isSome
+    | _ => true
 
 /-- The expression that fails where Bash stops in `toks`. `unreadable` tells
 whether a character that is not a token follows `toks`.
@@ -66,24 +110,59 @@ If an operand is missing, the failing operand takes its place. If not, the
 error is the token after an operand:
 
 * Usually Bash has finished the expression, so `,` keeps its assignment
-  (`B=3 x`).
+  (`B=3 x`). If the token is a name, Bash has also read its value, before that
+  assignment (`readName`).
 * An assignment operator fails before an outer assignment (`B=A++ =`). `**` has
   the highest precedence, so only its left operand runs.
-* Bash reads one token ahead. An invalid number fails as it is read
-  (`unreadAt`), which is also before a prefix `++` (`++A 08`). -/
+* A `++` or `--` after `++A` fails in the same way.
+* A token that Bash cannot read (`unreadAt`) also fails before an outer
+  assignment. A name in front of it has no value yet, and a `++` or `--`
+  before that name has not run. Bash also does not read the value of a name before `=`,
+  except after `++` or `--`. -/
 def stopAt (toks : List Tok) (unreadable : Bool) : Option Arith :=
   (List.range (toks.length + 1)).reverse.findSome? fun k =>
     let pre := toks.take k
-    let close := failingOperand ++ closeGroups pre
-    let unread := unreadAt (toks.drop k) unreadable
+    let rest := toks.drop k
+    let groups := closeGroups pre
+    let close := failingOperand ++ groups
+    let inSubscript := groups.contains (.op "]") && rest.head? = some (.op "]")
+    if !unreadable && !subscriptsEnd toks k then none else
     (parseTokens (pre ++ close)).or <|
-      if unread then parseTokens (dropPrefixStep pre ++ .op "**" :: close)
-      else if (toks[k]?.map isAssignOp).getD false then parseTokens (pre ++ .op "**" :: close)
-      else parseTokens (pre ++ .op "," :: close)
+      let afterStep := ((beforeLastName pre).map endsInStep).getD false
+      let afterOperand := parseTokens (pre ++ .op "**" :: close)
+      if unreadAt unreadable rest.length rest && !inSubscript then
+        match beforeLastName pre with
+        | some before =>
+          parseTokens ((if endsInStep before then before.dropLast else before) ++ close)
+        | none => afterOperand
+      else if (rest.head?.map isAssignOp).getD false || (endsInStep (rest.take 1) &&
+          afterStep) then
+        match beforeLastName pre with
+        | some before =>
+          if rest.head? = some (.op "=") && !endsInStep before then parseTokens (before ++ close)
+          else afterOperand
+        | none => afterOperand
+      else (parseTokens (pre ++ readName afterStep rest ++ .op "," :: close)).or
+        (parseTokens (pre ++ .op "," :: close))
 
-/-- The tokens before the first character that is not a token. -/
-def readableTokens (src : List Char) : List Tok :=
-  ((List.range src.length).reverse.findSome? fun k => tokenizeChars (src.take k)).getD []
+/-- Does the text start with `++` or `--` before a name? Bash reads this as one
+token also after an operand, where it is not valid. -/
+def startsWithStep : List Char → Bool
+  | c :: d :: rest =>
+    (c = '+' || c = '-') && d = c &&
+      (((rest.dropWhile Char.isWhitespace).head?.map fun x => x.isAlpha || x = '_').getD false)
+  | _ => false
+
+/-- The tokens before the first character that is not a token, and whether Bash
+fails as it reads that character. -/
+def readableTokens (src : List Char) : List Tok × Bool :=
+  let split := (List.range src.length).reverse.findSome? fun k =>
+    -- A prefix must not end inside or directly after such a token.
+    if (k > 0 && startsWithStep (src.drop (k - 1))) ||
+        (k > 1 && startsWithStep (src.drop (k - 2))) then none
+    else (tokenizeChars (src.take k)).map fun toks =>
+      (toks, !startsWithStep ((src.drop k).dropWhile Char.isWhitespace))
+  split.getD ([], true)
 
 /-- Parse and evaluate an arithmetic expansion body in one step. After a
 failure, the environment has the effects before the error, also if the error
@@ -94,7 +173,9 @@ def evalArithText (env : Env) (src : String) : ArithResult :=
   | none =>
     let stopped := match tokenizeChars src.toList with
       | some toks => stopAt toks false
-      | none => stopAt (readableTokens src.toList) true
+      | none =>
+        let (toks, unreadable) := readableTokens src.toList
+        stopAt toks unreadable
     match stopped.map (evalArithDefault env) with
     | some (.ok _ env2) | some (.err env2) => .err env2
     | none => .err env
