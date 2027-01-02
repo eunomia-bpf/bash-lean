@@ -1,5 +1,7 @@
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.BraceProofs
+import BashLean.Semantics.ByteList
+import BashLean.Semantics.NameFieldsProofs
 
 namespace BashLean.Semantics
 
@@ -103,7 +105,7 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, expandWordArgs, wordMultiField, partMultiField,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -114,7 +116,7 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, expandWordArgs, wordMultiField, partMultiField,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
@@ -193,7 +195,7 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, expandWordArgs, wordMultiField, partMultiField,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
   obtain ⟨h1, h2, h3, h4⟩ := hn
@@ -213,7 +215,7 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
-    expandParts, expandPart, expandArgs,
+    expandParts, expandPart, expandArgs, expandWordArgs, wordMultiField, partMultiField,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   simp [h1, h2, h3, h4, hb]
@@ -479,7 +481,7 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
       some (.exit st, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     leadingAssignments, expandPrefix, staticString?, staticWord?, staticWords?,
-    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, h,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,     expandParts, expandPart, expandArgs, expandWordArgs, wordMultiField, partMultiField, h,
     fromUTF8?_toByteArray_toList,
     SimplePartF.redirection?, List.filterMap, restoreShellWorld_self]
 
@@ -499,31 +501,238 @@ theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
 
 /-! ## Field cardinality -/
 
+/-- A word with no quoted `${!prefix@}` expands through the ordinary
+single-word path: its fields are its single expansion, or none when
+it is an unquoted empty expansion whose operand cannot quote. -/
+theorem expandWordArgs_of_not_multiField {env : Env} {w : Word}
+    (hm : wordMultiField w = false) :
+    expandWordArgs env w =
+      match staticString? env w with
+      | none => none
+      | some s =>
+          if s.isEmpty && !wordHasQuotedPart w then
+            if operandMayQuote w then none else some []
+          else some [s] := by
+  unfold expandWordArgs
+  simp only [hm, Bool.false_eq_true, ite_false]
+  cases h : staticString? env w with
+  | none => rfl
+  | some s =>
+    by_cases hs : s.isEmpty && !wordHasQuotedPart w
+    · by_cases ho : operandMayQuote w <;> simp [hs, ho]
+    · simp [hs]
+
 /-- An unquoted word whose expansion is empty yields no field. -/
 theorem expandArgs_unquoted_empty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
+    (hm : wordMultiField w = false)
     (ho : operandMayQuote w = false) (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [] := by
-  simp [expandArgs, h, hq, ho, hrest]
+  simp [expandArgs, expandWordArgs_of_not_multiField hm, h, hq, ho, hrest]
 
 /-- An empty expansion that an operand can quote rejects. -/
 theorem expandArgs_operand_may_quote (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = false)
+    (hm : wordMultiField w = false)
     (ho : operandMayQuote w = true) : expandArgs env (w :: ws) = none := by
-  cases hr : expandArgs env ws <;> simp [expandArgs, h, hq, ho, hr]
+  cases hr : expandArgs env ws <;> simp [expandArgs, expandWordArgs_of_not_multiField hm, h, hq, ho, hr]
 
 /-- A quoted word whose expansion is empty yields one empty field. -/
 theorem expandArgs_quoted_empty (env : Env) (w : Word) (ws : List Word)
     (h : staticString? env w = some "") (hq : wordHasQuotedPart w = true)
+    (hm : wordMultiField w = false)
     (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some [""] := by
-  simp [expandArgs, h, hq, hrest]
+  simp [expandArgs, expandWordArgs_of_not_multiField hm, h, hq, hrest]
 
 /-- A nonempty word yields one field with its expansion. -/
 theorem expandArgs_nonempty (env : Env) (w : Word) (ws : List Word)
-    (h : staticString? env w = some "a") (hrest : expandArgs env ws = some []) :
+    (h : staticString? env w = some "a") (hm : wordMultiField w = false)
+    (hrest : expandArgs env ws = some []) :
     expandArgs env (w :: ws) = some ["a"] := by
-  simp [expandArgs, h, hrest]
+  simp [expandArgs, expandWordArgs_of_not_multiField hm, h, hrest]
+
+/-! ## Quoted `${!prefix@}` field counts -/
+
+/-- A quoted `${!prefix@}` with two matches yields two argument
+fields, one per matching name. -/
+theorem expandArgs_quoted_at_two :
+    expandArgs [("ZZ_A", "1"), ("ZZ_B", "2")]
+        [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩] =
+      some ["ZZ_A", "ZZ_B"] := by
+  have hm : wordMultiField
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩ = true := by decide
+  simp only [expandArgs, expandWordArgs, hm, ite_true]
+  unfold staticFields? expandWordFields expandPartFields expandDoubleQuotedFields
+    expandQuotedPartsFields combineFields expandQuotedPartFields
+  simp only [List.map_cons, List.map_nil, quotedPartsOk, quotedPartOk, Bool.and_self, ite_true]
+  rw [expandNamesFields_at_two]
+  simp [combineFields, fromUTF8?_toByteArray_toList]
+
+/-- A quoted `${!prefix@}` with no matches yields no argument
+fields: the word disappears instead of supplying one empty field. -/
+theorem expandArgs_quoted_at_none :
+    expandArgs ([] : Env)
+        [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩] = some [] := by
+  have hm : wordMultiField
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩ = true := by decide
+  simp only [expandArgs, expandWordArgs, hm, ite_true]
+  unfold staticFields? expandWordFields expandPartFields expandDoubleQuotedFields
+    expandQuotedPartsFields combineFields expandQuotedPartFields
+  simp only [List.map_cons, List.map_nil, quotedPartsOk, quotedPartOk, Bool.and_self, ite_true]
+  rw [expandNamesFields_at_none]
+  simp [combineFields]
+
+/-- A quoted `${!prefix@}` with one match yields one field. -/
+theorem expandArgs_quoted_at_one :
+    expandArgs [("ZZ_A", "1")]
+        [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩] =
+      some ["ZZ_A"] := by
+  have hm : wordMultiField
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩ = true := by decide
+  simp only [expandArgs, expandWordArgs, hm, ite_true]
+  unfold staticFields? expandWordFields expandPartFields expandDoubleQuotedFields
+    expandQuotedPartsFields combineFields expandQuotedPartFields
+  simp only [List.map_cons, List.map_nil, quotedPartsOk, quotedPartOk, Bool.and_self, ite_true]
+  rw [expandNamesFields_at_one]
+  simp [combineFields, fromUTF8?_toByteArray_toList]
+
+/-- A quoted `${!prefix@}` followed by a literal word keeps the
+fields in order, the literal word contributing its own field. -/
+theorem expandArgs_quoted_at_then_literal :
+    expandArgs [("ZZ_A", "1"), ("ZZ_B", "2")]
+        [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩,
+         ⟨⟨0, 0⟩, [.literal "tail".toUTF8]⟩] =
+      some ["ZZ_A", "ZZ_B", "tail"] := by
+  have hm : wordMultiField
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩ = true := by decide
+  have hm2 : wordMultiField ⟨⟨0, 0⟩, [.literal "tail".toUTF8]⟩ = false := by decide
+  simp only [expandArgs, expandWordArgs, hm, hm2, ite_true]
+  unfold staticFields? expandWordFields expandPartFields expandDoubleQuotedFields
+    expandQuotedPartsFields combineFields expandQuotedPartFields
+  simp only [List.map_cons, List.map_nil, quotedPartsOk, quotedPartOk, Bool.and_self, ite_true]
+  rw [expandNamesFields_at_two]
+  simp [combineFields, fromUTF8?_toByteArray_toList, staticString?, staticWord?, staticWords?,
+    expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+    fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList, wordHasQuotedPart, operandMayQuote]
+
+/-- A quoted `${!prefix*}` still yields one field: the names
+joined by the unset-`IFS` separator. -/
+theorem expandArgs_quoted_star_two_unset :
+    expandArgs [("ZZ_A", "1"), ("ZZ_B", "2")]
+        [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]]⟩] =
+      some ["ZZ_A ZZ_B"] := by
+  have hm : wordMultiField
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]]⟩ = false := by decide
+  unfold expandArgs
+  rw [expandWordArgs_of_not_multiField hm]
+  have hps : ∀ p ∈ ([.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]] : List WordPart),
+      isBracePart p = false := by decide
+  have hnames : expandNames [("ZZ_A", "1"), ("ZZ_B", "2")] "ZZ".toUTF8 .star =
+      some ("ZZ_A".toByteArray.toList ++ 32 :: "ZZ_B".toByteArray.toList) := by
+    have hdec : String.fromUTF8? "ZZ".toUTF8 = some "ZZ" := fromUTF8?_toUTF8 "ZZ"
+    have hmn : matchingNames [("ZZ_A", "1"), ("ZZ_B", "2")] "ZZ" = ["ZZ_A", "ZZ_B"] := rfl
+    have hsep : starSeparator [("ZZ_A", "1"), ("ZZ_B", "2")] = [32] := by
+      simp [starSeparator, Env.lookup]
+    unfold expandNames
+    simp only [hdec]
+    rw [hmn, hsep]
+    simp only [show ("ZZ".isEmpty || !isVarName "ZZ") = false from by decide,
+      Bool.false_eq_true, ite_false]
+    simp [List.intercalate]
+  have hs : staticString? [("ZZ_A", "1"), ("ZZ_B", "2")]
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]]⟩ =
+      some "ZZ_A ZZ_B" := by
+    unfold staticString?
+    rw [staticWord?_of_expandParts hps]
+    simp only [expandParts, expandPart, hnames, whenQuotedOk, quotedPartsOk, quotedPartOk,
+      Bool.and_self, ite_true, List.append_nil]
+    have hjoin : "ZZ_A".toByteArray.toList ++ 32 :: "ZZ_B".toByteArray.toList =
+        "ZZ_A ZZ_B".toByteArray.toList := by
+      rw [byteArray_toList_eq_data_toList, byteArray_toList_eq_data_toList,
+        byteArray_toList_eq_data_toList]
+      have h1 : ("ZZ_A" ++ " " ++ "ZZ_B") = "ZZ_A ZZ_B" := rfl
+      rw [← h1, String.toByteArray_append, String.toByteArray_append]
+      simp [byteArray_toList_eq_data_toList]
+      rfl
+    rw [hjoin]
+    exact fromUTF8?_toByteArray_toList "ZZ_A ZZ_B"
+  rw [hs]
+  simp only [wordHasQuotedPart, expandArgs]
+  rfl
+
+/-- A quoted `${!prefix*}` with a non-space `IFS` yields one
+field joined by the first character of `IFS`. -/
+theorem expandArgs_quoted_star_two_ifs_colon :
+    expandArgs [("IFS", ":"), ("ZZ_A", "1"), ("ZZ_B", "2")]
+        [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]]⟩] =
+      some ["ZZ_A:ZZ_B"] := by
+  have hm : wordMultiField
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]]⟩ = false := by decide
+  unfold expandArgs
+  rw [expandWordArgs_of_not_multiField hm]
+  have hps : ∀ p ∈ ([.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]] : List WordPart),
+      isBracePart p = false := by decide
+  have hnames : expandNames [("IFS", ":"), ("ZZ_A", "1"), ("ZZ_B", "2")] "ZZ".toUTF8 .star =
+      some ("ZZ_A".toByteArray.toList ++ ":".toByteArray.toList ++ "ZZ_B".toByteArray.toList) := by
+    have hdec : String.fromUTF8? "ZZ".toUTF8 = some "ZZ" := fromUTF8?_toUTF8 "ZZ"
+    have hmn : matchingNames [("IFS", ":"), ("ZZ_A", "1"), ("ZZ_B", "2")] "ZZ" =
+        ["ZZ_A", "ZZ_B"] := rfl
+    have hsep : starSeparator [("IFS", ":"), ("ZZ_A", "1"), ("ZZ_B", "2")] =
+        ":".toUTF8.toList := by simp [starSeparator, Env.lookup]
+    unfold expandNames
+    simp only [hdec]
+    rw [hmn, hsep]
+    simp only [show ("ZZ".isEmpty || !isVarName "ZZ") = false from by decide,
+      Bool.false_eq_true, ite_false]
+    simp [List.intercalate]
+  have hs : staticString? [("IFS", ":"), ("ZZ_A", "1"), ("ZZ_B", "2")]
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .star)]]⟩ =
+      some "ZZ_A:ZZ_B" := by
+    unfold staticString?
+    rw [staticWord?_of_expandParts hps]
+    simp only [expandParts, expandPart, hnames, whenQuotedOk, quotedPartsOk, quotedPartOk,
+      Bool.and_self, ite_true, List.append_nil]
+    have hjoin : "ZZ_A".toByteArray.toList ++ ":".toByteArray.toList ++
+        "ZZ_B".toByteArray.toList = "ZZ_A:ZZ_B".toByteArray.toList := by
+      rw [byteArray_toList_eq_data_toList, byteArray_toList_eq_data_toList,
+        byteArray_toList_eq_data_toList]
+      have h1 : ("ZZ_A" ++ ":" ++ "ZZ_B") = "ZZ_A:ZZ_B" := rfl
+      rw [← h1, String.toByteArray_append, String.toByteArray_append]
+      simp [byteArray_toList_eq_data_toList]
+    rw [hjoin]
+    exact fromUTF8?_toByteArray_toList "ZZ_A:ZZ_B"
+  rw [hs]
+  simp only [wordHasQuotedPart, expandArgs]
+  rfl
+
+/-- A `for` over a quoted `${!prefix@}` with no matches runs
+zero iterations and reports `0`, leaving the state unchanged,
+whatever the incoming status. -/
+theorem evalIterate_quoted_at_none (fuel : Nat) (state : ShellState) (prev : UInt8)
+    (hno : matchingNames state.2 "ZZ" = []) :
+    evalIterate (fuel + 1) state prev .forEach "n".toUTF8
+        (.explicitWords [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩])
+        ⟨[], none⟩ =
+      some (.normal 0, state) := by
+  have hm : wordMultiField
+      ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩ = true := by decide
+  have hfields : expandNamesFields state.2 "ZZ".toUTF8 .at = some [] := by
+    rw [expandNamesFields_at_of _ _ (by decide) (by decide), hno]
+    rfl
+  have hexp : expandArgs state.2
+      [⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names "ZZ".toUTF8 .at)]]⟩] = some [] := by
+    simp only [expandArgs, expandWordArgs, hm, ite_true]
+    unfold staticFields? expandWordFields expandPartFields expandDoubleQuotedFields
+      expandQuotedPartsFields combineFields expandQuotedPartFields
+    simp only [List.map_cons, List.map_nil, quotedPartsOk, quotedPartOk, Bool.and_self, ite_true]
+    rw [hfields]
+    simp [combineFields]
+  unfold evalIterate
+  rw [fromUTF8?_toUTF8, show assignNameOk "n".toUTF8 = true from rfl]
+  simp only [Bool.false_eq_true, ite_false]
+  rw [hexp]
+  exact evalIterateValues_nil fuel state prev "n" ⟨[], none⟩ 0
 
 /-! ## Arithmetic commands and the reached environment -/
 
