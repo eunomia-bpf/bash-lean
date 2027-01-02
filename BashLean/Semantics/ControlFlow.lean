@@ -1,4 +1,5 @@
 import BashLean.Semantics.ExitFlow
+import BashLean.Semantics.WordStatic
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic

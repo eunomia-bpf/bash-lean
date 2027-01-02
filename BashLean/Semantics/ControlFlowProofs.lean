@@ -1,4 +1,5 @@
 import BashLean.Semantics.ControlFlow
+import BashLean.Semantics.WordStatic
 import BashLean.Semantics.BraceProofs
 
 namespace BashLean.Semantics
