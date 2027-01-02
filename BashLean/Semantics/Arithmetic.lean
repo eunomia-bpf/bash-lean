@@ -1,4 +1,4 @@
-import BashLean.Semantics.ArithParse
+import BashLean.Semantics.ArithStop
 import BashLean.OS.Env
 
 namespace BashLean.Semantics
@@ -500,16 +500,22 @@ def evalArith : Nat → Env → Arith → ArithResult
     match evalArith fuel env l with
     | .ok _ env2 => evalArith fuel env2 r
     | .err e2 => .err e2
-/-- Evaluate a variable's text recursively, bounded by fuel. Unset,
-empty and unparseable values evaluate to `0`, as in Bash. Running out
+/-- Evaluate a variable's text recursively, bounded by fuel. Unset and
+empty values evaluate to `0`, as in Bash. A value with a syntax error
+fails after the effects before the error (`stoppedArith`). Running out
 of fuel rejects with `none`, so a self-referential variable errors
 instead of reading as `0`. -/
 def evalVarText : Nat → Env → String → ArithResult
   | 0, env, _ => .err env
   | fuel + 1, env, text =>
     match parseArith text with
-    | none => .err env
     | some e => evalArith fuel env e
+    | none =>
+      match stoppedArith text with
+      | none => .err env
+      | some e =>
+        match evalArith fuel env e with
+        | .ok _ env2 | .err env2 => .err env2
 
 /-- The current value of a variable, as an integer, by recursive
 evaluation of its text. -/

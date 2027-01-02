@@ -631,6 +631,14 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "B=5; C=1; X='B++'; (( 1 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
 #guard statusOf "B=5; C=1; X='B++'; (( C = 2 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 2 ]]" == some 0
 #guard statusOf "B=5; C=1; X='B++'; (( C = B X[] 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 1 ]]" == some 0
+-- `[` starts a subscript only directly after a name.
+#guard statusOf "B=5; X='B++'; (( 1 X[B++] )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; X='B++'; (( 1 X [B++] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; X=1; (( B++ + X [0] )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+-- A syntax error inside the value of a name also keeps the effects before it.
+#guard statusOf "B=5; X='B++, 1 +'; (( 1 X )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; X='B++, 1 +'; (( X + 2 )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; X='B++, Y'; Y='B++ +'; (( X )) && S=0 || S=1; [[ $S == 1 && $B == 7 ]]" == some 0
 #guard statusOf "A=5; C=1; X='C=8'; (( ++A X = 2 )); [[ $A == 6 && $C == 8 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = (7) ++A )); [[ $A == 5 && $C == 7 ]]" == some 0
 #guard statusOf "A=5; C=1; (( C = ++A ++A )); [[ $A == 6 && $C == 1 ]]" == some 0
