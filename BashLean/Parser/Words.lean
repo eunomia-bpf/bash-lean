@@ -655,7 +655,10 @@ private def readPartsIn (parse : ReadList) : Nat → TildeContext → ReadParts
     for _ in [:(← remaining)] do
       let s ← get
       if stopWord s m stops depth then break
-      if s.char == '{' && !s.ctx.posix && (m == .normal || m == .brace) then
+      -- POSIX mode disables process substitution and tilde
+      -- prefixes, but brace expansion still applies, so it is not
+      -- gated on `posix` here.
+      if s.char == '{' && (m == .normal || m == .brace) then
         if start < s.pos then ps := ps.push (.literal (s.src.extract start s.pos))
         ps := ps ++ (← braceParts read).toArray
         tildeStart := false
