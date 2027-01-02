@@ -119,11 +119,11 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [] (trWord .upper) == some []
 #guard staticWord? [] (trWord .lower) == some []
 #guard staticWord? [] (trWord .upperFirst) == some []
--- Non-ASCII values are locale-dependent, so every transform rejects them.
+-- Non-ASCII values are locale-dependent for the case transforms, so
+-- those reject them; @Q, @A and @E are bytewise and accept them.
 #guard staticWord? [("V", "é")] (trWord .upper) == none
 #guard staticWord? [("V", "É")] (trWord .lower) == none
 #guard staticWord? [("V", "éabc")] (trWord .upperFirst) == none
-#guard staticWord? [("V", "é")] (trWord .quoted) == none
 #guard staticWord? [("V", "a\x01b")] (trWord .upper) == some "A\x01B".toUTF8.toList
 -- @Q: printable values take single quotes, with embedded quotes escaped.
 #guard staticWord? [("V", "abc")] (trWord .quoted) == some "'abc'".toUTF8.toList
@@ -156,7 +156,13 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "\\x4")] (trWord .escaped) == some "\x04".toUTF8.toList
 #guard staticWord? [("V", "abc")] (trWord .escaped) == some "abc".toUTF8.toList
 #guard staticWord? [] (trWord .escaped) == some []
-#guard staticWord? [("V", "é")] (trWord .escaped) == none
+-- A \u or \U escape whose value is zero ends the value, as a NUL does.
+#guard staticWord? [("V", "\\u0000abc")] (trWord .escaped) == some []
+#guard staticWord? [("V", "\\U00000000abc")] (trWord .escaped) == some []
+#guard staticWord? [("V", "a\\u0000b")] (trWord .escaped) == some "a".toUTF8.toList
+#guard staticWord? [("V", "\\u0041x")] (trWord .escaped) == some "Ax".toUTF8.toList
+-- @E is bytewise: a non-ASCII value passes through unchanged.
+#guard staticWord? [("V", "é")] (trWord .escaped) == some "é".toUTF8.toList
 -- @A is `name=` followed by the @Q quoting of the value.
 #guard staticWord? [("V", "abc")] (trWord .assignment) == some "V='abc'".toUTF8.toList
 #guard staticWord? [("V", "")] (trWord .assignment) == some "V=''".toUTF8.toList
@@ -165,7 +171,14 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "a\nb")] (trWord .assignment) == some "V=$'a\\nb'".toUTF8.toList
 #guard staticWord? [("V", "'")] (trWord .assignment) == some "V=\\'".toUTF8.toList
 #guard staticWord? [] (trWord .assignment) == some []
-#guard staticWord? [("V", "é")] (trWord .assignment) == none
+-- @Q and @A are bytewise on the value's UTF-8 bytes: a well-formed
+-- character passes through, every other byte is escaped.
+#guard staticWord? [("V", "é")] (trWord .quoted) == some "'é'".toUTF8.toList
+#guard staticWord? [("V", "aéb")] (trWord .quoted) == some "'aéb'".toUTF8.toList
+#guard staticWord? [("V", "😀")] (trWord .quoted) == some "'😀'".toUTF8.toList
+#guard staticWord? [("V", "é\x01")] (trWord .quoted) == some "$'é\\001'".toUTF8.toList
+#guard staticWord? [("V", "é")] (trWord .assignment) == some "V='é'".toUTF8.toList
+#guard staticWord? [("V", "é\x01")] (trWord .assignment) == some "V=$'é\\001'".toUTF8.toList
 -- Other transforms and non-variable parameters stay rejected.
 #guard staticWord? [("V", "abc")] (trWord .promptString) == none
 #guard staticWord? [("V", "abc")] (trWord .attributes) == none
@@ -728,11 +741,38 @@ def toggleWord (all : Bool) (pat : Option (List WordPart)) : Word :=
 #guard patExpand "cmd ${X~}" [("X", "aé")] == none
 #guard patExpand "cmd ${X^^é}" == none
 -- Only a pattern of one part is certain to match, or not match, one character.
-#guard ["ab", "*a", "?h", "**", "+(h)", "@(h|e)", "[[:alpha:]]", "[[.h.]]", "[a\\-l]", "[$P]"].all fun p =>
+#guard ["ab", "*a", "?h", "**", "+(h)", "@(h|e)", "[[.h.]]", "[a\\-l]", "[$P]"].all fun p =>
   patExpand ("cmd ${X^^" ++ p ++ "}") [("X", "hello"), ("P", "h")] == none
 #guard patExpand "cmd ${X^^[]a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 #guard patExpand "cmd ${X^^[a-]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
 #guard patExpand "cmd ${X^^[-a]}" [("X", "a]b-c")] == some "A]b-c".toUTF8.toList
+-- Whole-character globs: one discriminating token matches, two or more match
+-- nothing, and a pattern of only stars matches every character.
+#guard patExpand "cmd ${X^^a*}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X^^*h}" == some "Hello".toUTF8.toList
+#guard patExpand "cmd ${X^^a*b}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^a??}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^??}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^**}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^?}" == some "Hello".toUTF8.toList
+-- POSIX classes in bracket patterns, including classes with extra members.
+#guard patExpand "cmd ${X^^[[:alpha:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:digit:]]}" [("X", "1abc")] == some "1abc".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:digit:]]}" == some "hello".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]x]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alpha:]-]}" [("X", "-abc")] == some "-abc".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:digit:]x]}" [("X", "x1")] == some "X1".toUTF8.toList
+#guard patExpand "cmd ${X^^[^[:alpha:]]}" [("X", "1abc")] == some "1abc".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:upper:]]}" [("X", "Abc")] == some "Abc".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:lower:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:space:]]}" [("X", " a")] == some " a".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:alnum:]]}" == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:punct:]]}" [("X", "!ab")] == some "!ab".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:xdigit:]]}" == some "hEllo".toUTF8.toList
+#guard patExpand "cmd ${X^^[[:foo:]]}" == some "hello".toUTF8.toList
+-- Unquoted expansions in the pattern are re-read as glob syntax.
+#guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "[[:alpha:]]")] == some "HELLO".toUTF8.toList
+#guard patExpand "cmd ${X^^$P}" [("X", "hello"), ("P", "a*")] == some "Hello".toUTF8.toList
 
 -- Replacement: glob, quoted, escaped, empty and dynamic operands stay rejected.
 #guard staticWord? [("X", "hello")] (replaceWord .first [.star] (some [.literal "L".toUTF8])) == none
