@@ -649,12 +649,12 @@ theorem expandTransform_unset {env : Env} {n : String} {t : Transform}
     expandTransform env (.variable n.toUTF8 none) t = some [] := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
 
-/-- `@A` is the variable name, an equals sign, and the `@Q` quoting of
-the value's bytes. -/
-theorem expandTransform_assignment {env : Env} {n v : String}
+/-- `@A` rejects a set variable: `Env` records neither attribute nor
+export status, so the `declare` form Bash prints may carry flags the
+model cannot know. -/
+theorem expandTransform_assignment_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .assignment =
-      some (n.toUTF8.toList ++ [61] ++ quoteBytes v.toUTF8.toList) := by
+    expandTransform env (.variable n.toUTF8 none) .assignment = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
 /-- `@E` decodes ANSI-C escapes in the value's bytes. -/
@@ -664,13 +664,21 @@ theorem expandTransform_escaped {env : Env} {n v : String}
       some (decodeEscapes v.toUTF8.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
-/-- `@a` reports the attribute flags of a plain named variable; a plain
-named variable carries none, so it expands to empty, for a set-but-empty
-value as well as a nonempty ASCII one. -/
-theorem expandTransform_attributes {env : Env} {n v : String}
+/-- `@a` rejects a set variable: `Env` records neither attribute nor
+export status, so the flags Bash reports may be nonempty when the model
+cannot know them. -/
+theorem expandTransform_attributes_none {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
-    expandTransform env (.variable n.toUTF8 none) .attributes = some [] := by
+    expandTransform env (.variable n.toUTF8 none) .attributes = none := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
+/-- An unset variable expands to empty under `@A` and `@a`, as Bash
+reports no declaration and no flags for it. -/
+theorem expandTransform_assignment_attributes_unset_none {env : Env} {n : String}
+    (hv : Env.lookup env n = none) :
+    expandTransform env (.variable n.toUTF8 none) .assignment = some []
+      ∧ expandTransform env (.variable n.toUTF8 none) .attributes = some [] := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
 
 /-- A non-ASCII value rejects every transform, including `@a`, since
 `expandTransform` checks `asciiBytes` before dispatching on the

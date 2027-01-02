@@ -623,13 +623,16 @@ TRANSFORM_CASES = [
     ("\\x4", "E", "\x04"),
     ("abc", "E", "abc"),
     (None, "E", ""),
-    # @a reports the attribute flags of a plain named variable, and a
-    # plain named variable carries none, so it is empty for set, empty
-    # and unset values alike.
-    ("abc", "a", ""),
-    ("", "a", ""),
-    ("a b", "a", ""),
-    (None, "a", ""),
+    # @a and @A depend on attribute and export status, which the model
+    # does not record, so a set variable is rejected and only the unset
+    # case (no flags, no declaration in Bash) expands.
+    ("abc", "a", None),
+    ("", "a", None),
+    ("a b", "a", None),
+    (None, "a", None),
+    ("abc", "A", None),
+    ("", "A", None),
+    (None, "A", None),
 ]
 
 

@@ -130,7 +130,7 @@ def bracketWord (parts : List WordPart) : Word := ⟨⟨0, 0⟩, [.arithmetic .b
 #guard staticLength? [("V", "héllo")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) .value)]⟩ == some 5
 #guard staticLength? [] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.defaulting .useDefault true [.literal "héllo".toUTF8]))]⟩ == some 5
 #guard staticLength? [] ⟨⟨0, 0⟩, [.star]⟩ == none
-#guard staticLength? [("V", "x")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.transform .attributes))]⟩ == some 0
+#guard staticLength? [("V", "x")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.transform .attributes))]⟩ == none
 #guard staticLength? [] ⟨⟨0, 0⟩, [.escaped 195, .escaped 169]⟩ == some 1
 #guard staticLength? [] ⟨⟨0, 0⟩, [.escaped 255]⟩ == none
 /-- A `${V…operand}` defaulting word. -/
@@ -235,21 +235,21 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "abc")] (trWord .escaped) == some "abc".toUTF8.toList
 #guard staticWord? [] (trWord .escaped) == some []
 #guard staticWord? [("V", "é")] (trWord .escaped) == none
--- @A is `name=` followed by the @Q quoting of the value.
-#guard staticWord? [("V", "abc")] (trWord .assignment) == some "V='abc'".toUTF8.toList
-#guard staticWord? [("V", "")] (trWord .assignment) == some "V=''".toUTF8.toList
-#guard staticWord? [("V", "a b")] (trWord .assignment) == some "V='a b'".toUTF8.toList
-#guard staticWord? [("V", "a'b")] (trWord .assignment) == some "V='a'\\''b'".toUTF8.toList
-#guard staticWord? [("V", "a\nb")] (trWord .assignment) == some "V=$'a\\nb'".toUTF8.toList
-#guard staticWord? [("V", "'")] (trWord .assignment) == some "V=\\'".toUTF8.toList
+-- @A and @a reject a set variable: `Env` records neither attribute nor
+-- export status, so Bash may print flags the model cannot know (an
+-- exported variable reports `x` and a `declare -x` form). An unset
+-- variable reports no flags and no declaration, so it expands to empty.
+#guard staticWord? [("V", "abc")] (trWord .assignment) == none
+#guard staticWord? [("V", "")] (trWord .assignment) == none
+#guard staticWord? [("V", "a b")] (trWord .assignment) == none
+#guard staticWord? [("V", "a'b")] (trWord .assignment) == none
+#guard staticWord? [("V", "a\nb")] (trWord .assignment) == none
+#guard staticWord? [("V", "'")] (trWord .assignment) == none
 #guard staticWord? [] (trWord .assignment) == some []
 #guard staticWord? [("V", "é")] (trWord .assignment) == none
--- @a reports the attribute flags of a plain named variable; a plain
--- named variable carries none, so it expands to empty, set or unset,
--- nonempty or set-but-empty, and stays ASCII-gated like every transform.
-#guard staticWord? [("V", "abc")] (trWord .attributes) == some []
-#guard staticWord? [("V", "")] (trWord .attributes) == some []
-#guard staticWord? [("V", "a b")] (trWord .attributes) == some []
+#guard staticWord? [("V", "abc")] (trWord .attributes) == none
+#guard staticWord? [("V", "")] (trWord .attributes) == none
+#guard staticWord? [("V", "a b")] (trWord .attributes) == none
 #guard staticWord? [] (trWord .attributes) == some []
 #guard staticWord? [("V", "é")] (trWord .attributes) == none
 -- Other transforms and non-variable parameters stay rejected.
@@ -280,7 +280,7 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
 
 -- Indirect: one level of resolution, through the direct expanders.
 #guard staticWord? [("REF", "X"), ("X", "hello")] (indirectWord .value) == some "hello".toUTF8.toList
-#guard staticWord? [("REF", "X"), ("X", "abc")] (indirectWord (.transform .attributes)) == some []
+#guard staticWord? [("REF", "X"), ("X", "abc")] (indirectWord (.transform .attributes)) == none
 #guard staticWord? [("REF", "X")] (indirectWord (.transform .attributes)) == some []
 #guard staticWord? [("REF", "X")] (indirectWord .value) == some []
 #guard staticWord? [("REF", "X"), ("X", "hello"), ("REF2", "REF")]
@@ -395,7 +395,7 @@ def indirectWord (op : ParamOp (List WordPart)) : Word :=
 #guard staticWord? [("REF", "X"), ("X", "a\\tb")]
     (indirectWord (.transform .escaped)) == some "a\tb".toUTF8.toList
 #guard staticWord? [("REF", "X"), ("X", "a b")]
-    (indirectWord (.transform .assignment)) == some "X='a b'".toUTF8.toList
+    (indirectWord (.transform .assignment)) == none
 #guard staticWord? [("REF", "X"), ("X", "abc")]
     (indirectWord (.transform .quoted)) == some "'abc'".toUTF8.toList
 #guard staticWord? [("REF", "X")]

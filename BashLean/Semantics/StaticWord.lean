@@ -533,15 +533,17 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 /-- Expand a transform `${NAME@…}`. Only plain named variables with an
 ASCII value are statically determined, with an unset variable treated
 as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
-only the first, no pattern); `@Q` re-quotes the value's bytes; `@A`
-prefixes `name=` to that quoting; `@E` decodes ANSI-C escapes in the
+only the first, no pattern); `@Q` re-quotes the value's bytes; `@A` prefixes `name=` to that quoting; `@E` decodes ANSI-C escapes in the
 value (see `decodeEscapes`); `@a` reports the attribute flags of a
-plain named variable, and a plain named variable carries none, so it
-expands to empty. The other transforms depend on the shell's prompt,
-quoting and word-splitting state, so they return `none`, as do
-non-ASCII values. An unset variable expands to empty for every
-transform, matching Bash, where only a set-but-empty value quotes as
-`''` under `@Q`. -/
+variable and `@A` reports a `declare` form carrying those flags, and
+`Env` records neither attribute nor export status, so both reject a
+set variable: the model would answer as if the variable had no flags
+when Bash may report, for example, `x` for an exported one. An unset
+variable reports no flags and no declaration in Bash, so it expands to
+empty for every transform, matching Bash, where only a set-but-empty
+value quotes as `''` under `@Q`. The other transforms depend on the
+shell's prompt, quoting and word-splitting state, so they return
+`none`, as do non-ASCII values. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
   match varName? p with
@@ -557,9 +559,9 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .lower => some (applyCase false true none bs)
         | .upperFirst => some (applyCase true false none bs)
         | .quoted => some (quoteBytes bs)
-        | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
+        | .assignment => none
         | .escaped => some (decodeEscapes bs)
-        | .attributes => some []
+        | .attributes => none
         | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form
