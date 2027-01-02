@@ -5,13 +5,16 @@ import BashLean.Semantics.BracketRun
 import BashLean.Semantics.Substring
 import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.ArithExpand
+import BashLean.Semantics.Brace
 
 /-!
 # Static word expansion
 
 The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
+`${NAME}` / `${#NAME}` lookups, brace expansion `{a,b,...}` and `{x..y[..step]}`
+through the word-list layer in `BashLean.Semantics.Brace` (a word
+expanding to zero or several words is rejected by `staticWord?`), the non-assigning, non-aborting default
 operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
 `${NAME:+word}` with recursively expanded operands, and the literal
 pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
@@ -33,7 +36,7 @@ variable to expand (see `resolveIndirect`), the prefix name lists
 plain named variables (ASCII values only; see `expandTransform`), and
 pure arithmetic expansions `$(( ... ))` and `$[...]` (see
 `expandArith`). Every other construct — command or process
-substitution, mutating arithmetic, globs, tilde, brace expansion, the
+substitution, mutating arithmetic, globs, tilde, the
 assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
 `${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
 expansion exists), the other transforms (`@A`, `@a`), positional and
@@ -243,6 +246,8 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .parameter (.names stem mode) => expandNames env stem mode
   | .parameter (.indices name mode) => expandIndices env name mode
   | .arithmetic _ parts => expandArith env parts
+  -- Brace parts are handled by the word-list layer (`expandPartsWords`)
+  -- through `staticWord?`; as single words they never expand here.
   | _ => none
 termination_by p  => (sizeOf p, 0)
 
@@ -760,12 +765,22 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
 termination_by _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
 end
 
+/-- Expand a word to the list of byte strings it expands to through
+the word-list layer, or `none` when any part is dynamic. -/
+def staticWords? (env : Env) (w : Word) : Option (List (List UInt8)) :=
+  expandPartsWords (fun p => expandPart env p) (fun ps => expandParts env ps) w.parts
+
 /-- Expand a statically determined word to bytes, or `none` when any part
-is dynamic. Quote removal is exact: quotes are consumed by the case
-analysis, backslash escapes keep the escaped byte, and `literal` payloads
-are already post-parse. -/
+is dynamic or the word expands to zero or several words. Quote removal
+is exact: quotes are consumed by the case analysis, backslash escapes
+keep the escaped byte, and `literal` payloads are already post-parse.
+Brace parts expand through the word-list layer (`expandPartsWords`),
+which combines parts by cartesian product; only a single resulting
+word is a static word. -/
 def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
-  expandParts env w.parts
+  match staticWords? env w with
+  | some [bs] => some bs
+  | _ => none
 
 /-- The same expansion decoded as a UTF-8 string, or `none` when the word
 is dynamic or its expansion is not valid UTF-8. -/

@@ -14,6 +14,8 @@ import BashLean.Parser.Parser
 import BashLean.Semantics.ArithExpand
 import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.Brace
+import BashLean.Semantics.BraceProofs
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.TransformProofs
 import BashLean.Semantics.PromptProofs

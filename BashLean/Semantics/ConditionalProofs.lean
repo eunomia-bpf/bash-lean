@@ -2,6 +2,7 @@ import BashLean.Semantics.Conditional
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ControlFlowProofs
+import BashLean.Semantics.BraceProofs
 
 namespace BashLean.Semantics
 
@@ -72,7 +73,7 @@ theorem matchPattern_star {env : Env} {subject : String}
 theorem arithOperand_lit (env : Env) :
     arithOperand env ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some (5, env) := by
   have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some "5" := by
-    simp [staticString?, staticWord?, expandParts, expandPart,
+    simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
       fromUTF8?_toByteArray_toList]
   rw [arithOperand, h1]
   have hp : parseArith "5" = some (.lit 5) := parseArith_five
@@ -85,7 +86,7 @@ theorem arithOperand_unset {env : Env} {n : String}
       some (0, env) := by
   have h1 : staticString? env
       ⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ = some "" := by
-    simp [staticString?, staticWord?, expandParts, expandPart, expandParam,
+    simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart, expandParam,
       varName?, fromUTF8?_toByteArray, h, show String.fromUTF8? (ByteArray.empty : ByteArray) = some "" from rfl]
   rw [arithOperand, h1]
   have hp : parseArith "" = some (.lit 0) := parseArith_empty
@@ -99,7 +100,7 @@ theorem matchArith_eq_of_lit {env : Env} :
     arithOperand_lit env
   have h05 : arithOperand env ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some (5, env) := by
     have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some "05" := by
-      simp [staticString?, staticWord?, expandParts, expandPart,
+      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
         fromUTF8?_toByteArray_toList]
     rw [arithOperand, h1]
     have hp : parseArith "05" = some (.lit 5) := parseArith_05
@@ -114,7 +115,7 @@ theorem matchArith_nonNumeric_eq {env : Env}
       ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some false := by
   have hh : arithOperand env ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some (0, env) := by
     have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some "hello" := by
-      simp [staticString?, staticWord?, expandParts, expandPart,
+      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
         fromUTF8?_toByteArray_toList]
     rw [arithOperand, h1]
     have hp : parseArith "hello" = some (.var "hello") := parseArith_hello
@@ -124,7 +125,7 @@ theorem matchArith_nonNumeric_eq {env : Env}
     simp [evalArithText, hp, he]
   have h1 : arithOperand env ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some (1, env) := by
     have hs : staticString? env ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some "1" := by
-      simp [staticString?, staticWord?, expandParts, expandPart,
+      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
         fromUTF8?_toByteArray_toList]
     rw [arithOperand, hs]
     have hp : parseArith "1" = some (.lit 1) := parseArith_one

@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.BraceProofs
 
 /-!
 # Static length proofs
@@ -127,8 +128,8 @@ theorem expandParam_unset {env : Env} {n : String}
 theorem staticLength?_literal (env : Env) (s : String) :
     staticLength? env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ = some s.length := by
   have e : staticString? env ⟨⟨0, 0⟩, [.literal s.toUTF8]⟩ = some s := by
-    unfold staticString? staticWord?
-    rw [expandParts_literal]
+    unfold staticString?
+    rw [staticWord?_of_expandParts (fun q hq => by simp only [List.mem_singleton] at hq; subst hq; rfl), expandParts_literal]
     show (some s.toUTF8.toList).bind
       (fun bytes => String.fromUTF8? (List.toByteArray bytes)) = some s
     show String.fromUTF8? (List.toByteArray s.toUTF8.toList) = some s
@@ -142,8 +143,8 @@ theorem staticString?_bare_set {env : Env} {n v : String}
     (h : Env.lookup env n = some v) :
     staticString? env ⟨⟨0, 0⟩,
       [.parameter (.bare (.variable n.toUTF8 none))]⟩ = some v := by
-  unfold staticString? staticWord?
-  rw [expandParts_bare, expandParam_set h]
+  unfold staticString?
+  rw [staticWord?_of_expandParts (fun q hq => by simp only [List.mem_singleton] at hq; subst hq; rfl), expandParts_bare, expandParam_set h]
   show ((some v.toUTF8.toList).bind (fun v => some (v ++ []))).bind
     (fun bytes => String.fromUTF8? (List.toByteArray bytes)) = some v
   simp only [List.append_nil]
@@ -165,8 +166,8 @@ theorem staticLength?_bare_unset {env : Env} {n : String}
     (h : Env.lookup env n = none) :
     staticLength? env ⟨⟨0, 0⟩,
       [.parameter (.bare (.variable n.toUTF8 none))]⟩ = some 0 := by
-  unfold staticLength? staticString? staticWord?
-  rw [expandParts_bare, expandParam_unset h]
+  unfold staticLength? staticString?
+  rw [staticWord?_of_expandParts (fun q hq => by simp only [List.mem_singleton] at hq; subst hq; rfl), expandParts_bare, expandParam_unset h]
   show ((some ([] : List UInt8)).bind
     (fun bytes => String.fromUTF8? (List.toByteArray bytes))).map String.length = some 0
   show (String.fromUTF8? (List.toByteArray ([] : List UInt8))).map String.length = some 0
@@ -210,8 +211,8 @@ theorem staticLength?_length_form {env : Env} {n v : String}
     (h : Env.lookup env n = some v) :
     staticLength? env ⟨⟨0, 0⟩,
       [.parameter (.braced false (.variable n.toUTF8 none) .value)]⟩ = some v.length := by
-  unfold staticLength? staticString? staticWord?
-  rw [expandParts_braced_value h]
+  unfold staticLength? staticString?
+  rw [staticWord?_of_expandParts (fun q hq => by simp only [List.mem_singleton] at hq; subst hq; rfl), expandParts_braced_value h]
   show ((some v.toUTF8.toList).bind
     (fun bytes => String.fromUTF8? (List.toByteArray bytes))).map String.length = some v.length
   show (String.fromUTF8? (List.toByteArray v.toUTF8.toList)).map String.length = some v.length

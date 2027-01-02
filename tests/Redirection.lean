@@ -1881,4 +1881,88 @@ def dups (src : String) (expected : Result Unit) : Test := do
 #guard PipelineEnds.writeTo [{ readFd := 3, writeFd := 4 }] 0 = some 4
 #guard PipelineEnds.writeTo [{ readFd := 3, writeFd := 4 }] 1 = none
 
+-- Brace expansion: `{a,b,...}` and `{x..y[..step]}` through the
+-- word-list layer. Multi-word results reject in `staticWord?`;
+-- `staticWords?` keeps the full list. Values probed against GNU
+-- Bash 5.3.0 and match Bash 5.2.
+def litW (s : String) : WordPart := .literal s.toUTF8
+def altW (arms : List (List WordPart)) : WordPart :=
+  match arms with
+  | a :: b :: rest => .alternatives a b rest
+  | _ => .literal "{invalid}".toUTF8
+def seqW (start stop : String) (step : Option String) : WordPart :=
+  .sequence start.toUTF8 stop.toUTF8 (step.map String.toUTF8)
+def wordsOf (ps : List WordPart) : Option (List String) :=
+  (staticWords? [] ⟨⟨0, 0⟩, ps⟩).map fun ws => ws.map fun w =>
+    (String.fromUTF8? w.toByteArray).getD "<invalid>"
+
+#guard wordsOf [altW [[litW "a"], [litW "b"], [litW "c"]]] == some ["a", "b", "c"]
+#guard wordsOf [altW [[], [litW "b"]]] == some ["", "b"]
+#guard wordsOf [altW [[litW "a"], []]] == some ["a", ""]
+#guard wordsOf [altW [[], []]] == some ["", ""]
+#guard wordsOf [altW [[litW "a"], [litW "a"]]] == some ["a", "a"]
+#guard wordsOf [litW "pre", altW [[litW "a"], [litW "b"]], litW "post"] ==
+  some ["preapost", "prebpost"]
+#guard wordsOf [altW [[litW "a"], [litW "b"]], altW [[litW "1"], [litW "2"]]] ==
+  some ["a1", "a2", "b1", "b2"]
+#guard wordsOf [litW "x", altW [[], [litW "b"]], litW "y"] == some ["xy", "xby"]
+#guard wordsOf [altW [[litW "a"], [altW [[litW "b"], [litW "c"]]]], litW "d"] ==
+  some ["ad", "bd", "cd"]
+#guard wordsOf [altW [[litW "a"], [seqW "1" "2" none]]] == some ["a", "1", "2"]
+#guard wordsOf [seqW "1" "3" none] == some ["1", "2", "3"]
+#guard wordsOf [seqW "3" "1" none] == some ["3", "2", "1"]
+#guard wordsOf [seqW "1" "5" (some "2")] == some ["1", "3", "5"]
+#guard wordsOf [seqW "5" "1" (some "2")] == some ["5", "3", "1"]
+#guard wordsOf [seqW "1" "3" (some "-1")] == some ["1", "2", "3"]
+#guard wordsOf [seqW "3" "1" (some "-1")] == some ["3", "2", "1"]
+#guard wordsOf [seqW "1" "3" (some "0")] == some ["1", "2", "3"]
+#guard wordsOf [seqW "01" "5" none] == some ["01", "02", "03", "04", "05"]
+#guard wordsOf [seqW "1" "03" none] == some ["01", "02", "03"]
+#guard wordsOf [seqW "-01" "1" none] == some ["-01", "000", "001"]
+#guard wordsOf [seqW "-09" "-07" none] == some ["-09", "-08", "-07"]
+#guard wordsOf [seqW "007" "009" none] == some ["007", "008", "009"]
+#guard wordsOf [seqW "-2" "2" none] == some ["-2", "-1", "0", "1", "2"]
+#guard wordsOf [seqW "+1" "+3" none] == some ["1", "2", "3"]
+#guard wordsOf [seqW "1" "3" (some "+2")] == some ["1", "3"]
+#guard wordsOf [seqW "1" "3" (some "00")] == some ["1", "2", "3"]
+#guard wordsOf [seqW "1" "3" (some "01")] == some ["1", "2", "3"]
+#guard wordsOf [seqW "10" "8" (some "2")] == some ["10", "8"]
+#guard wordsOf [seqW "8" "10" (some "-2")] == some ["8", "10"]
+#guard wordsOf [seqW "a" "e" (some "2")] == some ["a", "c", "e"]
+#guard wordsOf [seqW "e" "a" (some "2")] == some ["e", "c", "a"]
+#guard wordsOf [seqW "z" "v" none] == some ["z", "y", "x", "w", "v"]
+#guard wordsOf [seqW "x" "z" (some "0")] == some ["x", "y", "z"]
+#guard wordsOf [seqW "a" "a" none] == some ["a"]
+#guard wordsOf [seqW "1" "1" (some "5")] == some ["1"]
+#guard wordsOf [seqW "1" "3" (some "5")] == some ["1"]
+#guard wordsOf [seqW "3" "1" (some "5")] == some ["3"]
+#guard wordsOf [seqW "a" "z" (some "100")] == some ["a"]
+#guard wordsOf [litW "pre", seqW "1" "2" none, litW "post"] == some ["pre1post", "pre2post"]
+#guard wordsOf [seqW "1" "3" none, altW [[litW "x"], [litW "y"]]] ==
+  some ["1x", "1y", "2x", "2y", "3x", "3y"]
+#guard wordsOf [seqW "9223372036854775808" "9223372036854775808" none] == none
+#guard wordsOf [seqW "1" "3" (some "9223372036854775808")] == none
+#guard wordsOf [seqW "1" "9223372036854775807" none] == none
+#guard wordsOf [seqW "0x1" "0x3" none] == none
+#guard wordsOf [seqW "1" "x" none] == none
+#guard wordsOf [seqW "aa" "ab" none] == none
+#guard wordsOf [seqW "1" "3" (some "x")] == none
+#guard wordsOf [altW [[.star], [litW "b"]]] == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [altW [[litW "a"], [litW "b"]]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [seqW "1" "3" none]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [seqW "1" "1" none]⟩ == some "1".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [altW [[litW "a"], [litW "a"]]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [litW "x", altW [[litW "a"], [litW "a"]]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [seqW "a" "a" none]⟩ == some "a".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [altW [[litW "a"], []]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [altW [[], []]]⟩ == none
+#guard staticWord? [] ⟨⟨0, 0⟩, [altW [[], [litW "b"]]]⟩ == none
+#guard staticWord? [("x", "5")] ⟨⟨0, 0⟩,
+    [altW [[.parameter (.bare (.variable "x".toUTF8 none))], [litW "b"]]]⟩ == none
+#guard staticWords? [] ⟨⟨0, 0⟩, [altW [[], []]]⟩ == some [[], []]
+#guard staticWords? [] ⟨⟨0, 0⟩, [seqW "1" "2" none]⟩ ==
+  some ["1".toUTF8.toList, "2".toUTF8.toList]
+#guard staticWords? [] ⟨⟨0, 0⟩, [.literal "plain".toUTF8]⟩ ==
+  some ["plain".toUTF8.toList]
+
 end RedirectionTests
