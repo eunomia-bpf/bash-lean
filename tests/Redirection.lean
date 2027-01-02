@@ -567,8 +567,22 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -5 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound " -1 ") (some (bound " -2 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound " -1 "))) == some []
+-- A start strictly past the end is empty without reading the length:
+-- even a malformed length is not reported there. A start at the end
+-- is not out of range, so its length is still checked.
 #guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound " -1 "))) == none
-#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -1 "))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -1 "))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "x"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -9223372036854775808 "))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound " -9223372036854775808 "))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound " -2 "))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "4") (some (bound " -1 "))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound " -2 "))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6") (some (bound " -2 "))) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "2") (some (bound " -4 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -9223372036854775808 "))) == none
 -- Integer constants: hex, base#digits and leading-zero octal, as in
@@ -595,6 +609,24 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound " - 1 ") none) == some "o".toUTF8.toList
 #guard staticWord? [("X", "hello")] (substrWord (bound " + 1 ") none)
     == some "ello".toUTF8.toList
+-- Blanks around a bound are space, tab or newline only; a carriage
+-- return, vertical tab or form feed rejects it, and digits may not
+-- be split by whitespace.
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t1") none) == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound " -\t1") none) == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\n1") none) == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1\t") none) == some "ello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "-\t1") none) == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t-1") none) == some "o".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t") none) == some "hello".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "\t2"))) == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "\t1") (some (bound "\t2\t"))) == some "el".toUTF8.toList
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "\t"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "\r1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "\r2"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "\u000B1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "\u000C1") none) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "1 2") none) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "0x2")))
     == some "el".toUTF8.toList
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound "2#10")))
@@ -673,6 +705,28 @@ def lastWord (src : String) : Option Word := Id.run do
 
 def patExpand (src : String) (env : Env := [("X", "hello")]) : Option (List UInt8) :=
   (lastWord src).bind (staticWord? env)
+
+-- Parsed substring bounds: a start strictly past the end is empty
+-- without reading the length, including a malformed one; a start at
+-- the end still checks it. Negative offsets need a space after the
+-- colon, or the parser reads `${X:-...}` as defaulting.
+#guard patExpand "cmd ${X:100:-1}" == some []
+#guard patExpand "cmd ${X:100:08}" == some []
+#guard patExpand "cmd ${X:5:08}" == none
+#guard patExpand "cmd ${X:6:08}" == some []
+#guard patExpand "cmd ${X: -6:08}" == some []
+#guard patExpand "cmd ${X:5:-1}" == none
+#guard patExpand "cmd ${X:6:-1}" == some []
+#guard patExpand "cmd ${X:4:-1}" == some []
+#guard patExpand "cmd ${X:100: -9223372036854775808}" == some []
+#guard patExpand "cmd ${X:5: -9223372036854775808}" == none
+#guard patExpand "cmd ${X:\t1}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X: -\t1}" == some "o".toUTF8.toList
+#guard patExpand "cmd ${X:\n1}" == some "ello".toUTF8.toList
+#guard patExpand "cmd ${X:1:\t2}" == some "el".toUTF8.toList
+#guard patExpand "cmd ${X:\r1}" == none
+#guard patExpand "cmd ${X:1:\r2}" == none
+#guard patExpand "cmd ${X:1 2}" == none
 
 -- Parsed indirect forms agree with the hand-built words.
 #guard patExpand "cmd ${!REF}" [("REF", "X"), ("X", "hello")] == some "hello".toUTF8.toList

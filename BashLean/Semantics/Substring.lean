@@ -38,31 +38,47 @@ def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :
     | none => !offset.isEmpty
     | some ps => boundPartsOk ps
 
-/-- Trim spaces from both ends of a string, by character list. -/
-def trimSpaces (s : String) : String :=
-  String.ofList ((s.toList.dropWhile (· == ' ')).reverse.dropWhile (· == ' ') |>.reverse)
+/-- Whether `c` is a blank Bash's arithmetic reader skips around a
+bound: space, tab, or newline. A carriage return, vertical tab and
+form feed are not blanks there, so they reject the bound. -/
+def isArithBlank (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\n'
+
+/-- Drop leading arithmetic blanks from a character list. -/
+def dropArithBlanks : List Char → List Char
+  | [] => []
+  | c :: cs => if isArithBlank c then dropArithBlanks cs else c :: cs
+
+/-- Trim arithmetic blanks from both ends of a string: drop leading
+blanks, then drop trailing blanks by reversing, dropping, reversing. -/
+def trimArithBlanks (s : String) : String :=
+  let cs := dropArithBlanks s.toList
+  let cs' := dropArithBlanks cs.reverse
+  String.ofList cs'.reverse
 
 /-- Whether a bound's expanded bytes are a statically determined integer
-constant: after trimming surrounding spaces, an optional sign, then
-spaces again, then an integer constant read by `parseNumber` — decimal,
+constant: after trimming surrounding blanks, an optional sign, then
+blanks again, then an integer constant read by `parseNumber` — decimal,
 leading-zero octal, `0x`/`0X` hex, or `base#digits` — and wrapped into
-signed 64 bits, as in arithmetic expansion. Empty or all-space bounds
-are zero, matching Bash's arithmetic reading of a blank offset. A
-digit too large for its base, a base outside `2..64`, a `base#` with
+signed 64 bits, as in arithmetic expansion. A blank here is space, tab
+or newline only; a carriage return, vertical tab or form feed rejects
+the bound, as does whitespace between digits. Empty or all-blank
+bounds are zero, matching Bash's arithmetic reading of a blank offset.
+A digit too large for its base, a base outside `2..64`, a `base#` with
 no digits, or any other shape (operators, names, quotes, backslashes)
 is dynamic. -/
 def intBound? (bs : List UInt8) : Option Int :=
   match String.fromUTF8? bs.toByteArray with
   | none => none
   | some src =>
-    let trimmed := trimSpaces src
+    let trimmed := trimArithBlanks src
     if trimmed.isEmpty then some 0
     else
       let (neg, rest) :=
         if trimmed.startsWith "-" then (true, String.ofList (trimmed.toList.drop 1))
         else if trimmed.startsWith "+" then (false, String.ofList (trimmed.toList.drop 1))
         else (false, trimmed)
-      let digits := trimSpaces rest
+      let digits := trimArithBlanks rest
       if digits.isEmpty then none
       else (parseNumber digits).map fun v => if neg then wrap64 (-v) else v
 
@@ -74,14 +90,20 @@ most `n` characters, by character list. -/
 def substringChars (start n : Nat) (s : String) : String :=
   String.ofList (s.toList.drop start |>.take n)
 
+/-- The start position of a substring, as an `Int`: `off` from the front,
+or `v.length + off` for a negative offset. -/
+def startOf (off : Int) (v : String) : Int :=
+  if off < 0 then (v.length : Int) + off else off
+
 /-- The substring of `v` for already-parsed bounds, or `none` on Bash's
-error. The start is `off` from the front, or `v.length + off` for a
-negative offset; a negative start is empty before any end check. With
-no length the end is the value length; a negative length ends at
-`v.length + len`; an end before the start is an error. -/
+error. A start strictly past the end of `v`, or before its start,
+expands to empty without reading the length, so a malformed length
+is not reported there. Otherwise, with no length the end is the
+value length; a negative length ends at `v.length + len`; an end
+before the start is an error. -/
 def substringOf (off : Int) (len : Option Int) (v : String) : Option (List UInt8) :=
-  let start := if off < 0 then (v.length : Int) + off else off
-  if start < 0 then some []
+  let start := startOf off v
+  if start < 0 || (v.length : Int) < start then some []
   else match len with
     | none => some (substringChars start.toNat v.length v).toUTF8.toList
     | some l =>
@@ -112,27 +134,71 @@ theorem substringChars_self (s : String) : substringChars 0 s.length s = s := by
 
 /-- Offset `0` with no length is the whole string. -/
 theorem substringOf_zero_none (s : String) : substringOf 0 none s = some s.toUTF8.toList := by
-  have h0 : ¬ ((0 : Int) < 0) := by omega
+  have h0 : ¬ (startOf 0 s < 0 || (s.length : Int) < startOf 0 s) := by
+    simp [startOf]
   simp only [substringOf, if_neg h0]
-  have e1 : (Int.toNat (0 : Int)) = 0 := rfl
+  have e1 : (Int.toNat (startOf 0 s)) = 0 := rfl
   rw [e1, substringChars_self]
 
 /-- An offset at or past the end, with no length, is empty. -/
 theorem substringOf_past_end (s : String) {off : Int} (h : (s.length : Int) ≤ off) :
     substringOf off none s = some [] := by
   have ho : ¬ (off < 0) := by omega
-  simp only [substringOf, if_neg ho]
-  have hd : s.toList.drop off.toNat = [] := by
-    have hle : s.toList.length ≤ off.toNat := by
-      rw [String.length_toList]; omega
-    exact drop_nil_of_length_le s.toList hle
-  simp [substringChars, hd]
+  by_cases hlt : (s.length : Int) < off
+  · have hcond : startOf off s < 0 || (s.length : Int) < startOf off s := by
+      simp [startOf, ho, hlt]
+    simp [substringOf, hcond]
+  · have hEq : (s.length : Int) = off := by omega
+    have hcond : ¬ (startOf off s < 0 || (s.length : Int) < startOf off s) := by
+      simp [startOf, ho, hEq]
+    simp only [substringOf, if_neg hcond]
+    have hstart : startOf off s = off := by simp [startOf, ho]
+    rw [hstart]
+    have hd : s.toList.drop off.toNat = [] := by
+      have hle : s.toList.length ≤ off.toNat := by
+        rw [String.length_toList]; omega
+      exact drop_nil_of_length_le s.toList hle
+    simp [substringChars, hd]
+
+/-- A start strictly past the end expands to empty for any length,
+including a malformed one the caller would otherwise report. -/
+theorem substringOf_strictly_past_end (s : String) {off len : Int}
+    (h : (s.length : Int) < off) : substringOf off (some len) s = some [] := by
+  have hcond : startOf off s < 0 || (s.length : Int) < startOf off s := by
+    simp [startOf, show ¬ (off < 0) by omega, h]
+  simp [substringOf, hcond]
+
+/-- A start strictly past the end expands to empty even with no length. -/
+theorem substringOf_strictly_past_end_none (s : String) {off : Int}
+    (h : (s.length : Int) < off) : substringOf off none s = some [] := by
+  have hcond : startOf off s < 0 || (s.length : Int) < startOf off s := by
+    simp [startOf, show ¬ (off < 0) by omega, h]
+  simp [substringOf, hcond]
+
+/-- A start at the end is not out of range: a negative length is still
+checked against the start and rejects, unlike a start past the end. -/
+theorem substringOf_at_end_negative_length (s : String) {len : Int}
+    (h : len < 0) : substringOf s.length (some len) s = none := by
+  have hcond : ¬ (startOf s.length s < 0 || (s.length : Int) < startOf s.length s) := by
+    simp [startOf, show ¬ ((s.length : Int) < 0) by omega]
+  simp only [substringOf, if_neg hcond]
+  have hstart : startOf (s.length : Int) s = (s.length : Int) := by
+    simp [startOf, show ¬ ((s.length : Int) < 0) by omega]
+  rw [hstart]
+  simp [h, show (s.length : Int) + len < (s.length : Int) by omega]
+
+/-- A start before the value expands to empty for any length. -/
+theorem substringOf_before_start (s : String) {off len : Int}
+    (h : (s.length : Int) + off < 0) : substringOf off (some len) s = some [] := by
+  have hcond : startOf off s < 0 || (s.length : Int) < startOf off s := by
+    simp [startOf, show off < 0 by omega, h]
+  simp [substringOf, hcond]
 
 /-- An empty bound is `0`, matching Bash's blank offset. -/
 theorem intBound?_empty : intBound? [] = some 0 := by
   simp only [intBound?]
   rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
-  simp [trimSpaces]
+  simp [trimArithBlanks, dropArithBlanks]
 
 /-- An unsigned bound is the `parseNumber` constant, unwrapped only by
 the grammar itself: `intBound?` delegates to the arithmetic-constant
@@ -140,7 +206,7 @@ reader, so hex, `base#digits`, octal and wrapping all agree with
 `$((...))` literals. -/
 theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
     (hdec : String.fromUTF8? bs.toByteArray = some src)
-    (ht : trimSpaces src = digits) (htrim : trimSpaces digits = digits)
+    (ht : trimArithBlanks src = digits) (htrim : trimArithBlanks digits = digits)
     (hne : digits ≠ "")
     (hsign : !digits.startsWith "-" && !digits.startsWith "+") :
     intBound? bs = parseNumber digits := by

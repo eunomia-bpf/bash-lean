@@ -748,7 +748,11 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
           match intBound? obs with
           | none => none
           | some off =>
-            match length with
+            -- A start strictly past the end (or before the value) is
+            -- empty without reading the length, as in Bash, so a
+            -- malformed length is not reported there.
+            if startOf off v < 0 || (v.length : Int) < startOf off v then some []
+            else match length with
             | none => substringOf off none v
             | some lenParts =>
               match expandParts env lenParts with
