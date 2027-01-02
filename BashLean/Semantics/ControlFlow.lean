@@ -59,8 +59,10 @@ What is modelled:
   changes do not leak back, while filesystem effects it makes stay
   shared. `if` / `elif` / `else`, `while` / `until`
   and `for` iterate over their bodies with fuel; `for` iterates over
-  its statically expanded words, or over the positional parameters
-  when `in` is omitted (an empty list here, since no argv is modelled).
+  its statically expanded words. A `for` with `in` omitted iterates
+  over the positional parameters, which `Env` does not model, so it
+  rejects with `none` instead of claiming success with the body
+  skipped; an explicit empty `in` still runs zero iterations.
   * `case` matches its statically expanded subject against patterns
   compiled by `compilePatParts` with a fuel-bounded backtracking
   matcher anchored at both ends (`*` consumes any byte run, `?` and
