@@ -7,12 +7,12 @@ open BashLean.Semantics BashLean.Parser BashLean.OS BashLean.PosixFS
 
 /-- Run a source string with enough fuel; `none` when it parses or
 evaluates outside the modelled fragment. -/
-def runSrc (src : String) : Option (UInt8 × ShellState) :=
+def runSrc (src : String) : Option FlowResult :=
   match parseScript {} src.toByteArray with
   | .parsed script _ => evalScript 64 ({}, []) script
   | .failed _ => none
 
-def statusOf (src : String) : Option UInt8 := (runSrc src).map Prod.fst
+def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowStatus p.1)
 
 #guard statusOf "true" == some 0
 #guard statusOf "false" == some 1
@@ -111,9 +111,38 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map Prod.fst
 -- Assignments persist; prefix assignments do not.
 #guard (runSrc "X=1").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "X=1; X=2").map (fun p => p.2.2) == some [("X", "2")]
-#guard (runSrc "X=new echo $X").map Prod.fst == some 127
-#guard (runSrc "X=new echo").map Prod.fst == some 127
+#guard (runSrc "X=new echo $X").map (fun p => flowStatus p.1) == some 127
+#guard (runSrc "X=new echo").map (fun p => flowStatus p.1) == some 127
 #guard (runSrc "X=new echo $X").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []
+
+-- `exit` ends the enclosing shell; only a subshell converts it back.
+#guard statusOf "exit 3; true" == some 3
+#guard statusOf "exit 3 || true" == some 3
+#guard statusOf "exit 3 && true" == some 3
+#guard statusOf "if exit 3; then true; fi" == some 3
+#guard statusOf "if false; then true; elif exit 3; then true; fi" == some 3
+#guard statusOf "for i in 1 2; do exit 3; done; true" == some 3
+#guard statusOf "while true; do exit 3; done; true" == some 3
+#guard statusOf "for (( i = 0; i < 3; i++ )); do exit 3; done; true" == some 3
+#guard statusOf "case x in x) exit 3 ;; esac; true" == some 3
+#guard statusOf "case x in x) exit 3 ;& y) true ;; esac" == some 3
+#guard statusOf "! exit 3" == some 3
+#guard statusOf "! exit 0" == some 0
+#guard statusOf "! exit 1" == some 1
+#guard statusOf "exit 3; exit 5" == some 3
+#guard statusOf "false; exit" == some 1
+#guard statusOf "(exit 3)" == some 3
+#guard statusOf "(exit 3; true)" == some 3
+#guard statusOf "(exit 3) || true" == some 0
+#guard statusOf "(exit 3) && false" == some 3
+#guard statusOf "{ exit 3; }; X=a" == some 3
+#guard (runSrc "{ exit 3; }; X=a").map (fun p => p.2.2) == some []
+#guard (runSrc "(exit 3; X=a)").map (fun p => p.2.2) == some []
+#guard (runSrc "(exit 3); X=a").map (fun p => p.2.2) == some [("X", "a")]
+#guard (runSrc "X=1 exit 3; X=2").map (fun p => p.2.2) == some []
+#guard (runSrc "exit 3; X=a").map (fun p => p.2.2) == some []
+#guard runSrc "exit 1 2" == none
+#guard runSrc "exit abc; true" == some (.exit 2, ({}, []))

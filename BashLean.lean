@@ -30,7 +30,9 @@ import BashLean.Semantics.PipelineWire
 import BashLean.Semantics.ForkStage
 import BashLean.Semantics.DupPlan
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.ControlFlow
+import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.ControlFlowProofs
 
 open Lean

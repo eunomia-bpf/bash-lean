@@ -8,14 +8,14 @@ open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
 
 /-- The empty list is the identity on the state and reports `0`. -/
 theorem evalList_nil (fuel : Nat) (state : ShellState) (prev : UInt8) :
-    evalList (fuel + 2) state prev ⟨[], none⟩ = some (prev, state) := by
+    evalList (fuel + 2) state prev ⟨[], none⟩ = some (.normal prev, state) := by
   simp [evalList, evalListChains]
 
 /-- A chain that runs nothing past its first pipeline keeps that
 pipeline's status: with no further connectors, the rest is the
 identity. -/
 theorem evalAndOrRest_nil (fuel : Nat) (state : ShellState) (cur : UInt8) :
-    evalAndOrRest (fuel + 1) state cur [] = some (cur, state) := by
+    evalAndOrRest (fuel + 1) state cur [] = some (.normal cur, state) := by
   simp [evalAndOrRest]
 
 /-- A skipped connector leaves the status and state untouched: `&&`
@@ -41,25 +41,36 @@ theorem evalAndOrRest_skip_orElse {fuel : Nat} {state : ShellState}
 theorem evalAndOrRest_take_andThen {fuel : Nat} {state : ShellState}
     {st : UInt8} {state' : ShellState} {pipe : Pipeline}
     {more : List (LogicOp × Pipeline)}
-    (h : evalPipeline fuel state 0 pipe = some (st, state')) :
+    (h : evalPipeline fuel state 0 pipe = some (.normal st, state')) :
     evalAndOrRest (fuel + 1) state 0 ((.andThen, pipe) :: more) =
       evalAndOrRest fuel state' st more := by
-  simp [evalAndOrRest, h]
+  simp [evalAndOrRest, h, flowIsExit, flowStatus]
 
 /-- A taken `||` runs the pipeline and continues with its status. -/
 theorem evalAndOrRest_take_orElse {fuel : Nat} {state : ShellState}
     {st : UInt8} {state' : ShellState} {pipe : Pipeline}
     {more : List (LogicOp × Pipeline)}
-    (h : evalPipeline fuel state 1 pipe = some (st, state')) :
+    (h : evalPipeline fuel state 1 pipe = some (.normal st, state')) :
     evalAndOrRest (fuel + 1) state 1 ((.orElse, pipe) :: more) =
       evalAndOrRest fuel state' st more := by
-  simp [evalAndOrRest, h]
+  simp [evalAndOrRest, h, flowIsExit, flowStatus]
 
 /-- The empty list keeps the world and the environment exactly, and
 only reports the initial status. -/
 theorem evalList_nil_world (fuel : Nat) (w : World) (env : Env) (prev : UInt8) :
-    evalList (fuel + 2) (w, env) prev ⟨[], none⟩ = some (prev, (w, env)) :=
+    evalList (fuel + 2) (w, env) prev ⟨[], none⟩ = some (.normal prev, (w, env)) :=
   evalList_nil fuel (w, env) prev
+
+/-- An `exit` chain ends the list: the chain after it does not run,
+whatever fuel remains, so the result is the `exit` itself and the
+state the chain left. -/
+theorem evalListChains_exit {fuel : Nat} {state : ShellState} {st : UInt8}
+    {rest : List (AndOr × Separator)} {final : Option AndOr}
+    {chain : AndOr}
+    (h : evalAndOr fuel state 0 chain = some (.exit st, state)) :
+    evalListChains (fuel + 1) state 0 ((chain, .newline) :: rest) final =
+      some (.exit st, state) := by
+  simp [evalListChains, h, flowIsExit]
 
 /-- `ByteArray.toList` is the list of the array's contents, proved by
 induction on the well-founded loop with the invariant that the loop
@@ -126,12 +137,25 @@ theorem fromUTF8?_toByteArray_toList (n : String) :
   rw [h]
   exact fromUTF8?_toByteArray n
 
+/-- `exit` reports `ExitFlow.exit` with its argument, in the same
+state: the command itself does not change the world or the
+environment. -/
+theorem evalSimple_exit (fuel : Nat) (state : ShellState) :
+    evalSimple (fuel + 1) state 0
+        ⟨.word ⟨⟨0, 0⟩, [.literal "exit".toUTF8]⟩, []⟩ =
+      some (.exit 0, state) := by
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
+    expandPrefix, staticString?, staticWord?, expandParts, expandPart, expandArgs,
+    exitStatus, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList]
+
+
 /-- An assignment-only simple command reports `0` and leaves the
 world unchanged, applying only its assignments. -/
 theorem evalSimple_assign_only {fuel : Nat} {w : World} {env : Env}
     {a : Located (Assignment Word)} {env' : Env}
     (h : applyAssignment env a.value = some env') :
-    evalSimple (fuel + 2) (w, env) 0 ⟨.assignment a, []⟩ = some (0, (w, env')) := by
+    evalSimple (fuel + 2) (w, env) 0 ⟨.assignment a, []⟩ = some (.normal 0, (w, env')) := by
   simp only [evalSimple, OneOrMore.toList, redirections, splitAssignmentPrefix,
     runRedirs, List.filterMap, SimplePartF.redirection?, List.foldl_nil,
     expandPrefix, h]
@@ -139,7 +163,7 @@ theorem evalSimple_assign_only {fuel : Nat} {w : World} {env : Env}
 /-- `true` reports `0` in the same state. -/
 theorem evalSimple_true (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, []⟩ =
-      some (0, state) := by
+      some (.normal 0, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, expandParts, expandPart, expandArgs,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
@@ -148,7 +172,7 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
 /-- `false` reports `1` in the same state. -/
 theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     evalSimple (fuel + 1) state 0 ⟨.word ⟨⟨0, 0⟩, [.literal "false".toUTF8]⟩, []⟩ =
-      some (1, state) := by
+      some (.normal 1, state) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, expandParts, expandPart, expandArgs,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
@@ -225,7 +249,7 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
       name ≠ "return" ∧ name ≠ "break" ∧ name ≠ "continue") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
-      some (127, (w, env)) := by
+      some (.normal 127, (w, env)) := by
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
     expandPrefix, staticString?, staticWord?, expandParts, expandPart, expandArgs,
     runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
