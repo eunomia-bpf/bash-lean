@@ -332,12 +332,26 @@ theorem tilde?_before_glob {m : Mode} {s t : Cursor} {op : GlobOp} (stops : Stri
     tildeStem?_before_glob prefixBytes start]
   rfl
 
+/-- A signed decimal integer spelling for a brace sequence: one
+optional `+` or `-` followed by at least one ASCII digit, nothing
+else. `String.toInt?` rejects a leading `+`, which GNU Bash accepts
+(`{+1..3..+2}` expands to `1 3`), so the sign is checked here and the
+original spelling is retained by the caller for rendering. -/
+private def signedInt? (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs =>
+    let asciiDigit (d : Char) : Bool := d.toNat ≤ 57 && 48 ≤ d.toNat
+    let asciiDigits (ds : List Char) : Bool :=
+      ds ≠ [] && ds.all asciiDigit
+    ((c == '+' || c == '-') && asciiDigits cs) || asciiDigits (c :: cs)
+
 private def sequence? (raw : ByteArray) : Option WordPart := do
   let str ← String.fromUTF8? raw
   let a :: b :: tail := str.splitOn ".." | none
-  let valid := (a.toInt?.isSome && b.toInt?.isSome) ||
+  let valid := (signedInt? a && signedInt? b) ||
     (a.length == 1 && b.length == 1 && a.toList.all Char.isAlpha && b.toList.all Char.isAlpha)
-  guard (valid && tail.length ≤ 1 && tail.all (·.toInt?.isSome))
+  guard (valid && tail.length ≤ 1 && tail.all signedInt?)
   return .sequence a.toUTF8 b.toUTF8 (tail.head?.map String.toUTF8)
 
 /-- Keep already-scanned inner words when the braces turn out to be literal.

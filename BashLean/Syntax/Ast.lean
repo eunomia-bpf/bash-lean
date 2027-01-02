@@ -180,6 +180,11 @@ structure WordF (cmd : Type) where
   span : Span
   parts : List (WordPartF cmd)
 
+/-- Whether a word part is a brace sequence such as `{1..3}`. -/
+def WordPartF.isSequence {cmd : Type} : WordPartF cmd → Bool
+  | .sequence _ _ _ => true
+  | _ => false
+
 /-! ## Assignments and redirections -/
 
 inductive AssignOp where

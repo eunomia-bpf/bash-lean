@@ -612,4 +612,37 @@ def rejected (src : String) : Bool :=
   match s.body.final with
   | some ⟨.prefixOnly _, []⟩ => s.body.terminated.isEmpty
   | _ => false
+
+-- Brace sequences accept one optional leading sign on each endpoint
+-- and step, and keep the spelling verbatim. GNU Bash 5.2 expands
+-- `{+1..3..+2}` to `1 3`; `String.toInt?` rejects the `+`, so the
+-- sequence gate checks the sign itself.
+#guard parses "echo {+1..3..+2}" fun s => Id.run do
+  let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
+  let [.sequence a b (some step)] := w.parts | return false
+  return a == "+1".toUTF8 && b == "3".toUTF8 && step == "+2".toUTF8
+#guard parses "echo {1..+03..4}" fun s => Id.run do
+  let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
+  let [.sequence a b (some step)] := w.parts | return false
+  return a == "1".toUTF8 && b == "+03".toUTF8 && step == "4".toUTF8
+#guard parses "echo {-2..-1}" fun s => Id.run do
+  let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
+  let [.sequence a b none] := w.parts | return false
+  return a == "-2".toUTF8 && b == "-1".toUTF8
+-- A doubled sign or a bare sign is not a sequence: the braces stay
+-- literal, as in GNU Bash for `{++1..3}`, `{+..3}` and `{1..+}`.
+#guard parses "echo {++1..3}" fun s => Id.run do
+  let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
+  return w.parts.all (fun p => !p.isSequence)
+#guard parses "echo {+..3}" fun s => Id.run do
+  let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
+  return w.parts.all (fun p => !p.isSequence)
+#guard parses "echo {1..+}" fun s => Id.run do
+  let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
+  return w.parts.all (fun p => !p.isSequence)
+-- Quoted braces never form a sequence, signed or not.
+#guard parses "echo \"{+1..3}\"" fun s => Id.run do
+  let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
+  let [.doubleQuoted ps] := w.parts | return false
+  return ps.all (fun p => !p.isSequence)
 end ParserTests
