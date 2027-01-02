@@ -1,3 +1,4 @@
+import BashLean.Semantics.Builtins
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
@@ -43,9 +44,8 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly; `return`, `break`
-  and `continue` are rejected (they need a calling frame, a loop, or
-  both). Every other command name goes through `World.pathLookup`
+  `false`, `:` and `exit` are modelled directly, and the other builtins
+  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
@@ -187,7 +187,8 @@ def caseArmStatus (body : CommandList) (st : UInt8) : UInt8 :=
 mutual
 
 /-- Expand a simple command's leading assignments and words, then run
-it. Redirections run first, in source order; the descriptor changes
+it. Redirections run before the assignments, unless there is no command
+word. They run in source order; the descriptor changes
 they make belong to the command alone, so the process-local view is
 restored to the pre-command world once the command has run, keeping
 the filesystem effects of the opens (an external command keeps the
@@ -199,25 +200,31 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
   | 0 => none
   | fuel + 1 =>
     let redirs := redirections parts.toList
-    match runRedirs w env redirs with
-    | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
-    | (.blocked, _) => none
-    | (.unsupported _, _) => none
-    | (.ok (), wSetup) =>
-      let words : List Word := parts.toList.filterMap fun p =>
-        match p with | .word arg => some arg | _ => none
-      -- Leading assignments only: the first non-assignment part ends
-      -- the assignment prefix, as in Bash.
-      let (pre, _rest) := splitAssignmentPrefix parts.toList
+    let words : List Word := parts.toList.filterMap fun p =>
+      match p with | .word arg => some arg | _ => none
+    -- Leading assignments only: the first non-assignment part ends
+    -- the assignment prefix, as in Bash.
+    let (pre, _rest) := splitAssignmentPrefix parts.toList
+    match words with
+    | [] =>
+      -- Assignment-only command: the new environment persists, also if
+      -- a redirection fails, and the redirections see it.
       match expandPrefix fuel env pre with
       | none => none
       | some envRun =>
-        match words with
-        | [] =>
-          -- Assignment-only command: the new environment persists,
-          -- and the opens keep their filesystem effects.
-          some (.normal 0, (restoreShellWorld w wSetup, envRun))
-        | firstWord :: argWords =>
+        match runRedirs w envRun redirs with
+        | (.ok (), wSetup) => some (.normal 0, (restoreShellWorld w wSetup, envRun))
+        | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, envRun))
+        | _ => none
+    | firstWord :: argWords =>
+      match runRedirs w env redirs with
+      | (.error _, wSetup) => some (.normal 1, (restoreShellWorld w wSetup, env))
+      | (.blocked, _) => none
+      | (.unsupported _, _) => none
+      | (.ok (), wSetup) =>
+        match expandPrefix fuel env pre with
+        | none => none
+        | some envRun =>
           match staticString? envRun firstWord with
           | none => none
           | some name =>
@@ -231,8 +238,8 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
                 match exitStatus prev argStrings with
                 | some st => some (.exit st, (restoreShellWorld w wSetup, env))
                 | none => none
-              | "return" | "break" | "continue" => none
               | _ =>
+                if unmodelledBuiltins.contains name then none else
                 match runExternal wSetup envRun name argStrings with
                 | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
                 | none => none

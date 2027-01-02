@@ -161,8 +161,8 @@ theorem casePatternMatches_lits (bs : List UInt8) :
 and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
-    (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "return" ∧ name ≠ "break" ∧ name ≠ "continue") :
+    (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit")
+    (hb : unmodelledBuiltins.contains name = false) :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
       some (.normal 127, (w, env)) := by
@@ -172,8 +172,26 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandParts, expandPart, expandArgs,
     runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
-  simp [h1, h2, h3, h4, h5, h6, h7]
+  obtain ⟨h1, h2, h3, h4⟩ := hn
+  have hm : name ∉ unmodelledBuiltins := by simpa using hb
+  simp [h1, h2, h3, h4, hm]
+
+/-- A builtin that the evaluator does not model rejects, also if `PATH` has a
+command with its name. -/
+theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8}
+    {name : String} (hb : name ∈ unmodelledBuiltins) :
+    evalSimple (fuel + 1) (w, env) prev
+      ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
+  have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" := by
+    refine ⟨?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+  obtain ⟨h1, h2, h3, h4⟩ := hn
+  simp [evalSimple, OneOrMore.toList, redirections, runRedirs, splitAssignmentPrefix,
+    expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
+    expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
+    expandParts, expandPart, expandArgs,
+    fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
+  simp [h1, h2, h3, h4, hb]
 
 /-! ## Case arm selection and status -/
 
