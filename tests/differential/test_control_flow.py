@@ -9,8 +9,8 @@ exit status. Editing either side's expected value therefore fails
 the gate.
 
 Guards that expect ``none`` (unsupported fragment, e.g. asynchronous
-``&`` or ``break``) are checked separately: the script must parse but
-the evaluator must reject it, which the Lean ``#guard`` itself pins;
+``&``) are checked separately: the script must parse but the
+evaluator must reject it, which the Lean ``#guard`` itself pins;
 this test only asserts such scripts exist and that Bash does *not*
 reject them, so the ``none`` is a modelling limit, not a Bash error.
 """
@@ -82,9 +82,8 @@ class ControlFlowDifferential(unittest.TestCase):
     def test_none_guards_are_unsupported_not_bash_errors(self):
         text = LEAN_GUARDS.read_text(encoding="utf-8")
         cases = [unescape(m.group(1)) for m in NONE_RE.finditer(text)]
-        # Asynchronous `&` and `break` are modelled as unsupported.
+        # Asynchronous `&` is modelled as unsupported.
         self.assertTrue(any(" & " in c or c.endswith(" &") for c in cases))
-        self.assertTrue(any("break" in c for c in cases))
         for script in cases:
             proc = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-c", script],

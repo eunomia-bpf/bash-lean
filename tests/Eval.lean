@@ -40,7 +40,7 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 -- `&` and multi-stage pipelines fail closed: parsed, but `none`.
 #guard evalStatus "true &" == none
 #guard evalStatus "true | true" == none
-#guard evalStatus "break" == none
+#guard evalStatus "break" == some 0
 #guard evalStatus "X=1" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
 

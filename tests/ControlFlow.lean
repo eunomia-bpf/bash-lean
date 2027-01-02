@@ -234,8 +234,88 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "for (( i = 0; i < 0; i++ )); do false; done" == some 0
 #guard statusOf "while false; do false; done" == some 0
 #guard statusOf "until true; do false; done" == some 0
-#guard statusOf "while true; do false; break; done" == none
 #guard runSrc "return 3" == none
+
+-- `break` / `continue` unwind to the enclosing loop, matching
+-- GNU Bash 5.2: a level-1 jump ends the innermost loop with
+-- status `0`; a higher level unwinds through enclosing loops;
+-- a count above the enclosing depth clamps to the outermost
+-- loop; count `0` (or negative) ends the whole loop nest with
+-- status `1`; a non-numeric argument ends the script with
+-- status `2`; too many arguments report `2` and keep looping.
+#guard statusOf "while true; do false; break; done" == some 0
+#guard statusOf "false; break" == some 0
+#guard statusOf "false; break 1" == some 0
+#guard statusOf "false; break 2" == some 0
+#guard statusOf "break 0" == some 0
+#guard statusOf "break -1" == some 0
+#guard statusOf "break abc" == some 0
+#guard statusOf "break ''" == some 0
+#guard statusOf "break 1 2" == some 0
+#guard statusOf "break 1 2; true" == some 0
+#guard statusOf "for i in a b c; do break; done" == some 0
+#guard statusOf "for i in a b c; do false; break; done" == some 0
+#guard statusOf "for i in a b c; do break 0; done" == some 1
+#guard statusOf "for i in a b c; do break -1; done" == some 1
+#guard statusOf "for i in a b c; do break 5; done" == some 0
+#guard statusOf "for i in a b c; do break +1; done" == some 0
+#guard statusOf "for i in a b c; do break 007; done" == some 0
+#guard statusOf "for i in a b c; do break -- 1; done" == some 0
+#guard statusOf "for i in a b c; do break -- 0; done" == some 1
+#guard statusOf "for i in a b c; do break --; done" == some 0
+#guard statusOf "for i in a b c; do break abc; done" == some 128
+#guard statusOf "for i in a b c; do break 1 2; done" == some 1
+#guard statusOf "for i in a b c; do break 1 2; done; true" == some 1
+#guard statusOf "for i in a b c; do continue; done" == some 0
+#guard statusOf "for i in a b c; do continue 5; done" == some 0
+#guard statusOf "for i in a b c; do continue 0; done" == some 1
+#guard statusOf "for i in a b c; do continue abc; done" == some 128
+#guard statusOf "for i in a b c; do continue 1 2; done" == some 1
+#guard statusOf "for i in a b; do for j in x y; do break 2; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do continue 2; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do break 3; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do continue 3; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do break 0; done; true; done" == some 1
+#guard statusOf "for i in a b; do for j in x y; do continue 0; done; true; done" == some 1
+#guard statusOf "for i in a b; do for j in x y; do break 1; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do continue 1; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do for k in p q; do break 3; done; true; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do for k in p q; do continue 3; done; true; done; true; done; true" == some 0
+#guard statusOf "for i in a b; do for j in x y; do for k in p q; do break 2; done; true; done; true; done; true" == some 0
+#guard statusOf "X=0; while true; do X=$((X+1)); if [[ $X -eq 2 ]]; then continue; fi; true; if [[ $X -ge 3 ]]; then break; fi; done" == some 0
+#guard statusOf "X=0; while true; do X=$((X+1)); if [[ $X -ge 2 ]]; then break 5; fi; true; done" == some 0
+#guard statusOf "for (( i = 0; i < 5; i++ )); do true; if [[ $i -eq 2 ]]; then continue; fi; if [[ $i -eq 3 ]]; then break; fi; done" == some 0
+#guard statusOf "for (( i = 0; i < 5; i++ )); do continue 2; done; true" == some 0
+#guard statusOf "for (( i = 0; i < 3; i++ )); do continue 0; done" == some 1
+#guard statusOf "for (( i = 0; i < 3; i++ )); do break 0; done" == some 1
+#guard statusOf "for i in a b c; do if [[ $i = b ]]; then break; fi; true; done" == some 0
+#guard statusOf "for i in a b c; do case $i in a) break ;; *) true;; esac; done" == some 0
+#guard statusOf "for i in a b c; do true && break; done" == some 0
+#guard statusOf "for i in a b c; do false || break; done" == some 0
+#guard statusOf "for i in a b c; do ! break; done" == some 1
+#guard statusOf "for i in a b c; do { break; }; done" == some 0
+#guard statusOf "while break; do true; done" == some 0
+#guard statusOf "while break 0; do true; done" == some 0
+#guard statusOf "( break ); true" == some 0
+#guard statusOf "( break 0 ); true" == some 0
+#guard statusOf "( break abc ); true" == some 0
+#guard statusOf "for i in a b c; do ( break ); true; done" == some 0
+#guard statusOf "for i in a b c; do ( break 1 ); true; done" == some 0
+#guard statusOf "for i in a b; do ( for j in x y; do break 2; done; true; ); true; done" == some 0
+#guard statusOf "for i in a b c; do false; continue; done" == some 0
+#guard statusOf "for i in a b; do true; continue 2; done" == some 0
+#guard statusOf "for i in a b c; do break 1 2; true; done" == some 1
+#guard statusOf "break -- abc" == some 0
+#guard statusOf "break -- 1 2" == some 0
+#guard statusOf "break 1.5" == some 0
+#guard statusOf "break +" == some 0
+#guard statusOf "break -" == some 0
+#guard statusOf "break 999999999999999999999" == some 0
+#guard statusOf "for i in a b c; do break 999999999999999999999; done" == some 128
+#guard statusOf "for i in a b c; do break ' 1 '; done" == some 0
+#guard statusOf "for i in a b c; do break '1 '; done" == some 0
+#guard (runSrc "for i in a b c; do break; true; done").map (fun p => Env.lookup p.2.2 "i") == some (some "a")
+#guard (runSrc "for i in a b; do break; done").map (fun p => Env.lookup p.2.2 "i") == some (some "a")
 
 -- `exit` ends the enclosing shell: following commands do not run,
 -- chains and conditions stop, `!` passes it through unnegated, and
