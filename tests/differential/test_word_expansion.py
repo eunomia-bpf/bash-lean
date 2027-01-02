@@ -471,6 +471,52 @@ if __name__ == "__main__":
     unittest.main()
 
 
+# (value of X, expression, expected expansion) for the scalar
+# all-elements fragment ${X[@]}, ${X[*]}, ${#X[@]}, ${#X[*]}, ${!X[@]}
+# and ${!X[*]}. ``None`` means X is unset. The expected values are the
+# ones the ``allElementsWord`` / ``allElementsLengthWord`` /
+# ``allElementsIndicesWord`` guards in tests/Redirection.lean assert
+# for the same inputs. A set scalar is a one-element array (including
+# when set to the empty string), and an unset scalar is an empty array.
+# Indexed subscripts such as ${X[0]} are not part of the fragment.
+ALL_ELEMENTS_CASES = [
+    ("hello", "${X[@]}", "hello"),
+    ("hello", "${X[*]}", "hello"),
+    ("héllo", "${X[@]}", "héllo"),
+    ("", "${X[@]}", ""),
+    (None, "${X[@]}", ""),
+    (None, "${X[*]}", ""),
+    ("hello", "${#X[@]}", "1"),
+    ("hello", "${#X[*]}", "1"),
+    ("héllo", "${#X[@]}", "1"),
+    ("", "${#X[@]}", "1"),
+    (None, "${#X[@]}", "0"),
+    (None, "${#X[*]}", "0"),
+    ("hello", "${!X[@]}", "0"),
+    ("hello", "${!X[*]}", "0"),
+    ("", "${!X[*]}", "0"),
+    (None, "${!X[@]}", ""),
+    (None, "${!X[*]}", ""),
+]
+
+
+def bash_all_elements(value, expr):
+    prefix = "unset X\n" if value is None else f"X={value!r}\n"
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         prefix + f"printf '%s' \"{expr}\"\n"],
+        capture_output=True, text=True, check=True,
+        env={k: v for k, v in os.environ.items() if k != "X"})
+    return proc.stdout
+
+
+class WordExpansionAllElements(unittest.TestCase):
+    def test_all_elements_match_lean_guards(self):
+        for value, expr, expected in ALL_ELEMENTS_CASES:
+            with self.subTest(value=value, expr=expr):
+                self.assertEqual(bash_all_elements(value, expr), expected)
+
+
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
 # ${V@Q}, ${V@A} and ${V@E}. ``None`` means V is unset. The expected values
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
