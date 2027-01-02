@@ -571,17 +571,19 @@ if __name__ == "__main__":
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
-# ${V@Q}, ${V@A} and ${V@E}. ``None`` means V is unset. The expected values
-# are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
-# same inputs. @A is ``V=`` followed by the @Q quoting of the value, and @E
-# decodes ANSI-C escapes in the value (named, \cX, octal, hex, \u/\U);
-# unknown or digit-less escapes stay literal and a NUL truncates the value.
-# The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
-# value depends on the locale, so those guards assert ``none`` and are
-# not in this table. @Q on ASCII is locale-independent: printable ASCII
-# (32-126) takes single quotes, any other byte takes $'…' with named
-# escapes and three-digit octal escapes, and a lone single quote is the
-# exception, printed as ``\'``.
+# ${V@Q}, ${V@A}, ${V@E}, ${V@K} and ${V@k}. ``None`` means V is unset. The
+# expected values are the ones the ``trWord`` guards in
+# tests/Redirection.lean assert for the same inputs. @A is ``V=`` followed
+# by the @Q quoting of the value, @E decodes ANSI-C escapes in the value
+# (named, \cX, octal, hex, \u/\U); unknown or digit-less escapes stay
+# literal and a NUL truncates the value. @K and @k quote exactly as @Q
+# does, with no word-splitting state consulted. The fragment is
+# ASCII-only: how Bash converts or quotes a non-ASCII value depends on
+# the locale, so those guards assert ``none`` and are not in this table.
+# @Q on ASCII is locale-independent: printable ASCII (32-126) takes
+# single quotes, any other byte takes $'…' with named escapes and
+# three-digit octal escapes, and a lone single quote is the exception,
+# printed as ``\'``.
 TRANSFORM_CASES = [
     ("hello World", "U", "HELLO WORLD"),
     ("MiXeD 123 !", "L", "mixed 123 !"),
@@ -630,6 +632,35 @@ TRANSFORM_CASES = [
     ("", "a", ""),
     ("a b", "a", ""),
     (None, "a", ""),
+    # @K and @k quote exactly as @Q does: printable ASCII takes single
+    # quotes, embedded quotes are escaped, control bytes take the
+    # $'…' form, and a lone single quote prints as ``\'``.
+    ("abc", "K", "'abc'"),
+    ("", "K", "''"),
+    ("a b", "K", "'a b'"),
+    ("a'b", "K", "'a'\\''b'"),
+    ("a\\b", "K", "'a\\b'"),
+    (None, "K", ""),
+    ("a\nb", "K", "$'a\\nb'"),
+    ("a\tb", "K", "$'a\\tb'"),
+    ("a\x01b", "K", "$'a\\001b'"),
+    ("a\x7fb", "K", "$'a\\177b'"),
+    ("'", "K", "\\'"),
+    ("''", "K", "''\\'''\\'''"),
+    ("a'", "K", "'a'\\'''"),
+    ("abc", "k", "'abc'"),
+    ("", "k", "''"),
+    ("a b", "k", "'a b'"),
+    ("a'b", "k", "'a'\\''b'"),
+    ("a\\b", "k", "'a\\b'"),
+    (None, "k", ""),
+    ("a\nb", "k", "$'a\\nb'"),
+    ("a\tb", "k", "$'a\\tb'"),
+    ("a\x01b", "k", "$'a\\001b'"),
+    ("a\x7fb", "k", "$'a\\177b'"),
+    ("'", "k", "\\'"),
+    ("''", "k", "''\\'''\\'''"),
+    ("a'", "k", "'a'\\'''"),
 ]
 
 
