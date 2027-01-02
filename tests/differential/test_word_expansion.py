@@ -500,18 +500,29 @@ NAMES_CASES = [
     ([("IFS", "ab"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOOaFOO_BAR"),
     ([("IFS", ""), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOOFOO_BAR"),
     ([("IFS", " x"), ("FOO", "1"), ("FOO_BAR", "2")], "F", "*", "FOO FOO_BAR"),
+    # Reversed bindings come out in bytewise name order, not assignment
+    # order; `F_10` precedes `F_2` bytewise.
+    ([("F_b", "1"), ("F_a", "2")], "F", "*", "F_a F_b"),
+    ([("F_b", "1"), ("F_a", "2")], "F", "@", "F_a F_b"),
+    ([("F_10", "1"), ("F_2", "2"), ("F_1", "3"), ("F_", "4")], "F", "@",
+     "F_ F_1 F_10 F_2"),
+    ([("F_b", "1"), ("F_A", "2"), ("F_a", "3"), ("F_1", "4"), ("F_", "5"),
+      ("F_Z", "6")], "F", "@", "F_ F_1 F_A F_Z F_a F_b"),
+    # A multibyte IFS head keeps all its UTF-8 bytes as the separator.
+    ([("IFS", "é"), ("F_b", "1"), ("F_a", "2")], "F", "*", "F_aéF_b"),
+    ([("IFS", "é:"), ("F_b", "1"), ("F_a", "2")], "F", "*", "F_aéF_b"),
 ]
 
 
 def bash_names(env, stem, mode):
     # A clean environment so no ambient variable leaks into the prefix
-    # list; assignments run in the listed order, so a repeated name keeps
-    # its first position, as ``dedupNames`` does. ``printf '%s\n'`` prints
-    # the expansion one name per line: the quoted form is array-like, so
-    # ``printf '%s'`` would drop all but the first name. The lines are
-    # joined with the separator the Lean model uses: a space for ``@``,
-    # the first character of ``IFS`` (a space when unset, none when
-    # empty) for ``*``.
+    # list. ``printf '%s\n'`` prints the expansion one name per line: the
+    # quoted form is array-like, so ``printf '%s'`` would drop all but
+    # the first name. Bash lists the names in bytewise order, so the
+    # printed lines already carry the expected order; they are joined
+    # with the separator the Lean model uses: a space for ``@``, the
+    # first character of ``IFS`` (a space when unset, none when empty)
+    # for ``*``.
     assignments = "".join(f"{k}={v!r}\n" for k, v in env)
     expr = "${!" + stem + mode + "}"
     proc = subprocess.run(

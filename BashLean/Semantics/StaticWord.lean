@@ -139,18 +139,33 @@ def dedupNamesAux : List String → List String → List String
 
 def dedupNames (l : List String) : List String := (dedupNamesAux l []).reverse
 
-/-- The names in `env` beginning with `prefix`, once each, in order. -/
-def matchingNames (env : Env) (stem : String) : List String :=
-  dedupNames ((env.map Prod.fst).filter (hasNamePrefix stem))
+/-- Bytewise lexicographic order on byte strings (proper prefix first;
+first differing byte decides): the order Bash 5.2 lists `${!prefix…}`
+names, so `F_10` precedes `F_2`. -/
+def byteLe : List UInt8 → List UInt8 → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs => if a < b then true else if b < a then false else byteLe as bs
 
-/-- The separator joining a `${!prefix*}` result. -/
+/-- Bytewise order on names, by their UTF-8 bytes. -/
+def nameLe (a b : String) : Bool := byteLe a.toUTF8.toList b.toUTF8.toList
+
+/-- The names in `env` beginning with `prefix`, once each, in bytewise
+name order, as Bash 5.2 lists them (duplicate bindings are deduplicated
+first, so `Env` order only picks the surviving binding). -/
+def matchingNames (env : Env) (stem : String) : List String :=
+  (dedupNames ((env.map Prod.fst).filter (hasNamePrefix stem))).mergeSort nameLe
+
+/-- The separator joining a `${!prefix*}` result: the first character of
+`IFS` as its UTF-8 bytes (space when unset, nothing when empty), so a
+multibyte `IFS` head contributes every byte. -/
 def starSeparator (env : Env) : List UInt8 :=
   match Env.lookup env "IFS" with
   | none => [32]
   | some "" => []
   | some v => match v.toList with
     | [] => []
-    | c :: _ => c.toNat.toUInt8 :: []
+    | c :: _ => (String.ofList [c]).toUTF8.toList
 
 /-- Expand `${!prefix*}` and `${!prefix@}`. Empty or invalid prefixes
 reject; an empty match is empty. -/
