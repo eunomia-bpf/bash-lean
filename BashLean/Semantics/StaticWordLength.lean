@@ -21,47 +21,6 @@ is defined only on a named variable. -/
 def staticLength? (env : Env) (w : Word) : Option Nat :=
   (staticString? env w).map String.length
 
-/-- `l.drop i` is the `i`-th element followed by the rest of the drop. -/
-theorem drop_eq_cons (l : List UInt8) (i : Nat) (h : i < l.length) :
-    l.drop i = l[i] :: l.drop (i + 1) := by
-  induction i generalizing l with
-  | zero => cases l with | nil => simp at h | cons x xs => rfl
-  | succ i ih =>
-    cases l with
-    | nil => simp at h
-    | cons x xs =>
-      have hxs : i < xs.length := by simp_all
-      rw [show List.drop (i + 1) (x :: xs) = xs.drop i from rfl]
-      rw [ih xs hxs]
-      rfl
-
-/-- The accumulator of `ByteArray.toList.loop` is the reversed prefix,
-followed by the not-yet-scanned suffix. -/
-theorem toList_loop_aux (bs : ByteArray) (i : Nat) (r : List UInt8) :
-    ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
-  fun_induction ByteArray.toList.loop bs i r with
-  | case1 =>
-    rename_i i r h ih
-    have hlen : bs.data.toList.length = bs.size := by simp
-    have hlt : i < bs.data.toList.length := by omega
-    have hdrop : bs.data.toList.drop i = bs.data[i]! :: bs.data.toList.drop (i + 1) := by
-      rw [drop_eq_cons _ _ hlt]
-      congr 1
-      rw [Array.getElem_toList hlt]
-      have h1 : bs.data[i]? = some bs.data[i] := Array.getElem?_eq_getElem (by omega)
-      have h2 : bs.data[i]? = some bs.data[i]! :=
-        Array.getElem?_eq_some_getElem! bs.data i (by omega)
-      rw [h1] at h2; exact Option.some.inj h2
-    have hget : bs.get! i = bs.data[i]! := rfl
-    rw [ih, hdrop, hget]
-    simp [List.reverse_cons]
-  | case2 =>
-    rename_i i r h
-    rw [List.drop_eq_nil_of_le]
-    · simp
-    · have hlen : bs.data.toList.length = bs.size := by simp
-      omega
-
 /-- Rebuilding a byte array from its byte list returns the array. -/
 theorem toList_toByteArray (b : ByteArray) : List.toByteArray b.toList = b := by
   apply ByteArray.ext
@@ -110,27 +69,13 @@ theorem expandParts_bare (env : Env) (p : Parameter (List WordPart)) :
 theorem expandParam_set {env : Env} {n v : String}
     (h : Env.lookup env n = some v) :
     expandParam env (.variable n.toUTF8 none) = some v.toUTF8.toList := by
-  have e : String.fromUTF8? n.toByteArray = some n := fromUTF8?_toByteArray n
-  show (match String.fromUTF8? n.toByteArray with
-    | some n => some ((Option.map (fun s => s.toUTF8.toList) (env.lookup n)).getD [])
-    | none => none) = some v.toUTF8.toList
-  rw [e]
-  simp only []
-  rw [h]
-  rfl
+  simp [expandParam, lookupVar, lookupScalar, fromUTF8?_toByteArray, h]
 
 /-- An unset bare variable expands to empty. -/
 theorem expandParam_unset {env : Env} {n : String}
     (h : Env.lookup env n = none) :
     expandParam env (.variable n.toUTF8 none) = some [] := by
-  have e : String.fromUTF8? n.toByteArray = some n := fromUTF8?_toByteArray n
-  show (match String.fromUTF8? n.toByteArray with
-    | some n => some ((Option.map (fun s => s.toUTF8.toList) (env.lookup n)).getD [])
-    | none => none) = some []
-  rw [e]
-  simp only []
-  rw [h]
-  rfl
+  simp [expandParam, lookupVar, lookupScalar, fromUTF8?_toByteArray, h]
 
 /-- `staticLength?` counts the characters of a literal word. -/
 theorem staticLength?_literal (env : Env) (s : String) :

@@ -23,7 +23,7 @@ theorem expandIndirect_substring_some_out_of_range {env : Env} {n target v : Str
     (hrange : substringStartInRange off v = false) :
     expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
       some [] := by
-  simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
+  simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, lookupScalar,
     fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hrange]
 
 end BashLean.Semantics

@@ -26,7 +26,7 @@ theorem expandTransform_promptString {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
     expandTransform env (.variable n.toUTF8 none) .promptString =
       decodePrompt v.toUTF8.toList := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+  simp [expandTransform, lookupVar, lookupScalar, fromUTF8?_toByteArray, hv, hascii]
 
 /-- `@P` named control escapes decode byte-wise. -/
 theorem decodePrompt_named :

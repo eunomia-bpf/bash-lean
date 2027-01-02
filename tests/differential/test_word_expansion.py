@@ -647,6 +647,65 @@ class WordExpansionIndices(unittest.TestCase):
                 self.assertEqual(bash_indices(env, name, mode), expected)
 
 
+# (env, expression, expected) for scalar indexed subscripts ${X[i]}.
+# A scalar is a one-element array whose only readable element is
+# index `0`: a positive index reads an unset element, and a
+# negative index is a bad subscript (error on stderr, expansion
+# empty). The Lean side is the
+# `patExpand` guards in tests/Redirection.lean; non-constant indices
+# and `08` reject in the Lean model, so they are not in this table
+# (Bash reads a name subscript arithmetically, which the static
+# fragment does not approximate).
+SUBSCRIPT_CASES = [
+    ([("X", "foo")], "${X[0]}", "foo"),
+    ([("X", "foo")], "${X[-1]}", ""),
+    ([("X", "foo")], "${X[1]}", ""),
+    ([("X", "foo")], "${X[2]}", ""),
+    ([("X", "foo")], "${X[-2]}", ""),
+    ([("X", "foo")], "${X[-3]}", ""),
+    ([], "${X[0]}", ""),
+    ([], "${X[1]}", ""),
+    ([], "${X[-1]}", ""),
+    ([], "${X[-2]}", ""),
+    ([("X", "foo")], "${X[0x0]}", "foo"),
+    ([("X", "foo")], "${X[0x1]}", ""),
+    ([("X", "foo")], "${X[010]}", ""),
+    ([("X", "foo")], "${X[ 1 ]}", ""),
+    ([("X", "foo")], "${X[+0]}", "foo"),
+    ([("X", "foo")], "${X[-0]}", "foo"),
+    ([("X", "foo")], "${#X[0]}", "3"),
+    ([("X", "foo")], "${#X[1]}", "0"),
+    ([("X", "foo")], "${#X[-1]}", ""),
+    ([("X", "foo")], "${X[0]@U}", "FOO"),
+    ([("X", "foo")], "${X[1]@U}", ""),
+    ([("X", "foo")], "${X[0]:1}", "oo"),
+    ([("X", "foo")], "${X[1]:-D}", "D"),
+    ([("X", "foo")], "${X[0]##f}", "oo"),
+    ([("X", "foo")], "${X[0]/o/0}", "f0o"),
+    ([("X", "foo")], "${X[0]^}", "Foo"),
+    ([("X", "foo")], "${X[0]~}", "Foo"),
+    ([("X", "foo")], "${X[0]@Q}", "'foo'"),
+    ([("X", "foo")], "${X[1]@Q}", ""),
+]
+
+
+def bash_subscript(env, expr):
+    assignments = "".join(f"{k}={v!r}\n" for k, v in env)
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         assignments + "printf '%s' \"" + expr + "\"\n"],
+        capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+    return proc.stdout
+
+
+class WordExpansionSubscript(unittest.TestCase):
+    def test_subscript_matches_lean_guards(self):
+        for env, expr, expected in SUBSCRIPT_CASES:
+            with self.subTest(env=env, expr=expr):
+                self.assertEqual(bash_subscript(env, expr), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
 
