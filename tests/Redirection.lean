@@ -55,6 +55,23 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
+-- `staticLength?` counts characters, not bytes, of the expansion.
+#guard staticLength? [] (lit "hello") == some 5
+#guard staticLength? [] (lit "") == some 0
+#guard staticLength? [] (lit "héllo wörld") == some 11
+#guard staticLength? [] (lit "😀😀") == some 2
+#guard staticLength? [] ⟨⟨0, 0⟩, [.literal "a".toUTF8, .singleQuoted "é".toUTF8, .escaped 33]⟩ == some 3
+#guard staticLength? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "HOME".toUTF8 none))]⟩ == some 5
+#guard staticLength? [("V", "héllo")] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "V".toUTF8 none))]⟩ == some 5
+#guard staticLength? [("V", "")] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "V".toUTF8 none))]⟩ == some 0
+#guard staticLength? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some 0
+#guard staticLength? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .value)]⟩ == some 5
+#guard staticLength? [("V", "héllo")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) .value)]⟩ == some 5
+#guard staticLength? [] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.defaulting .useDefault true [.literal "héllo".toUTF8]))]⟩ == some 5
+#guard staticLength? [] ⟨⟨0, 0⟩, [.star]⟩ == none
+#guard staticLength? [("V", "x")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none) (.transform .attributes))]⟩ == none
+#guard staticLength? [] ⟨⟨0, 0⟩, [.escaped 195, .escaped 169]⟩ == some 1
+#guard staticLength? [] ⟨⟨0, 0⟩, [.escaped 255]⟩ == none
 /-- A `${V…operand}` defaulting word. -/
 def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
