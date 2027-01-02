@@ -118,6 +118,86 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
+/-! ## Redirection restoration at the evaluator -/
+
+/-- A builtin whose redirection fails reports `1` and keeps the
+world the failed sequence reached, restored to the pre-command
+descriptor view: the filesystem effects of the redirections that
+succeeded before the failure stay. -/
+theorem evalSimple_builtin_redirect_error {fuel : Nat} {w wSetup : World}
+    {env : Env} {prev : UInt8} {r : Redirection} {e : Errno}
+    (hr : runRedirs w env [r] = (.error e, wSetup)) :
+    evalSimple (fuel + 1) (w, env) prev
+        ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, [.redirection r]⟩ =
+      some (.normal 1, (restoreShellWorld w wSetup, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, leadingAssignments,
+    expandArgs, expandPrefix, staticString?, staticWord?, staticWords?,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil,
+    expandPartWords, expandParts, expandPart, hr,
+    SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList]
+
+/-- A builtin whose redirection succeeds reports its own status and
+keeps the setup world's shared filesystem, restored to the
+pre-command descriptor view. -/
+theorem evalSimple_builtin_redirect_ok {fuel : Nat} {w wSetup : World}
+    {env : Env} {prev : UInt8} {r : Redirection}
+    (hr : runRedirs w env [r] = (.ok (), wSetup)) :
+    evalSimple (fuel + 1) (w, env) prev
+        ⟨.word ⟨⟨0, 0⟩, [.literal "true".toUTF8]⟩, [.redirection r]⟩ =
+      some (.normal 0, (restoreShellWorld w wSetup, env)) := by
+  simp [evalSimple, OneOrMore.toList, redirections, leadingAssignments,
+    expandArgs, expandPrefix, staticString?, staticWord?, staticWords?,
+    expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil,
+    expandPartWords, expandParts, expandPart, hr,
+    SimplePartF.redirection?, List.filterMap,
+    fromUTF8?_toByteArray_toList]
+
+/-- A compound command whose redirection fails reports `1` and
+keeps the world the failed sequence reached, restored to the
+pre-command descriptor view. -/
+theorem evalCompound_redirect_error {fuel : Nat} {w wSetup : World}
+    {env : Env} {prev : UInt8} {form : Compound} {r : Redirection} {e : Errno}
+    (hr : runRedirs w env [r] = (.error e, wSetup)) :
+    evalCompound (fuel + 1) (w, env) prev form [r] =
+      some (.normal 1, (restoreShellWorld w wSetup, env)) := by
+  simp only [evalCompound, hr]
+
+/-- A non-subshell compound command keeps its body's environment
+and its body's shared filesystem, restored to the pre-command
+descriptor view. -/
+theorem evalCompound_body_restore {fuel : Nat} {w wSetup wAfter : World}
+    {env envAfter : Env} {prev : UInt8} {form : Compound} {r : Redirection}
+    {flow : ExitFlow}
+    (hr : runRedirs w env [r] = (.ok (), wSetup))
+    (hb : evalCompoundBody (fuel + 1) (wSetup, env) prev form =
+      some (flow, (wAfter, envAfter)))
+    (hform : ∀ b, form ≠ .subshell b) :
+    evalCompound (fuel + 1) (w, env) prev form [r] =
+      some (flow, (restoreShellWorld w wAfter, envAfter)) := by
+  cases form with
+  | subshell _ => exact absurd rfl (hform _)
+  | braceGroup _ => simp only [evalCompound, hr, hb]
+  | ifThen _ _ => simp only [evalCompound, hr, hb]
+  | loop _ _ _ => simp only [evalCompound, hr, hb]
+  | iterate _ _ _ _ => simp only [evalCompound, hr, hb]
+  | arithmeticFor _ _ _ _ => simp only [evalCompound, hr, hb]
+  | caseOf _ _ => simp only [evalCompound, hr, hb]
+  | arithmetic _ => simp only [evalCompound, hr, hb]
+  | conditional _ => simp only [evalCompound, hr, hb]
+
+/-- A subshell keeps its filesystem writes but not its environment:
+the result is the child's status over the pre-command environment,
+with the shared filesystem restored onto the pre-command view. -/
+theorem evalCompound_subshell_restore {fuel : Nat} {w wSetup wAfter : World}
+    {env envAfter : Env} {prev : UInt8} {body : CommandList} {r : Redirection}
+    {flow : ExitFlow}
+    (hr : runRedirs w env [r] = (.ok (), wSetup))
+    (hb : evalCompoundBody (fuel + 1) (wSetup, env) prev (.subshell body) =
+      some (flow, (wAfter, envAfter))) :
+    evalCompound (fuel + 1) (w, env) prev (.subshell body) [r] =
+      some (.normal (flowStatus flow), (restoreShellWorld w wAfter, env)) := by
+  simp only [evalCompound, hr, hb]
 /-! ## Glob matching laws -/
 
 /-- The empty pattern matches the empty subject. -/
