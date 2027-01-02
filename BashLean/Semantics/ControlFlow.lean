@@ -1,5 +1,6 @@
 import BashLean.Semantics.Builtins
 import BashLean.Semantics.Echo
+import BashLean.Semantics.UMask
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -45,13 +46,16 @@ What is modelled:
 * A simple command expands its leading assignments and its words with
   the statically determined fragment (`staticString?`). A command
   made only of assignments updates the environment and returns `0`.
-  Prefix assignments to a real command are visible while the command
+* Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
   `false`, `:` and `exit` are modelled directly, `let` evaluates its
   arguments as arithmetic expressions, `return` reports `2` outside a
   function (this layer defines no functions), `echo` writes through
-  `World.syscall (.write 1 …)`, and the other builtins
-  (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
+  `World.syscall (.write 1 …)`, `umask` reads and sets the process
+  mask through the `umask` syscall (carrying the new mask back over
+  the restored process table), and the other builtins
+  (`unmodelledBuiltins`) are rejected. Every other command name goes
+  through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
   failed lookup reports `127` with the world unchanged. Immediate
@@ -73,22 +77,16 @@ What is modelled:
   * `case` matches its statically expanded subject against patterns
   compiled by `compilePatParts` with a fuel-bounded backtracking
   matcher anchored at both ends (`*` consumes any byte run, `?` and
-  bracket classes consume one byte, and extended patterns
-  `?(…)`, `*(…)`, `+(…)`, `@(…)` and `!(…)` consume the repetitions
-  of their alternatives), honouring `;;`, `;&` and `;;&`.
-  `[[ … ]]` pattern comparisons (`=`, `==`, `!=`) match the expanded
-  left operand against the right operand compiled by the same
-  `compilePatParts` (quoted parts stay literal, unquoted expansions
-  are re-read as glob syntax), and the numeric comparisons
-  (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
-  both operands as arithmetic with `evalArithText` (unset and
-  non-numeric values read as `0`; an arithmetic error in an operand
-  makes the comparison false, and increments and assignments inside
-  a comparison persist for later conditions). `[[ … ]]` answers file
-  tests from the OS filesystem; regexes and `-R` / `-o` options still
-  reject.
-  `((  …  ))` evaluates the
-  arithmetic fragment and reports `0` when nonzero, `1` when zero.
+  bracket classes consume one byte, extended patterns consume
+  repetitions of their alternatives), honouring `;;`, `;&` and
+  `;;&`. `[[ … ]]` pattern comparisons match the expanded left
+  operand against the right operand compiled by the same
+  `compilePatParts`; numeric comparisons evaluate both operands as
+  arithmetic with `evalArithText` (an arithmetic error makes the
+  comparison false, and side effects persist). `[[ … ]]` answers
+  file tests from the OS filesystem; regexes and `-R` / `-o`
+  options still reject. `((  …  ))` reports `0` when nonzero, `1`
+  when zero.
   `[[ … ]]` evaluates the conditional fragment against the static
   word expansion.
 * `(( expr ))` as a command and `for (( … ))` use the same verified
@@ -253,6 +251,7 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             match runEcho wSetup args with
             | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
             | none => none
+          | "umask" => (runUMask wSetup args).map fun p => (.normal p.1, (restoreUMaskWorld w p.2, env))
           | "return" =>
             -- No function definition is modelled, so there is no
             -- enclosing function to return from. Bash 5.2 still

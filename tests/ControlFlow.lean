@@ -301,6 +301,85 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "echo a || false" == some 1
 #guard statusOf "echo a && false" == some 1
 
+-- `umask` sets the current process's mask through the `umask`
+-- syscall; the mask survives `restoreShellWorld` and later file
+-- creation sees it through `applyUmask`. A query writes through
+-- descriptor `1`, so a redirection captures it; on the default
+-- world descriptor `1` is closed, so a bare query reports `1`.
+def umaskOf (src : String) : Option UInt32 :=
+  (runSrc src).bind fun p => (p.2.1.fs.procs.get p.2.1.pid).map (·.umask)
+def umaskFileMode (src : String) : Option UInt32 :=
+  (runSrc src).bind fun p => (p.2.1.resolve "out").toOption.map fun r => r.2.2.mode
+#guard umaskOf "umask 027" == some 0o027
+#guard umaskOf "umask 0777" == some 0o777
+#guard statusOf "umask 7777" == some 1
+#guard umaskOf "umask 7777" == some 0o022
+#guard statusOf "umask 1000" == some 1
+#guard umaskOf "umask 1000" == some 0o022
+#guard umaskOf "umask 0002" == some 0o002
+#guard umaskOf "umask 0" == some 0
+#guard statusOf "umask 10000" == some 1
+#guard umaskOf "umask 10000" == some 0o022
+#guard statusOf "umask 888" == some 1
+#guard statusOf "umask 8" == some 1
+#guard statusOf "umask 22x" == some 1
+#guard statusOf "umask ''" == some 1
+#guard statusOf "umask +22" == some 1
+#guard umaskOf "umask 027; umask 077" == some 0o077
+#guard statusOf "umask 027; umask 888" == some 1
+#guard umaskOf "umask 027; umask 888" == some 0o027
+#guard umaskOf "umask 022 extra ignored" == some 0o022
+#guard umaskOf "umask 022 077" == some 0o022
+#guard umaskOf "umask -- 027" == some 0o027
+#guard statusOf "umask -- -S" == some 1
+#guard umaskOf "umask -" == some 0o022
+#guard statusOf "umask -z" == some 2
+#guard statusOf "umask -x" == some 2
+#guard umaskOf "umask -z" == some 0o022
+#guard umaskOf "umask 022; umask u=rwx,go=rx" == some 0o022
+#guard umaskOf "umask 022; umask -S u=rx" == some 0o0222
+#guard umaskOf "umask 022; umask -S u+r" == some 0o022
+#guard umaskOf "umask 022; umask -S u-r" == some 0o0422
+#guard umaskOf "umask 022; umask -S u=" == some 0o0722
+#guard umaskOf "umask 022; umask -S go=" == some 0o0077
+#guard umaskOf "umask 022; umask -S a=" == some 0o777
+#guard umaskOf "umask 022; umask -S ug=rw" == some 0o0112
+#guard umaskOf "umask 022; umask -S u=rw+x" == some 0o0022
+#guard umaskOf "umask 022; umask -S u=rw+x-r" == some 0o0422
+#guard umaskOf "umask 022; umask -S '=rwx'" == some 0o0000
+#guard umaskOf "umask 022; umask -S u=rw," == some 0o022
+#guard statusOf "umask 022; umask -S u=rw," == some 1
+#guard statusOf "umask 022; umask -S ',u=r'" == some 1
+#guard statusOf "umask 022; umask -S x=r" == some 1
+#guard statusOf "umask 022; umask -S u=q" == some 1
+#guard statusOf "umask 022; umask -S u" == some 1
+#guard statusOf "umask 022; umask -S u=r,garbage" == some 1
+#guard statusOf "umask 022; umask -S ''" == some 1
+#guard umaskOf "umask 022; umask -S u=rw" == some 0o0122
+#guard statusOf "umask > out" == some 0
+#guard statusOf "umask -S > out" == some 0
+#guard statusOf "umask -p > out" == some 0
+#guard statusOf "umask -p -S > out" == some 0
+#guard statusOf "umask -pS > out" == some 0
+#guard statusOf "umask -Sp > out" == some 0
+#guard statusOf "umask -p 027" == some 0
+#guard umaskOf "umask -p 027" == some 0o027
+#guard statusOf "umask -S 027" == some 0
+#guard umaskOf "umask -S 027" == some 0o027
+#guard statusOf "umask -ppS 077" == some 0
+#guard umaskOf "umask -ppS 077" == some 0o077
+#guard umaskOf "umask 077; umask 022; umask" == some 0o022
+#guard umaskFileMode "umask 022; true > out" == some (0o666 &&& ~~~(0o022 &&& 0o777))
+#guard umaskFileMode "umask 077; true > out" == some (0o666 &&& ~~~(0o077 &&& 0o777))
+#guard umaskFileMode "umask -S 'u=rwx,go=rx'; true > out" == some (0o666 &&& ~~~(0o022 &&& 0o777))
+#guard umaskFileMode "umask 000; true > out" == some 0o666
+#guard symbolicMask 0o022 == "u=rwx,g=rx,o=rx"
+#guard symbolicMask 0o777 == "u=,g=,o="
+#guard symbolicMask 0 == "u=rwx,g=rwx,o=rwx"
+#guard octalDigits 0o022 == "0022"
+#guard octalDigits 0o777 == "0777"
+#guard octalDigits 0 == "0000"
+
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
 -- and keeps the environment reached at the failure, while a zero

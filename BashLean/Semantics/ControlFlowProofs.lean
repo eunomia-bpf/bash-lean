@@ -186,20 +186,20 @@ and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     {name : String} (h : w.pathLookup env name = none)
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo" ∧ name ≠ "umask")
     (hb : unmodelledBuiltins.contains name = false) (he : name ≠ "") :
     evalSimple (fuel + 1) (w, env) 0
         ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ =
       some (.normal 127, (w, env)) := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hn
+  have hm : name ∉ unmodelledBuiltins := by simpa using hb
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     runExternal, h, he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
-    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
-  have hm : name ∉ unmodelledBuiltins := by simpa using hb
-  simp [h1, h2, h3, h4, h5, h6, h7, hm]
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self,
+    h1, h2, h3, h4, h5, h6, h7, h8, hm]
 
 /-- A builtin that the evaluator does not model rejects, also if `PATH` has a
 command with its name. -/
@@ -208,17 +208,17 @@ theorem evalSimple_unmodelled {fuel : Nat} {w : World} {env : Env} {prev : UInt8
     evalSimple (fuel + 1) (w, env) prev
       ⟨.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩, []⟩ = none := by
   have hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo" := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo" ∧ name ≠ "umask" := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> revert hb <;> decide
   have he : name ≠ "" := by rintro rfl; revert hb; decide
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hn
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs, leadingAssignments,
     expandPrefix, staticString?, staticWord?, staticWords?, expandPartsWords,
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     he, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
-  simp [h1, h2, h3, h4, h5, h6, h7, hb]
+  simp [h1, h2, h3, h4, h5, h6, h7, h8, hb]
 
 /-! ## `let` and `return` builtins -/
 
@@ -277,14 +277,14 @@ theorem evalSimple_prefix_external
     (hExec : runExternal w envRun name [arg] = some (st, wAfter))
     (hne : name ≠ "" ∧ arg ≠ "")
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo" ∧ name ≠ "umask")
     (hb : unmodelledBuiltins.contains name = false) :
     evalSimple (fuel + 2) (w, env) prev
         ⟨.assignment a,
           [.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩,
            .word ⟨⟨0, 0⟩, [.literal arg.toUTF8]⟩]⟩ =
       some (.normal st, (restoreShellWorld w wAfter, env)) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     leadingAssignments, List.filterMap, SimplePartF.redirection?,
@@ -293,7 +293,7 @@ theorem evalSimple_prefix_external
     expandPartWords, expandParts, expandPart, expandArgs, ha, hExec, hb,
     fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨hn0, ha0⟩ := hne
-  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, hm, hExec]
+  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, h7, h8, hm, hExec]
 /-! ## Case arm selection and status -/
 
 section
