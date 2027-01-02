@@ -422,7 +422,10 @@ def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
 
 /-- The arithmetic value of one `[[ … ]]` numeric-comparison operand:
 the expanded text evaluates with `evalArithText`, and an unparseable
-or erroneous operand reads as `0`, as in Bash. -/
+or erroneous operand reads as `0` with the environment reached at the
+failure. This helper only reads the value; `matchArith` evaluates the
+operands itself, so an arithmetic error can make the comparison
+false instead of reading as `0`. -/
 def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
   match staticString? env w with
   | none => none
@@ -432,23 +435,33 @@ def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
     | .ok v env2 => some (v, env2)
 
 /-- The numeric comparison of two `[[ … ]]` operands, evaluated as
-arithmetic. Operand evaluation threads its environment into the
-right-hand operand, but only the Boolean result is returned, so a
-`[[ … ]]` test never changes the environment. -/
-def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) : Option Bool :=
-  match arithOperand env lhs with
+arithmetic in source order. An operand whose text fails to parse or
+evaluate makes the comparison false, as in Bash, and the right
+operand is not evaluated when the left one fails; the environment
+reached at the failure, or after both operands on success, is
+returned, so side effects such as `X++` persist. A word outside the
+static fragment rejects the whole test. -/
+def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) :
+    Option (Bool × Env) :=
+  match staticString? env lhs with
   | none => none
-  | some (a, env') =>
-    match arithOperand env' rhs with
-    | none => none
-    | some (b, _) =>
-      some (match op with
-        | .eq => a == b
-        | .ne => a != b
-        | .lt => a < b
-        | .le => a ≤ b
-        | .gt => a > b
-        | .ge => a ≥ b
-        | _ => false)
+  | some lhsSrc =>
+    match evalArithText env lhsSrc with
+    | .err env' => some (false, env')
+    | .ok a env' =>
+      match staticString? env' rhs with
+      | none => none
+      | some rhsSrc =>
+        match evalArithText env' rhsSrc with
+        | .err env'' => some (false, env'')
+        | .ok b env'' =>
+          some (match op with
+            | .eq => a == b
+            | .ne => a != b
+            | .lt => a < b
+            | .le => a ≤ b
+            | .gt => a > b
+            | .ge => a ≥ b
+            | _ => false, env'')
 
 end BashLean.Semantics

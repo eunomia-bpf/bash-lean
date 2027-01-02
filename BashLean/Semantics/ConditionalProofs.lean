@@ -141,46 +141,72 @@ theorem arithOperand_unset {env : Env} {n : String}
   have hp : parseArith "" = some (.lit 0) := parseArith_empty
   simp [evalArithText, hp, evalArithDefault, evalArith_lit, wrap64]
 
-/-- `5 -eq 05` compares the arithmetic values, not the spellings. -/
+/-- `5 -eq 05` compares the arithmetic values, not the spellings,
+and leaves `Env` unchanged. -/
 theorem matchArith_eq_of_lit {env : Env} :
     matchArith env .eq ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩
-      ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some true := by
-  have h5 : arithOperand env ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some (5, env) :=
-    arithOperand_lit env
-  have h05 : arithOperand env ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some (5, env) := by
-    have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some "05" := by
-      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
-        fromUTF8?_toByteArray_toList]
-    rw [arithOperand, h1]
+      ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some (true, env) := by
+  have h5 : staticString? env ⟨⟨0, 0⟩, [.literal "5".toUTF8]⟩ = some "5" := by
+    simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+      fromUTF8?_toByteArray_toList]
+  have h05 : staticString? env ⟨⟨0, 0⟩, [.literal "05".toUTF8]⟩ = some "05" := by
+    simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+      fromUTF8?_toByteArray_toList]
+  have e5 : evalArithText env "5" = .ok 5 env := by
+    have hp : parseArith "5" = some (.lit 5) := parseArith_five
+    simp [evalArithText, hp, evalArithDefault, evalArith_lit, wrap64]
+  have e05 : evalArithText env "05" = .ok 5 env := by
     have hp : parseArith "05" = some (.lit 5) := parseArith_05
     simp [evalArithText, hp, evalArithDefault, evalArith_lit, wrap64]
-  simp only [matchArith, h5, h05]
+  simp only [matchArith, h5, h05, e5, e05]
   rfl
 
 /-- `hello -eq 1` is false: a non-numeric operand reads as `0`. -/
 theorem matchArith_nonNumeric_eq {env : Env}
     (henv : Env.lookup env "hello" = none) :
     matchArith env .eq ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩
-      ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some false := by
-  have hh : arithOperand env ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some (0, env) := by
-    have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some "hello" := by
-      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
-        fromUTF8?_toByteArray_toList]
-    rw [arithOperand, h1]
+      ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some (false, env) := by
+  have hh : staticString? env ⟨⟨0, 0⟩, [.literal "hello".toUTF8]⟩ = some "hello" := by
+    simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+      fromUTF8?_toByteArray_toList]
+  have h1 : staticString? env ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some "1" := by
+    simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
+      fromUTF8?_toByteArray_toList]
+  have eh : evalArithText env "hello" = .ok 0 env := by
     have hp : parseArith "hello" = some (.var "hello") := parseArith_hello
     have he : evalArithDefault env (.var "hello") = .ok 0 env := by
       unfold evalArithDefault defaultFuel
       simp [evalArith, lookupArith, henv]
     simp [evalArithText, hp, he]
-  have h1 : arithOperand env ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some (1, env) := by
-    have hs : staticString? env ⟨⟨0, 0⟩, [.literal "1".toUTF8]⟩ = some "1" := by
-      simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart,
-        fromUTF8?_toByteArray_toList]
-    rw [arithOperand, hs]
+  have e1 : evalArithText env "1" = .ok 1 env := by
     have hp : parseArith "1" = some (.lit 1) := parseArith_one
     simp [evalArithText, hp, evalArithDefault, evalArith_lit, wrap64]
-  simp only [matchArith, hh, h1]
+  simp only [matchArith, hh, h1, eh, e1]
   rfl
+
+/-- A left operand that fails to parse or evaluate makes the
+comparison false with the environment reached at the failure, and
+the right operand is not evaluated. This is the general form of
+`08 -eq 1` and `1/0 -eq 0` being false rather than a comparison
+against `0`. -/
+theorem matchArith_left_error {env : Env} {lhs rhs : Word} {src : String}
+    {env' : Env} (h : staticString? env lhs = some src)
+    (he : evalArithText env src = .err env') :
+    matchArith env .eq lhs rhs = some (false, env') := by
+  simp only [matchArith, h, he]
+
+/-- A right operand that fails makes the comparison false with the
+environment after the left operand, not a comparison of the left
+value against `0`: the general form of `1 -eq 1/0`, and of
+`X++ -eq 1/0` leaving `X` incremented. -/
+theorem matchArith_right_error {env env' env'' : Env} {lhs rhs : Word}
+    {lhsSrc rhsSrc : String} {a : Int}
+    (hl : staticString? env lhs = some lhsSrc)
+    (el : evalArithText env lhsSrc = .ok a env')
+    (hr : staticString? env' rhs = some rhsSrc)
+    (er : evalArithText env' rhsSrc = .err env'') :
+    matchArith env .eq lhs rhs = some (false, env'') := by
+  simp only [matchArith, hl, el, hr, er]
 
 
 /-- The empty arm leaves the subject unchanged, at any fuel. -/
