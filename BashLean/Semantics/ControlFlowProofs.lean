@@ -271,7 +271,8 @@ theorem evalCaseArmsLast_fallThrough_final {tail : CaseArmF Command}
       ⟨[(arm, .fallThrough)], some tail⟩ test last =
       (evalList fuel next st tail.body).map fun
         | (.normal rc, s) => (.normal (caseArmStatus tail.body rc), s)
-        | (.exit rc, s) => (.exit rc, s) := by
+        | (.exit rc, s) => (.exit rc, s)
+        | (.abort rc, s) => (.abort rc, s) := by
   rw [evalCaseArmsLast_selected hit run]
   simp only [evalCaseArmsLast, Bool.false_eq_true, ↓reduceIte]
   cases evalList fuel next st tail.body with
@@ -332,6 +333,7 @@ theorem evalIterateValues_last {fuel : Nat} {state state' : ShellState} {prev : 
   cases flow with
   | normal st => simp [evalIterateValues, h, flowIsExit, flowStatus, evalIterateValues_nil]
   | exit st => simp [evalIterateValues, h, flowIsExit, flowStatus]
+  | abort st => simp [evalIterateValues, h, flowIsExit, flowStatus]
 
 /-- A background separator rejects the whole list before any chain
 runs, whatever the incoming status is. -/

@@ -38,6 +38,7 @@ import BashLean.Semantics.PipelineWire
 import BashLean.Semantics.ForkStage
 import BashLean.Semantics.DupPlan
 import BashLean.Semantics.Arithmetic
+import BashLean.Semantics.ArithmeticProofs
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.ArithParseProofs
 import BashLean.Semantics.ArithParseChainProofs
