@@ -348,19 +348,48 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "\\12")] (trWord .promptString) == some "\n".toUTF8.toList
 #guard staticWord? [("V", "\\12x")] (trWord .promptString) == some "\\12x".toUTF8.toList
 #guard staticWord? [("V", "\\q\\x41")] (trWord .promptString) == some "\\q\\x41".toUTF8.toList
-#guard staticWord? [("V", "\\$x\\`y")] (trWord .promptString) == some "#x`y".toUTF8.toList
+#guard staticWord? [("V", "\\`y")] (trWord .promptString) == some "`y".toUTF8.toList
 #guard staticWord? [("V", "abc\\")] (trWord .promptString) == some "abc\\".toUTF8.toList
 #guard staticWord? [] (trWord .promptString) == some []
 #guard staticWord? [("V", "é")] (trWord .promptString) == none
+-- @P keeps supported octal bytes: letters, digits, control bytes and high bytes.
+#guard staticWord? [("V", "\\036x")] (trWord .promptString) == some [30, 120]
+#guard staticWord? [("V", "\\377x")] (trWord .promptString) == some [255, 120]
+#guard staticWord? [("V", "\\101")] (trWord .promptString) == some "A".toUTF8.toList
 -- @P rejects state escapes and any raw `$` or backtick (a substitution).
 #guard staticWord? [("V", "\\u")] (trWord .promptString) == none
 #guard staticWord? [("V", "\\!")] (trWord .promptString) == none
 #guard staticWord? [("V", "\\H")] (trWord .promptString) == none
 #guard staticWord? [("V", "\\t")] (trWord .promptString) == none
 #guard staticWord? [("V", "\\w")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\v")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\D{%Y}")] (trWord .promptString) == none
 #guard staticWord? [("V", "$x")] (trWord .promptString) == none
 #guard staticWord? [("V", "`echo hi`")] (trWord .promptString) == none
 #guard staticWord? [("V", "$(echo hi)")] (trWord .promptString) == none
+-- @P rejects `\$` (root-dependent) and octal bytes Bash re-expands or
+-- treats specially: `$`, space, quote, backslash, markers, backtick.
+#guard staticWord? [("V", "\\$x")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\044{X}")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\044?")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\044")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\040x")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\047x")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\134x")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\133x")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\135x")] (trWord .promptString) == none
+#guard staticWord? [("V", "\\140x")] (trWord .promptString) == none
+-- A quoted @P redirection plans no open for an unsupported value.
+#guard planFile [("V", "\\044{X}")] .output .implicitFd .write
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.braced false (.variable "V".toUTF8 none)
+      (.transform .promptString))]]⟩ == none
+#guard planFile [("V", "\\101")] .output .implicitFd .write
+    ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.braced false (.variable "V".toUTF8 none)
+      (.transform .promptString))]]⟩ ==
+  some [.open "A" { access := .wronly, creat := true, trunc := true } [1]]
+#guard (firstRedirs "cmd >\"${V@P}\"").map (planRedirs [("V", "\\044{X}")] ·) == some none
+#guard (firstRedirs "cmd >\"${V@P}\"").map (planRedirs [("V", "plain")] ·) ==
+  some (some [.open "plain" { access := .wronly, creat := true, trunc := true } [1]])
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1) (.transform .upper))]⟩ == none
 
 -- Assigning and error operators have no pure expansion.

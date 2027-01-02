@@ -194,11 +194,25 @@ def digitValueOf (base limit : Nat) (bs : List UInt8) : Nat :=
   go limit bs 0
 
 /-- Whether a `${NAME@P}` escape reads shell, user, host, time,
-history, job or working-directory state, so it is not statically
-determined: `!`, `#`, `@`, `A`, `H`, `T`, `V`, `W`, `d`, `h`, `j`,
-`l`, `s`, `t`, `u` and `w`. -/
+history, job, working-directory or version state, or, for `D`,
+formats a date: `!`, `#`, `@`, `A`, `D`, `H`, `T`, `V`, `W`, `d`,
+`h`, `j`, `l`, `s`, `t`, `u`, `v` and `w`. A bare `D` without a
+following `{` stays literal in Bash, but rejecting it keeps one
+state-free fragment; the `{...}` form reads the current time. -/
 def isStateEscapeP (c : UInt8) : Bool :=
-  [33, 35, 64, 65, 72, 84, 86, 87, 100, 104, 106, 108, 115, 116, 117, 119].contains c.toNat
+  [33, 35, 64, 65, 68, 72, 84, 86, 87, 100, 104, 106, 108, 115, 116, 117, 118, 119].contains c.toNat
+
+/-- Whether an octal escape in `${NAME@P}` decodes to a byte Bash
+re-expands or treats specially once it is produced: a space or
+punctuation byte (`32`–`47`, including the dollar sign `044` and
+the quote `047`), a backslash (`134`), a readline marker
+(`133`/`135`) or a backtick (`140`). Bash expands a produced `$`
+or backtick under `promptvars`, so the static fragment rejects
+all of them. Digits, letters, control bytes and high bytes stay
+supported, as do values of `0` or above `256`, which are dropped
+instead. -/
+def isPromptOctalReject (val : Nat) : Bool :=
+  32 ≤ val ∧ val ≤ 47 ∨ val == 92 ∨ val == 91 ∨ val == 93 ∨ val == 96
 
 /-- Whether a `${NAME@P}` escape is one of the four named control
 escapes Bash decodes in a prompt string. -/
@@ -207,20 +221,23 @@ def promptEscapeByte : UInt8 → Option UInt8
   | _ => none
 
 /-- Decode the state-free fragment of `${NAME@P}` on a byte string,
-returning `none` when the value reads shell state or runs a
-substitution. Every raw `$` or backtick would be expanded by Bash, so
-it rejects. A backslash before a state escape rejects; before `a`,
-`e`, `n` or `r` it yields the control byte; before `[` or `]` it is
-dropped (the readline marker); before a newline it is dropped; before
-`\` it yields one backslash; before `"` or `'` it yields the quote;
-before `$` it yields `#` (Bash's prompt escape for a dollar sign) and
-before a backtick it yields the bare character; before an
-octal digit it decodes exactly three digits, or one or two digits
-only at the end of the value, dropping an escape whose value is
-`0` or above `256`; before any other byte it stays literal,
-except that a control byte (`0`, `1`, `127`) or a byte above `127`
-is dropped, keeping the backslash. A trailing backslash stays
-literal, as do all other bytes. -/
+returning `none` when the value reads shell state, depends on the
+effective user, or runs a substitution. Every raw `$` or backtick
+would be expanded by Bash, so it rejects. A backslash before a
+state escape rejects; before `a`, `e`, `n` or `r` it yields the
+control byte; before `[` or `]` it is dropped (the readline
+marker); before a newline it is dropped; before `\` it yields one
+backslash; before `"` or `'` it yields the quote; before a backtick
+it yields the bare character; before `$` it rejects, since Bash
+yields `#` only for root and `$` otherwise; before an octal digit
+it decodes exactly three digits, or one or two digits only at the
+end of the value, dropping an escape whose value is `0` or above
+`256` and rejecting one whose value is a control byte, a space,
+a dollar sign, a quote, a backslash, a readline marker or a
+backtick (see `isPromptOctalReject`); before any other byte it
+stays literal, except that a control byte (`0`, `1`, `127`) or a
+byte above `127` is dropped, keeping the backslash. A trailing
+backslash stays literal, as do all other bytes. -/
 def decodePrompt : List UInt8 → Option (List UInt8)
   | [] => some []
   | b :: bs =>
@@ -231,7 +248,7 @@ def decodePrompt : List UInt8 → Option (List UInt8)
       | [] => some [92]
       | c :: cs =>
         if isStateEscapeP c then none
-        else if c == 36 then (35 :: ·) <$> decodePrompt cs
+        else if c == 36 then none
         else if c == 96 then (c :: ·) <$> decodePrompt cs
         else if c == 10 || c == 91 || c == 93 then decodePrompt cs
         else match promptEscapeByte c with
@@ -249,6 +266,7 @@ def decodePrompt : List UInt8 → Option (List UInt8)
               if k == 0 || k < 3 && !rest.isEmpty then
                 (92 :: c :: ·) <$> decodePrompt cs
               else if val == 0 || 256 ≤ val then decodePrompt rest
+              else if isPromptOctalReject val then none
               else (val.toUInt8 :: ·) <$> decodePrompt rest
 termination_by bs => bs.length
 decreasing_by
