@@ -313,17 +313,7 @@ theorem evalCase_retest_last {word : Word} {s : String}
 
 end
 
-/-- A `for` with `in` omitted rejects instead of claiming success:
-its iteration source is the positional parameters, which `Env`
-does not model, so `evalIterate` fails closed for any fuel,
-state, name and body. -/
-theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (name : ByteArray) (body : CommandList) :
-    evalIterate fuel state prev .forEach name .positional body = none := by
-  cases h : String.fromUTF8? name <;> simp [evalIterate, h]
-
 /-! ## Status threading laws -/
-
 /-- An omitted `in` iterates over the positional parameters, which
 the environment model does not carry, so the loop rejects instead
 of reporting success with the body unrun. -/
