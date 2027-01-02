@@ -118,11 +118,12 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [] (trWord .upper) == some []
 #guard staticWord? [] (trWord .lower) == some []
 #guard staticWord? [] (trWord .upperFirst) == some []
--- Non-ASCII values are locale-dependent, so every transform rejects them.
+-- Non-ASCII values are locale-dependent, so the case transforms reject them;
+-- the bytewise quoting transform admits them.
 #guard staticWord? [("V", "é")] (trWord .upper) == none
 #guard staticWord? [("V", "É")] (trWord .lower) == none
 #guard staticWord? [("V", "éabc")] (trWord .upperFirst) == none
-#guard staticWord? [("V", "é")] (trWord .quoted) == none
+#guard staticWord? [("V", "é")] (trWord .quoted) == some "'é'".toUTF8.toList
 #guard staticWord? [("V", "a\x01b")] (trWord .upper) == some "A\x01B".toUTF8.toList
 -- @Q: printable values take single quotes, with embedded quotes escaped.
 #guard staticWord? [("V", "abc")] (trWord .quoted) == some "'abc'".toUTF8.toList
@@ -140,9 +141,10 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "'")] (trWord .quoted) == some "\\'".toUTF8.toList
 #guard staticWord? [("V", "''")] (trWord .quoted) == some "''\\'''\\'''".toUTF8.toList
 #guard staticWord? [("V", "a'")] (trWord .quoted) == some "'a'\\'''".toUTF8.toList
--- Other transforms and non-variable parameters stay rejected.
-#guard staticWord? [("V", "abc")] (trWord .escaped) == none
+-- @E decodes ANSI-C escapes; prompt and attribute transforms stay rejected.
+#guard staticWord? [("V", "a\\nb")] (trWord .escaped) == some "a\nb".toUTF8.toList
 #guard staticWord? [("V", "abc")] (trWord .promptString) == none
+#guard staticWord? [("V", "abc")] (trWord .attributes) == none
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false (Parameter.positional 1) (.transform .upper))]⟩ == none
 
 -- Assigning and error operators have no pure expansion.
@@ -1195,5 +1197,33 @@ def dups (src : String) (expected : Result Unit) : Test := do
   call (.write 0 [90]) (.okNat 1)
   expect (.exitTo 1 0) (.ok ())
   call (.pread 0 1 0) (.okBytes [90])
+
+-- Transforms on plain named variables: case, escape decode, re-quoting.
+#guard staticWord? [("x", "a\\nb")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .escaped))]⟩ == some "a\nb".toUTF8.toList
+#guard staticWord? [("x", "a\\x41b")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .escaped))]⟩ == some "aAb".toUTF8.toList
+#guard staticWord? [("x", "a\\0b")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .escaped))]⟩ == some "a".toUTF8.toList
+#guard staticWord? [("x", "a\\q")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .escaped))]⟩ == some "a\\q".toUTF8.toList
+#guard staticWord? [("x", "hello")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .quoted))]⟩ == some "'hello'".toUTF8.toList
+#guard staticWord? [("x", "a'b")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .quoted))]⟩ == some "'a'\\''b'".toUTF8.toList
+#guard staticWord? [("x", "héllo")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .quoted))]⟩ == some "'héllo'".toUTF8.toList
+#guard staticWord? [("x", "hello world")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .assignment))]⟩ == some "x='hello world'".toUTF8.toList
+#guard staticWord? [("x", "")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .quoted))]⟩ == some "''".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .quoted))]⟩ == some []
+#guard staticWord? [("x", "abc")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .upper))]⟩ == some "ABC".toUTF8.toList
+#guard staticWord? [("x", "abc")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .promptString))]⟩ == none
+#guard staticWord? [("x", "abc")] ⟨⟨0, 0⟩, [.parameter (.braced false
+  (.variable "x".toUTF8 none) (.transform .attributes))]⟩ == none
 
 end RedirectionTests
