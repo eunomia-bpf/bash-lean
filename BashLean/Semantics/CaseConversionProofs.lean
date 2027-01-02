@@ -38,6 +38,79 @@ theorem expandChangeCase_none_all {env : Env} {n v : String}
   simp only [lookupVar, varName?, fromUTF8?_toUTF8, h, hv, ite_true]
   rw [applyCase_none_all]
 
+/-- An empty pattern is the identity for case conversion: the pattern
+compiles to no tokens, and no token matches the head byte. -/
+theorem applyCaseFuel_empty (upper : Bool) :
+    ∀ {fuel} (all : Bool) (v : List UInt8), v.length < fuel →
+      applyCaseFuel fuel upper all (some []) v = v := by
+  intro fuel
+  induction fuel with
+  | zero => intro all v hv; omega
+  | succ fuel ih =>
+    intro all v hv
+    cases v with
+    | nil => rfl
+    | cons b bs =>
+      have hpat : patternMatchesHead [] (b :: bs) = false := rfl
+      rw [applyCaseFuel.eq_4, hpat]
+      simp only [reduceIte, Bool.false_eq_true]
+      cases all with
+      | false => rfl
+      | true => simp only [if_true]; rw [ih true bs (by simp at hv; omega)]
+
+theorem applyCase_empty (upper all : Bool) (v : List UInt8) :
+    applyCase upper all (some []) v = v :=
+  applyCaseFuel_empty upper all v (by simp)
+
+theorem expandChangeCase_empty {env : Env} {n v : String}
+    {upper all : Bool}
+    (h : Env.lookup env n = some v)
+    (hv : v.toUTF8.toList.all (· < 128) = true) :
+    expandChangeCase env (.variable n.toUTF8 none) upper all (some []) =
+      some v.toUTF8.toList := by
+  have hsupp : caseSupported (some ([] : List GlobTok)) v.toByteArray.toList = true := by
+    show caseSupported (some ([] : List GlobTok)) v.toUTF8.toList = true
+    unfold caseSupported
+    simp only [hv, Bool.and_true]
+  simp [expandChangeCase, lookupVar, varName?, fromUTF8?_toByteArray, h,
+    compilePattern, hsupp, applyCase_empty]
+
+/-- An empty pattern is the identity for case toggling. -/
+theorem toggleApplyFuel_empty :
+    ∀ {fuel} (all : Bool) (v : List UInt8), v.length < fuel →
+      toggleApplyFuel fuel all (some []) v = v := by
+  intro fuel
+  induction fuel with
+  | zero => intro all v hv; omega
+  | succ fuel ih =>
+    intro all v hv
+    cases v with
+    | nil => rfl
+    | cons b bs =>
+      have hpat : patternMatchesHead [] (b :: bs) = false := rfl
+      rw [toggleApplyFuel.eq_4, hpat]
+      simp only [reduceIte, Bool.false_eq_true]
+      cases all with
+      | false => rfl
+      | true => simp only [if_true]; rw [ih true bs (by simp at hv; omega)]
+
+theorem toggleApply_empty (all : Bool) (v : List UInt8) :
+    toggleApply all (some []) v = v :=
+  toggleApplyFuel_empty all v (by simp)
+
+theorem expandToggleCase_empty {env : Env} {n v : String}
+    {all : Bool}
+    (h : Env.lookup env n = some v)
+    (hv : v.toUTF8.toList.all (· < 128) = true) :
+    expandToggleCase env (.variable n.toUTF8 none) all (some []) =
+      some v.toUTF8.toList := by
+  have hsupp : caseSupported (some ([] : List GlobTok)) v.toByteArray.toList = true := by
+    show caseSupported (some ([] : List GlobTok)) v.toUTF8.toList = true
+    unfold caseSupported
+    simp only [hv, Bool.and_true]
+  simp [expandToggleCase, lookupVar, varName?, fromUTF8?_toByteArray, h,
+    compilePattern, hsupp, toggleApply_empty]
+
 /-- A set ASCII variable with no pattern toggles the whole value when
 `all` is true. -/
 theorem expandToggleCase_none_all {env : Env} {n v : String}

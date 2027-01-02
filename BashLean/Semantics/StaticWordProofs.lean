@@ -272,14 +272,18 @@ theorem expandReplace_of_literal {env : Env} {n v : String}
     exact Or.inl ⟨repl, by simp [expandReplace, lookupVar, varName?,
       fromUTF8?_toByteArray, h, hp, hempty, hl.2, hparts, hre, hok, hparts']⟩
 
-/-- A glob metacharacter in the pattern rejects removal. -/
+/-- A glob metacharacter in the pattern rejects removal. The bad byte
+makes the pattern nonempty, so the empty-pattern branch does not
+apply. -/
 theorem expandRemove_glob_none {env : Env} {n v : String}
     {side : Side} {longest : Bool} {pattern : List WordPart} {pat : List UInt8}
     (h : Env.lookup env n = some v)
     (hp : expandParts env pattern = some pat)
     (hbad : literalBytesOk pat = false) :
     expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
+  have hne : pat ≠ [] := by
+    intro he; rw [he, literalBytesOk] at hbad; exact absurd hbad (by simp)
+  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad, hne]
 
 /-- A glob metacharacter in the pattern rejects replacement. -/
 theorem expandReplace_glob_none {env : Env} {n v : String}
@@ -288,24 +292,9 @@ theorem expandReplace_glob_none {env : Env} {n v : String}
     (hp : expandParts env pattern = some pat)
     (hbad : literalBytesOk pat = false) :
     expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad]
-
-/-- An empty pattern rejects removal. -/
-theorem expandRemove_empty_none {env : Env} {n v : String}
-    {side : Side} {longest : Bool} {pattern : List WordPart}
-    (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandRemove env (.variable n.toUTF8 none) side longest pattern = none := by
-  simp [expandRemove, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
-
-/-- An empty pattern rejects replacement. -/
-theorem expandReplace_empty_none {env : Env} {n v : String}
-    {mode : ReplaceMode} {pattern : List WordPart} {replacement : Option (List WordPart)}
-    (h : Env.lookup env n = some v)
-    (hp : expandParts env pattern = some []) :
-    expandReplace env (.variable n.toUTF8 none) mode pattern replacement = none := by
-  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp]
-
+  have hne : pat ≠ [] := by
+    intro he; rw [he, literalBytesOk] at hbad; exact absurd hbad (by simp)
+  simp [expandReplace, lookupVar, varName?, fromUTF8?_toByteArray, h, hp, hbad, hne]
 
 /-- The resolved lookup: an indirect `${!REF}` reads the variable
 named by `REF`'s value. -/

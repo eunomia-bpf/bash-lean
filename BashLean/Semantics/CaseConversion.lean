@@ -183,6 +183,7 @@ def caseSupported (pat : Option (List GlobTok)) (v : List UInt8) : Bool :=
   v.all (· < 128) && match pat with
     | none => true
     | some [t] => tokSupported t
+    | some [] => true
     | some _ => false
 
 /-- Scan a bracket class's members after its first member byte,
