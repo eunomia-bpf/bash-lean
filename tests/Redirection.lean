@@ -55,6 +55,24 @@ def firstRedirs (src : String) : Option (List Redirection) := Id.run do
 #guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "HOME".toUTF8 none) .length)]⟩
     == some "5".toUTF8.toList
 #guard staticWord? [] ⟨⟨0, 0⟩, [.parameter (.bare (.variable "MISSING".toUTF8 none))]⟩ == some []
+
+-- Tilde prefixes: `~` from HOME, `~+` from PWD, `~-` from OLDPWD.
+-- Unset HOME rejects (user-database fallback is not modelled); unset
+-- PWD/OLDPWD fall back to the literal `~+`/`~-` (the pre-`cd` state);
+-- named stems reject.
+#guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.tilde ByteArray.empty, .literal "/x".toUTF8]⟩
+    == some "/work/x".toUTF8.toList
+#guard staticWord? [("HOME", "")] ⟨⟨0, 0⟩, [.tilde ByteArray.empty]⟩ == some []
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde ByteArray.empty]⟩ == none
+#guard staticWord? [("PWD", "/p")] ⟨⟨0, 0⟩, [.tilde "+".toUTF8, .literal "/y".toUTF8]⟩
+    == some "/p/y".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde "+".toUTF8]⟩ == some "~+".toUTF8.toList
+#guard staticWord? [("OLDPWD", "/o")] ⟨⟨0, 0⟩, [.tilde "-".toUTF8]⟩ == some "/o".toUTF8.toList
+#guard staticWord? [] ⟨⟨0, 0⟩, [.tilde "-".toUTF8]⟩ == some "~-".toUTF8.toList
+#guard staticWord? [("HOME", "/work")] ⟨⟨0, 0⟩, [.tilde "root".toUTF8]⟩ == none
+#guard staticWord? [("HOME", "/work"), ("PWD", "/p"), ("OLDPWD", "/o")]
+    ⟨⟨0, 0⟩, [.tilde ByteArray.empty, .literal ":".toUTF8, .tilde "+".toUTF8,
+      .literal ":".toUTF8, .tilde "-".toUTF8]⟩ == some "/work:/p:/o".toUTF8.toList
 /-- A `${V…operand}` defaulting word. -/
 def dfltWord (op : DefaultOp) (colon : Bool) (operand : List WordPart) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.braced false (.variable "V".toUTF8 none)
