@@ -3,6 +3,7 @@ import BashLean.Semantics.Redirection
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.FileTest
 import BashLean.Parser.Parser
 
 /-! # Generic shell control-flow evaluator
@@ -70,8 +71,11 @@ What is modelled:
   are re-read as glob syntax), and the numeric comparisons
   (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) evaluate
   both operands as arithmetic with `evalArithText` (unset and
-  non-numeric values read as `0`). `[[ … ]]` still rejects file
-  tests, regexes and `-R` / `-o` options.
+  non-numeric values read as `0`). File tests (`-e`, `-d`, `-f`,
+  `-L`, `-r`, `-w`, `-x`, `-s`, `-O`, `-G`, `-g`, `-u`, `-k`, `-a`,
+  `-h` and the binary `-ef`, `-nt`, `-ot`) are answered from the
+  world's filesystem by `fileTest` / `fileTest2`. `[[ … ]]` still
+  rejects regexes and `-R` / `-o` options.
   `((  …  ))` evaluates the
   arithmetic fragment and reports `0` when nonzero, `1` when zero.
   `[[ … ]]` evaluates the conditional fragment against the static
@@ -596,17 +600,19 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     | none => some (.normal 1, state)
     | some (v, env') => some (.normal (if v == 0 then 1 else 0), (w, env'))
 
-/-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
-is expanded; file tests, regexes and `-R` / `-o` options reject. -/
+/-- Evaluate a `[[ … ]]` conditional. File tests are answered from
+the world's filesystem by `fileTest` / `fileTest2`; `-z` / `-n`
+stay string tests and `-v` stays an environment test. Regexes and
+`-R` / `-o` options reject. -/
 def evalConditional (fuel : Nat) (state : ShellState) (prev : UInt8)
     (expr : Conditional Word) : Option FlowResult :=
-  match evalConditionalBool fuel state.2 expr with
+  match evalConditionalBool fuel state.1 state.2 expr with
   | none => none
   | some b => some (.normal (if b then 0 else 1), state)
 
 /-- The boolean value of a conditional expression, or `none` when a
 sub-form is outside the static fragment. -/
-def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
+def evalConditionalBool (fuel : Nat) (w : World) (env : Env) (expr : Conditional Word) :
     Option Bool :=
   match fuel with
   | 0 => none
@@ -617,32 +623,47 @@ def evalConditionalBool (fuel : Nat) (env : Env) (expr : Conditional Word) :
       | none => none
       | some s => some (s != "")
     | .negate arg =>
-      match evalConditionalBool fuel env arg with
+      match evalConditionalBool fuel w env arg with
       | none => none
       | some b => some (!b)
-    | .group arg => evalConditionalBool fuel env arg
+    | .group arg => evalConditionalBool fuel w env arg
     | .connect .andThen lhs rhs =>
-      match evalConditionalBool fuel env lhs with
+      match evalConditionalBool fuel w env lhs with
       | none => none
       | some false => some false
-      | some true => evalConditionalBool fuel env rhs
+      | some true => evalConditionalBool fuel w env rhs
     | .connect .orElse lhs rhs =>
-      match evalConditionalBool fuel env lhs with
+      match evalConditionalBool fuel w env lhs with
       | none => none
       | some true => some true
-      | some false => evalConditionalBool fuel env rhs
-    | .unary op w =>
-      match op, staticString? env w with
+      | some false => evalConditionalBool fuel w env rhs
+    | .unary op word =>
+      match op, staticString? env word with
       | .emptyString, some s => some (s == "")
       | .nonemptyString, some s => some (s != "")
       | .variableSet, some n => some ((Env.lookup env n).isSome)
-      | _, _ => none
+      | .option, some _ => none
+      | .nameRef, some _ => none
+      | _, some path => some (fileTest w op path)
+      | _, none => none
     | .binary .matchSingle lhs rhs => matchPattern env lhs rhs
     | .binary .matchDouble lhs rhs => matchPattern env lhs rhs
     | .binary .noMatch lhs rhs =>
       match matchPattern env lhs rhs with
       | none => none
       | some b => some (!b)
+    | .binary .sameFile lhs rhs =>
+      match staticString? env lhs, staticString? env rhs with
+      | some a, some b => some (fileTest2 w .sameFile a b)
+      | _, _ => none
+    | .binary .newer lhs rhs =>
+      match staticString? env lhs, staticString? env rhs with
+      | some a, some b => some (fileTest2 w .newer a b)
+      | _, _ => none
+    | .binary .older lhs rhs =>
+      match staticString? env lhs, staticString? env rhs with
+      | some a, some b => some (fileTest2 w .older a b)
+      | _, _ => none
     | .binary op lhs rhs =>
       match op with
       | .eq => matchArith env .eq lhs rhs

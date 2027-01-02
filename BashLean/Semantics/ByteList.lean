@@ -114,5 +114,11 @@ theorem staticWord?_names_multibyte_sep :
     staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")]
         ⟨⟨0, 0⟩, [.parameter (.names "ZZ".toUTF8 .star)]⟩ =
       some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
-  simp only [staticWord?, expandParts, expandPart, expandNames_star_multibyte_sep, List.append_nil]
+  have hm : listMeasure [.parameter (.names "ZZ".toUTF8 .star)] = 1 := by
+    simp [listMeasure, partMeasure]
+  simp only [staticWord?, staticWords?, expandPartsWords, hm]
+  simp only [expandPartsWordsAux, expandPartWords, expandPart,
+    expandNames_star_multibyte_sep, List.append_nil, List.isEmpty_iff,
+    List.flatMap_cons, List.flatMap_nil, List.map_cons, List.map_nil]
+  rfl
 

@@ -126,7 +126,31 @@ expander counts Unicode code points for `${#X}`. For `X=λ中` that gives
 2, as in Bash 5.2.37 with `LC_ALL=C.UTF-8`. With `LC_ALL=C` the same
 Bash counts 5 bytes. The model does not track runtime locale changes.
 
-## 6. Case arm results
+## 6. `[[ … ]]` file tests
+
+`lake env lean tests/FileTest.lean` parses `[[ … ]]` file tests and
+evaluates them against a fixture world built from the OS model's own
+filesystem: a nonempty regular file, a directory, a symlink to the
+file, a dangling symlink and an empty file. `fileTest` and
+`fileTest2` (`BashLean/Semantics/FileTest.lean`) resolve each operand
+with the model's own path resolution, following symlinks except for
+`-h` / `-L`, which inspect the final component itself, so a dangling
+link satisfies `-L` but not `-e` and a link to a directory satisfies
+`-f` but not `-d`. `-r` / `-w` / `-x` use the model's `checkPerm`
+for the calling process; `-s` is a nonzero `Inode.size`; `-O` / `-G`
+compare against the calling process's uid and gid; `-g` / `-u` / `-k`
+read the setgid, setuid and sticky mode bits. `-b`, `-c`, `-p`,
+`-S` and `-t` report `false`: the model's inode kinds are only
+regular files, directories and symlinks, and no terminal is modelled.
+`-ef` compares resolved inode numbers; `-nt` / `-ot` compare
+modification times, with either operand failing to resolve reporting
+`false`. `-z` / `-n` stay string tests and `-v` stays an environment
+test; regexes and `-R` / `-o` options still reject. Tamper checks
+strip every permission bit from the fixture file and set only its
+setgid bit, and the answers flip accordingly, so the tests read the
+filesystem rather than a constant.
+
+## 7. Case arm results
 
 `evalCase` expands the subject once. The result starts at zero. When
 `;;&` resumes pattern testing, a miss leaves the last selected arm's
