@@ -571,7 +571,7 @@ if __name__ == "__main__":
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
-# ${V@Q} and ${V@E}. ``None`` means V is unset. The expected values
+# ${V@Q}, ${V@K}, ${V@k} and ${V@E}. ``None`` means V is unset. The expected values
 # are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
 # same inputs. @A and @a report the export attribute, which the Lean model
 # does not record, so only the unset cases (which expand to empty) are
@@ -607,6 +607,34 @@ TRANSFORM_CASES = [
     ("'", "Q", "\\'"),
     ("''", "Q", "''\\'''\\'''"),
     ("a'", "Q", "'a'\\'''"),
+    # @K and @k quote a scalar exactly as @Q does (no IFS in the model
+    # to split on), including the $'…' form for control bytes.
+    ("abc", "K", "'abc'"),
+    ("", "K", "''"),
+    ("a b", "K", "'a b'"),
+    ("a'b", "K", "'a'\\''b'"),
+    ("a\\b", "K", "'a\\b'"),
+    (None, "K", ""),
+    ("a\nb", "K", "$'a\\nb'"),
+    ("a\tb", "K", "$'a\\tb'"),
+    ("a\x01b", "K", "$'a\\001b'"),
+    ("a\x7fb", "K", "$'a\\177b'"),
+    ("'", "K", "\\'"),
+    ("''", "K", "''\\'''\\'''"),
+    ("a'", "K", "'a'\\'''"),
+    ("abc", "k", "'abc'"),
+    ("", "k", "''"),
+    ("a b", "k", "'a b'"),
+    ("a'b", "k", "'a'\\''b'"),
+    ("a\\b", "k", "'a\\b'"),
+    (None, "k", ""),
+    ("a\nb", "k", "$'a\\nb'"),
+    ("a\tb", "k", "$'a\\tb'"),
+    ("a\x01b", "k", "$'a\\001b'"),
+    ("a\x7fb", "k", "$'a\\177b'"),
+    ("'", "k", "\\'"),
+    ("''", "k", "''\\'''\\'''"),
+    ("a'", "k", "'a'\\'''"),
     (None, "A", ""),
     ("a\\tb\\nc", "E", "a\tb\nc"),
     ("a\\x41\\x4a\\101\\e[1m", "E", "aAJA\x1b[1m"),

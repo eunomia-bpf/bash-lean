@@ -27,15 +27,16 @@ slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
 `${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`,
-`${NAME@A}` and `${NAME@a}` on plain named variables (ASCII values only;
-see `expandTransform`), and pure arithmetic expansions `$(( ... ))` and
-`$[...]` (see `expandArith`). Every other construct — command or process
-substitution, mutating arithmetic, globs, tilde, brace expansion, the
-assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
-`${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
-expansion exists), the other transforms (`${NAME@P}`, `${NAME@K}`,
-`${NAME@k}`), positional and special parameters,
+`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@K}`,
+`${NAME@k}`, `${NAME@E}`, `${NAME@A}` and `${NAME@a}` on plain named
+variables (ASCII values only; see `expandTransform`), and pure
+arithmetic expansions `$(( ... ))` and `$[...]` (see `expandArith`).
+Every other construct — command or process substitution, mutating
+arithmetic, globs, tilde, brace expansion, the assigning defaults
+`${NAME=word}` / `${NAME:=word}` and the aborting `${NAME?word}` /
+`${NAME:?word}` (both change state or exit, so no pure expansion
+exists), the other transforms (`${NAME@P}`), positional and special
+parameters,
 subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
@@ -533,7 +534,9 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 /-- Expand a transform `${NAME@…}`. Only plain named variables with an
 ASCII value are statically determined, with an unset variable treated
 as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
-only the first, no pattern); `@Q` re-quotes the value's bytes; `@E`
+only the first, no pattern); `@Q`, `@K` and `@k` re-quote the value's
+bytes, since for a scalar the word-splitting quoting of `@K`/`@k`
+prints exactly as `@Q` (the model has no IFS to split on); `@E`
 decodes ANSI-C escapes in the value (see `decodeEscapes`). The other
 transforms depend on the shell's prompt, quoting and word-splitting
 state, so they return `none`, as do non-ASCII values. An unset variable
@@ -556,7 +559,7 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .upper => some (applyCase true true none bs)
         | .lower => some (applyCase false true none bs)
         | .upperFirst => some (applyCase true false none bs)
-        | .quoted => some (quoteBytes bs)
+        | .quoted | .quotedPairs | .splitPairs => some (quoteBytes bs)
         | .escaped => some (decodeEscapes bs)
         | _ => none
 
