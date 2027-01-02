@@ -160,16 +160,25 @@ def escapeByteE : UInt8 → Option UInt8
   | 118 => some 11 | 92 => some 92 | 39 => some 39 | 34 => some 34
   | 63 => some 63 | _ => none
 
-/-- Encode a Unicode code point as UTF-8 bytes, including the surrogate range, which Bash prints as its three-byte form. -/
+/-- Encode a Unicode code point as UTF-8 bytes, including the surrogate range, which Bash prints as its three-byte form. GNU Bash 5.2 uses the pre-2010 UTF-8 forms with five- and six-byte sequences for values that need them: `248` (payload `n / 16777216`) with four continuation bytes for `n < 2^26`, and `252` (payload `n / 1073741824`) with five continuation bytes for `n < 2^31`. A value of `2^31` or above has no such form: Bash drops the escape and keeps decoding the suffix, so it encodes as no bytes. -/
 def utf8OfCode (n : Nat) : List UInt8 :=
   if n < 128 then [n.toUInt8]
   else if n < 2048 then [(192 + n / 64).toUInt8, (128 + n % 64).toUInt8]
   else if n < 65536 then
     [(224 + n / 4096).toUInt8, (128 + (n / 64) % 64).toUInt8,
      (128 + n % 64).toUInt8]
-  else
+  else if n < 2097152 then
     [(240 + n / 262144).toUInt8, (128 + (n / 4096) % 64).toUInt8,
      (128 + (n / 64) % 64).toUInt8, (128 + n % 64).toUInt8]
+  else if n < 67108864 then
+    [(248 + n / 16777216).toUInt8, (128 + (n / 262144) % 64).toUInt8,
+     (128 + (n / 4096) % 64).toUInt8, (128 + (n / 64) % 64).toUInt8,
+     (128 + n % 64).toUInt8]
+  else if n < 2147483648 then
+    [(252 + n / 1073741824).toUInt8, (128 + (n / 16777216) % 64).toUInt8,
+     (128 + (n / 262144) % 64).toUInt8, (128 + (n / 4096) % 64).toUInt8,
+     (128 + (n / 64) % 64).toUInt8, (128 + n % 64).toUInt8]
+  else []
 
 /-- How many digits of `base` (8 or 16) occur at the head of `bs`, capped at `limit`. -/
 def digitCount : Nat → Nat → List UInt8 → Nat

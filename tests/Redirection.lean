@@ -302,6 +302,35 @@ def trWord (t : Transform) : Word :=
 #guard staticWord? [("V", "abc")] (trWord .escaped) == some "abc".toUTF8.toList
 #guard staticWord? [] (trWord .escaped) == some []
 #guard staticWord? [("V", "\\n\u00e9")] (trWord .escaped) == some "\n\u00e9".toUTF8.toList
+-- @E: long \U encodings use Bash 5.2's five- and six-byte forms at
+-- the 2^21, 2^26 and 2^31 thresholds; an oversized escape is
+-- dropped and the suffix survives (these bytes are not valid
+-- standard UTF-8, so the guards assert the byte list directly).
+#guard staticWord? [("V", "a\\U00200000z")] (trWord .escaped) ==
+  some [97, 248, 136, 128, 128, 128, 122]
+#guard staticWord? [("V", "a\\U007FFFFFz")] (trWord .escaped) ==
+  some [97, 248, 159, 191, 191, 191, 122]
+#guard staticWord? [("V", "a\\U00800000z")] (trWord .escaped) ==
+  some [97, 248, 160, 128, 128, 128, 122]
+#guard staticWord? [("V", "a\\U00FFFFFFz")] (trWord .escaped) ==
+  some [97, 248, 191, 191, 191, 191, 122]
+#guard staticWord? [("V", "a\\U01000000z")] (trWord .escaped) ==
+  some [97, 249, 128, 128, 128, 128, 122]
+#guard staticWord? [("V", "a\\U03FFFFFFz")] (trWord .escaped) ==
+  some [97, 251, 191, 191, 191, 191, 122]
+#guard staticWord? [("V", "a\\U04000000z")] (trWord .escaped) ==
+  some [97, 252, 132, 128, 128, 128, 128, 122]
+#guard staticWord? [("V", "a\\U3FFFFFFFz")] (trWord .escaped) ==
+  some [97, 252, 191, 191, 191, 191, 191, 122]
+#guard staticWord? [("V", "a\\U40000000z")] (trWord .escaped) ==
+  some [97, 253, 128, 128, 128, 128, 128, 122]
+#guard staticWord? [("V", "a\\U7FFFFFFFz")] (trWord .escaped) ==
+  some [97, 253, 191, 191, 191, 191, 191, 122]
+#guard staticWord? [("V", "a\\U80000000z")] (trWord .escaped) == some "az".toUTF8.toList
+#guard staticWord? [("V", "a\\UFFFFFFFFz")] (trWord .escaped) == some "az".toUTF8.toList
+-- The same byte result is not a UTF-8 string, so the command path
+-- (which reads argv through `staticString?`) rejects it.
+#guard staticString? [("V", "a\\U00200000z")] (trWord .escaped) == none
 -- @A reports the export attribute, which Env does not record, so a set
 -- variable rejects; an unset variable expands to empty, as Bash does.
 #guard staticWord? [("V", "abc")] (trWord .assignment) == none
