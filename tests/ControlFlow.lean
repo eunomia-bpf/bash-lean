@@ -345,9 +345,10 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "${U:-\"a\"}" == some 127
 -- An operand can give a quoted empty field: Bash has 127 for the first
 -- script and 7 for the second. The model rejects both.
-#guard runSrc "${U:-\"\"} exit 7" == none
-#guard runSrc "${U:+\"\"} exit 7" == none
-#guard runSrc "${U:-${V:-''}} exit 7" == none
+#guard parsedButUnsupported "X=; ${X+\"\"} exit 7"
+#guard parsedButUnsupported "${U:-\"\"} exit 7"
+#guard parsedButUnsupported "${U:+\"\"} exit 7"
+#guard parsedButUnsupported "${U:-${V:-''}} exit 7"
 #guard statusOf "X=old; X=new ${U:-\"\"}; [[ $X == old ]]" == none
 -- The words expand before the prefix assignments.
 #guard statusOf "X=true; X=false $X" == some 0
@@ -630,3 +631,58 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "[[ x = * ]]" == some 0
 -- A brace-free conditional operand still evaluates normally.
 #guard statusOf "[[ p1 = p1 ]]" == some 0
+-- Bash stops at the first arithmetic error: each effect before it stays, and
+-- no later effect occurs.
+#guard statusOf "A=5; (( A++ + )); [[ $A == 6 ]]" == some 0
+#guard statusOf "A=5; (( A++ A )); [[ $A == 6 ]]" == some 0
+#guard statusOf "A=5; (( 3 < A++ * ^ 0 )); [[ $A == 6 ]]" == some 0
+#guard statusOf "A=5; (( A++ 1a )); [[ $A == 6 ]]" == some 0
+#guard statusOf "B=5; (( 3 & & (B=7) )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( 1 <= & (B *= B) )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( 0 && (B=7) * )); [[ $B == 5 ]]" == some 0
+-- A complete assignment stays, also in an open group.
+#guard statusOf "B=5; (( B=3 x )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( 1 + (B=3 x) )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( B=3 + )); [[ $B == 5 ]]" == some 0
+-- An assignment operator after a value fails before the outer assignment.
+#guard statusOf "A=5; C=1; (( C = A++ = 2 )); [[ $A == 6 && $C == 1 ]]" == some 0
+-- Bash reads one token ahead, so an invalid token fails before the assignment.
+#guard statusOf "B=5; (( B=3 08 )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( B=3, 08 )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( B=3 @ )); [[ $B == 5 ]]" == some 0
+#guard statusOf "B=5; (( B=3, @ )); [[ $B == 3 ]]" == some 0
+#guard statusOf "B=5; (( B=3 A 08 )); [[ $B == 5 ]]" == some 0
+#guard statusOf "A=5; (( ++A 08 )); [[ $A == 5 ]]" == some 0
+#guard statusOf "A=5; (( ++A * )); [[ $A == 6 ]]" == some 0
+-- Bash reads the value of a name after it reads the next token, before it knows
+-- whether the name is valid there.
+#guard statusOf "B=5; C=1; X='B++'; (( X 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 X )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( X X )) && S=0 || S=1; [[ $S == 1 && $B == 7 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 0 && 1 X )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = 3 X = 2 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 3 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = B X )) && S=0 || S=1; [[ $S == 1 && $B == 6 && $C == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = X Y 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 1 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( X[0] 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 X[B++] )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = 3 [ )) && S=0 || S=1; [[ $S == 1 && $C == 1 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 + X = 2 )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( X[B++ )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+-- Bash does not evaluate a subscript that has no end. `X[]` has the value 0.
+#guard statusOf "B=5; C=1; X='B++'; (( C=3, X[B++ @ )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 3 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C=3, X[B++ + 1 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 3 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( 1 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = 2 X[] )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 2 ]]" == some 0
+#guard statusOf "B=5; C=1; X='B++'; (( C = B X[] 08 )) && S=0 || S=1; [[ $S == 1 && $B == 5 && $C == 1 ]]" == some 0
+#guard statusOf "A=5; C=1; X='C=8'; (( ++A X = 2 )); [[ $A == 6 && $C == 8 ]]" == some 0
+#guard statusOf "A=5; C=1; (( C = (7) ++A )); [[ $A == 5 && $C == 7 ]]" == some 0
+#guard statusOf "A=5; C=1; (( C = ++A ++A )); [[ $A == 6 && $C == 1 ]]" == some 0
+-- A `[` after whitespace is not a subscript: Bash rejects it before reading
+-- the name, while an attached `[B++]` reads the index first.
+#guard statusOf "B=5; X='B++'; (( 1 X [B++] )) && S=0 || S=1; [[ $S == 1 && $B == 5 ]]" == some 0
+-- An error inside the value read from a name keeps the effects before it.
+#guard statusOf "B=5; X='B++, 1 +'; (( 1 X )) && S=0 || S=1; [[ $S == 1 && $B == 6 ]]" == some 0
+-- The first branch of a conditional runs before Bash reads the second branch.
+#guard statusOf "B=5; (( 1 ? (B=2) : 2 ** -1 )); [[ $B == 2 ]]" == some 0
+#guard statusOf "B=5; (( 1 ? B=2 : )); [[ $B == 2 ]]" == some 0
+#guard statusOf "B=5; (( 1 ? B=2 )); [[ $B == 2 ]]" == some 0

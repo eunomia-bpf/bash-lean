@@ -1,4 +1,5 @@
 import BashLean.Semantics.ArithParse
+import BashLean.Semantics.ArithStop
 import BashLean.OS.Env
 
 namespace BashLean.Semantics
@@ -484,9 +485,13 @@ def evalArith : Nat → Env → Arith → ArithResult
     match evalArith fuel env cond with
     | .ok c env2 =>
       if c ≠ 0 then
-        match gateNegExp env2 elseE with
+        -- Bash reads the second branch after it runs the first.
+        match evalArith fuel env2 thenE with
         | .err e => .err e
-        | .ok _ _ => evalArith fuel env2 thenE
+        | .ok v env3 =>
+          match gateNegExp env3 elseE with
+          | .err e => .err e
+          | .ok _ _ => .ok v env3
       else
         match gateNegExp env2 thenE with
         | .err e => .err e
@@ -497,15 +502,20 @@ def evalArith : Nat → Env → Arith → ArithResult
     | .ok _ env2 => evalArith fuel env2 r
     | .err e2 => .err e2
 /-- Evaluate a variable's text recursively, bounded by fuel. Unset,
-empty and unparseable values evaluate to `0`, as in Bash. Running out
-of fuel rejects with `none`, so a self-referential variable errors
-instead of reading as `0`. -/
+empty values evaluate to `0`, as in Bash. Running out of fuel rejects
+with `none`, so a self-referential variable errors instead of reading
+as `0`. Unparseable text stops at its first syntax error, keeping the
+effects before it (see `stopAt` in `ArithStop`); a recursive read
+then fails with the environment reached, so the error propagates as
+before, but no completed effect inside the text is lost. The replay
+itself lives in `ArithStop` to keep the import graph acyclic:
+`evalVarText` evaluates it through `stopAtExpr`. -/
 def evalVarText : Nat → Env → String → ArithResult
   | 0, env, _ => .err env
   | fuel + 1, env, text =>
     match parseArith text with
-    | none => .err env
     | some e => evalArith fuel env e
+    | none => match stopAtExpr text with | some e => evalArith fuel env e | none => .err env
 
 /-- The current value of a variable, as an integer, by recursive
 evaluation of its text. -/
@@ -749,5 +759,13 @@ theorem evalArith_lor_nonzero_ok {fuel : Nat} {env env2 : Env} {l r : Arith}
     (hr : staticallyNegExp r = false) :
     evalArith (fuel + 1) env (.lor l r) = .ok 1 env2 := by
   simp [evalArith, hl, h0, gateNegExp, hr]
+
+/-- In `c ? t : e` with a condition that is not zero, a negative exponent in
+`e` fails after `t` has run, so the effects of `t` stay. -/
+theorem evalArith_ternary_skipped_negExp {fuel : Nat} {env env2 env3 : Env} {c t e : Arith}
+    {a v : Int} (hc : evalArith fuel env c = .ok a env2) (ha : a ≠ 0)
+    (ht : evalArith fuel env2 t = .ok v env3) (he : staticallyNegExp e = true) :
+    evalArith (fuel + 1) env (.ternary c t e) = .err env3 := by
+  simp [evalArith, hc, ha, ht, gateNegExp, he]
 
 end BashLean.Semantics
