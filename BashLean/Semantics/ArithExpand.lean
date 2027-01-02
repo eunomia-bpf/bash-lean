@@ -54,6 +54,7 @@ def expandArithWord (env : Env) (src : String) : Option (String × Env) :=
       match evalArithDefault env e with
       | .ok v env2 => some (toString v, env2)
       | .err _ => none
+      | .unsupported _ => none
     else none
 
 /-- A literal evaluates to itself. -/

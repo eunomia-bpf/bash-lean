@@ -443,6 +443,7 @@ def evalArithField (env : Env) (field : Option Word) : Option Env :=
       match evalArithText env src with
       | .err _ => none
       | .ok _ env' => some env'
+      | .unsupported _ => none
 
 /-- Whether an arithmetic field evaluates to a nonzero value, for
 the `for (( … ))` test. An absent test always passes. -/
@@ -456,6 +457,7 @@ def arithFieldNonzero (env : Env) (field : Option Word) : Option (Bool × Env) :
       match evalArithText env src with
       | .err _ => none
       | .ok v env' => some (v != 0, env')
+      | .unsupported _ => none
 
 /-- Run a `for (( init; test; step )) body` loop. The init runs
 once; each iteration tests, runs the body, then runs the step. The
@@ -585,7 +587,10 @@ def evalCaseArmsLast (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-- Run `(( expr ))` as a command. The expression expands statically
 and evaluates; the status is `0` for a nonzero value and `1` for
-zero, and an arithmetic error reports `1`, as in Bash. -/
+zero, and an arithmetic error reports `1`, as in Bash. A
+subscript at a nonzero index is `unsupported` instead: it names
+an array element the scalar `Env` cannot hold, so the command is
+rejected rather than translated into a Bash error with status 1. -/
 def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     Option FlowResult :=
   let ⟨w, env⟩ := state
@@ -595,6 +600,7 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
     match evalArithText env src with
     | .err env' => some (.normal 1, (w, env'))
     | .ok v env' => some (.normal (if v == 0 then 1 else 0), (w, env'))
+    | .unsupported _ => none
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
 is expanded; file tests, regexes and `-R` / `-o` options reject. -/

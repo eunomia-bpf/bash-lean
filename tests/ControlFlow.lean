@@ -199,7 +199,14 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "B=0; (( 0 && 2 ** (B[2 ** -1]) ))" == some 1
 #guard statusOf "B=0; (( 2 ** (B[2 ** -1]) ))" == some 1
 #guard statusOf "B=0; (( 0 && B[2 ** -1] ))" == some 1
-#guard statusOf "B=0; (( 2 ** (B[0-1]) ))" == some 0
+#guard statusOf "B=0; (( 2 ** (B[0-1]) ))" == none
+#guard statusOf "B=0; (( 0 && 2 ** (B[0-1]) ))" == some 1
+#guard statusOf "B=0; (( V[1]=5, V[1] ))" == none
+#guard statusOf "B=0; (( V[0]=4, V[-1] ))" == none
+#guard statusOf "B=0; (( V[1] ))" == none
+#guard statusOf "B=0; (( B=2, B[1] ))" == none
+#guard statusOf "B=0; (( 1 || V[1] ))" == some 0
+#guard statusOf "B=0; (( 0 ? V[1] : 7 ))" == some 0
 -- Subscript indices are checked only when reached: a skipped index
 -- succeeds, a reached bad index errors with status 1.
 #guard (runSrc "B=0; (( 0 && 2 ** (B[2 ** -1]) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "0")

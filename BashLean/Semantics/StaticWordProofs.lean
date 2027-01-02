@@ -1,5 +1,6 @@
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.ByteList
+import BashLean.Semantics.ArithmeticProofs
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 

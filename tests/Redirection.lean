@@ -108,13 +108,14 @@ def bracketWord (parts : List WordPart) : Word := ⟨⟨0, 0⟩, [.arithmetic .b
 #guard staticWord? [] (bracketWord [.literal "1\r+ 2".toUTF8]) == none
 
 #guard staticWord? [] (arithWord [.literal "1 +".toUTF8]) == none
--- Subscript reads with a pure index expand; mutating subscript
--- forms and impure indices reject.
+-- Subscript reads at index `0` expand; a nonzero index names an
+-- array element the scalar `Env` cannot hold, so it rejects, as do
+-- mutating subscript forms and impure indices.
 #guard staticWord? [("x", "5")] (arithWord [.literal "x[0]".toUTF8]) == some "5".toUTF8.toList
-#guard staticWord? [("x", "5")] (arithWord [.literal "x[1]".toUTF8]) == some "0".toUTF8.toList
-#guard staticWord? [("x", "5")] (arithWord [.literal "x[1+1]".toUTF8]) == some "0".toUTF8.toList
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[1]".toUTF8]) == none
+#guard staticWord? [("x", "5")] (arithWord [.literal "x[1+1]".toUTF8]) == none
 #guard staticWord? [("x", "5"), ("i", "0")] (arithWord [.literal "x[i]".toUTF8]) == some "5".toUTF8.toList
-#guard staticWord? [] (arithWord [.literal "unset[3]".toUTF8]) == some "0".toUTF8.toList
+#guard staticWord? [] (arithWord [.literal "unset[3]".toUTF8]) == none
 #guard staticWord? [("x", "5")] (arithWord [.literal "x[0]+1".toUTF8]) == some "6".toUTF8.toList
 #guard staticWord? [] (arithWord [.literal "x[0]".toUTF8]) == some "0".toUTF8.toList
 #guard staticWord? [("x", "5")] (arithWord [.literal "x[i++]".toUTF8]) == none

@@ -1,4 +1,5 @@
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.ArithmeticProofs
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ControlFlowProofs
