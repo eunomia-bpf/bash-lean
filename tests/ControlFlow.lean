@@ -287,19 +287,21 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard (runSrc "X=new nosuchcmd $X").map (fun p => p.2.2) == some []
 -- A builtin that is not modelled rejects: 127 would select a wrong branch.
 #guard statusOf "if [ 1 = 1 ]; then true; else false; fi" == none
-#guard statusOf "X=new echo $X" == some 1
+#guard statusOf "X=new echo $X > out" == some 0
 #guard unmodelledBuiltins.all fun name => statusOf name == none
 
 -- `echo` writes through descriptor `1`, so a redirection captures
--- it; on the default world descriptor `1` is closed, so a bare
--- `echo` reports `1` rather than writing anywhere.
+-- it. With descriptor `1` closed, `echo` reports `1`, unless there is
+-- nothing to write.
 #guard statusOf "echo hi > out" == some 0
-#guard statusOf "echo" == some 1
+#guard statusOf "echo >&-" == some 1
+#guard statusOf "echo -n >&-" == some 0
+#guard statusOf "echo -e \"\\c\" >&-" == some 0
 #guard statusOf "echo -n hi > out" == some 0
 #guard statusOf "echo -e \"a\\tb\" > out" == some 0
 #guard statusOf "echo -- -n > out" == some 0
-#guard statusOf "echo a || false" == some 1
-#guard statusOf "echo a && false" == some 1
+#guard statusOf "echo a > out || false" == some 0
+#guard statusOf "echo a > out && false" == some 1
 
 -- `let` evaluates its arguments as arithmetic expressions, in order,
 -- threading the environment; an error stops the remaining arguments
@@ -394,9 +396,9 @@ def toolWorld : World :=
 #guard ((runSrcIn toolWorld "X=old; PATH=/bin X=new tool \"$X\"").map
     fun p => (flowStatus p.1, Env.lookup p.2.2 "X")) == some (0, some "old")
 
--- A quoted builtin name, and a name from an expansion, reject too.
-#guard statusOf "\"echo\" a" == some 1
-#guard statusOf "C=echo; $C a" == some 1
+-- A quoted builtin name, and a name from an expansion, run the builtin too.
+#guard statusOf "\"echo\" a > out" == some 0
+#guard statusOf "C=echo; $C a > out" == some 0
 #guard (runSrc "X=1 true").map (fun p => p.2.2) == some []
 #guard (runSrc "X=1; (X=2)").map (fun p => p.2.2) == some [("X", "1")]
 #guard (runSrc "while false; do false; done").map (fun p => p.2.2) == some []

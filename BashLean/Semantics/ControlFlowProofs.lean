@@ -277,14 +277,14 @@ theorem evalSimple_prefix_external
     (hExec : runExternal w envRun name [arg] = some (st, wAfter))
     (hne : name ≠ "" ∧ arg ≠ "")
     (hn : name ≠ "true" ∧ name ≠ "false" ∧ name ≠ ":" ∧ name ≠ "exit" ∧
-      name ≠ "let" ∧ name ≠ "return")
+      name ≠ "let" ∧ name ≠ "return" ∧ name ≠ "echo")
     (hb : unmodelledBuiltins.contains name = false) :
     evalSimple (fuel + 2) (w, env) prev
         ⟨.assignment a,
           [.word ⟨⟨0, 0⟩, [.literal name.toUTF8]⟩,
            .word ⟨⟨0, 0⟩, [.literal arg.toUTF8]⟩]⟩ =
       some (.normal st, (restoreShellWorld w wAfter, env)) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   have hm : name ∉ unmodelledBuiltins := by simpa using hb
   simp [evalSimple, OneOrMore.toList, redirections, runRedirs,
     leadingAssignments, List.filterMap, SimplePartF.redirection?,
@@ -293,7 +293,7 @@ theorem evalSimple_prefix_external
     expandPartWords, expandParts, expandPart, expandArgs, ha, hExec, hb,
     fromUTF8?_toByteArray, fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
   obtain ⟨hn0, ha0⟩ := hne
-  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, hm, hExec]
+  simp [hn0, ha0, h1, h2, h3, h4, h5, h6, h7, hm, hExec]
 /-! ## Case arm selection and status -/
 
 section
@@ -617,36 +617,36 @@ theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : S
 
 /-- `echo` with no arguments prints just the newline. -/
 theorem echoBytes_nil :
-    echoBytes {} [] = [10] := by
+    echoBytes {} [] = some [10] := by
   decide
 
 /-- `echo` with no arguments and `-n` prints nothing. -/
 theorem echoBytes_nil_noNewline :
-    echoBytes { noNewline := true } [] = [] := by
+    echoBytes { noNewline := true } [] = some [] := by
   decide
 
 /-- `echo` joins its arguments with single spaces and adds a
 newline, when escapes are off. -/
 theorem echoBytes_join :
-    echoBytes {} ["a", "b c", ""] = [97, 32, 98, 32, 99, 32, 10] := by
+    echoBytes {} ["a", "b c", ""] = some [97, 32, 98, 32, 99, 32, 10] := by
   decide
 
 /-- Under `-e`, `echo` expands the escape sequences Bash 5.2
 accepts, including octal and hexadecimal forms. -/
 theorem echoBytes_escapes :
     echoBytes { escapes := true } [r"a\tb\n\x41\0"] =
-      [97, 9, 98, 10, 65, 0, 10] := by
+      some [97, 9, 98, 10, 65, 0, 10] := by
   decide
 
 /-- Under `-e`, `\c` stops all output, including later
 arguments and the newline. -/
 theorem echoBytes_stop :
-    echoBytes { escapes := true } [r"a\cb", "rest"] = [97] := by
+    echoBytes { escapes := true } [r"a\cb", "rest"] = some [97] := by
   decide
 
 /-- Without `-e`, backslashes are literal. -/
 theorem echoBytes_literal :
-    echoBytes {} [r"a\tb"] = [97, 92, 116, 98, 10] := by
+    echoBytes {} [r"a\tb"] = some [97, 92, 116, 98, 10] := by
   decide
 
 /-- A leading cluster of `n`, `e` and `E` is an option, and
@@ -659,28 +659,48 @@ theorem parseEchoArgs_cluster :
     parseEchoArgs {} ["-ne", "a"] = ({ noNewline := true, escapes := true }, ["a"]) := by
   decide
 
-/-- A non-option argument ends option parsing, and `--`
-ends it too and is consumed. -/
+/-- A character outside ASCII is written in UTF-8, also after an
+unknown escape. -/
+theorem echoBytes_utf8 :
+    echoBytes {} ["é"] = some [195, 169, 10] ∧
+      echoBytes { escapes := true } [r"\é"] = some [92, 195, 169, 10] := by
+  decide
+
+/-- The bytes of `\u` outside ASCII depend on the locale. -/
+theorem echoBytes_unicode :
+    echoBytes { escapes := true } [r"\u41\u"] = some [65, 92, 117, 10] ∧
+      echoBytes { escapes := true } [r"\u00e9"] = none := by
+  decide
+
+/-- A non-option argument ends option parsing and is printed. `--`
+is such an argument. -/
 theorem parseEchoArgs_first_nonopt :
     parseEchoArgs {} ["x", "-n"] = ({ noNewline := false, escapes := false }, ["x", "-n"]) := by
   decide
 
 theorem parseEchoArgs_dashdash :
-    parseEchoArgs {} ["--", "-n"] = ({ noNewline := false, escapes := false }, ["-n"]) := by
+    parseEchoArgs {} ["--", "-n"] = ({ noNewline := false, escapes := false }, ["--", "-n"]) := by
   decide
 
 /-- `runEcho` writes the rendered bytes through `writeAll`:
 success reports `0`, a failed write reports `1`. -/
-theorem runEcho_ok {w w' : World} {args : List String}
-    (h : writeAll w 1 (echoBytes (parseEchoArgs {} args).1 (parseEchoArgs {} args).2) =
-      (.ok (), w')) :
+theorem runEcho_ok {w w' : World} {args : List String} {b : UInt8} {bs : List UInt8}
+    (hb : echoBytes (parseEchoArgs {} args).1 (parseEchoArgs {} args).2 = some (b :: bs))
+    (h : writeAll w 1 (b :: bs) = (.ok (), w')) :
     runEcho w args = some (0, w') := by
-  simp [runEcho, h]
+  simp [runEcho, hb, h]
 
 theorem runEcho_error {w w' : World} {args : List String} {e : Errno}
-    (h : writeAll w 1 (echoBytes (parseEchoArgs {} args).1 (parseEchoArgs {} args).2) =
-      (.error e, w')) :
+    {b : UInt8} {bs : List UInt8}
+    (hb : echoBytes (parseEchoArgs {} args).1 (parseEchoArgs {} args).2 = some (b :: bs))
+    (h : writeAll w 1 (b :: bs) = (.error e, w')) :
     runEcho w args = some (1, w') := by
-  simp [runEcho, h]
+  simp [runEcho, hb, h]
+
+/-- Empty output is not written, so it succeeds in every world. -/
+theorem runEcho_empty {w : World} {args : List String}
+    (hb : echoBytes (parseEchoArgs {} args).1 (parseEchoArgs {} args).2 = some []) :
+    runEcho w args = some (0, w) := by
+  simp [runEcho, hb]
 
 end BashLean.Semantics

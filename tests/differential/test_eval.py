@@ -13,6 +13,7 @@ limit, not a Bash error.
 """
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -52,11 +53,14 @@ def unescape(literal: str) -> str:
 
 
 def bash_status(script: str) -> int:
-    proc = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-c", script],
-        capture_output=True,
-        check=False,
-    )
+    # Some guards create files.
+    with tempfile.TemporaryDirectory() as directory:
+        proc = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-c", script],
+            cwd=directory,
+            capture_output=True,
+            check=False,
+        )
     return proc.returncode
 
 
@@ -140,6 +144,44 @@ class BashleanEval(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 3, proc.stdout)
         self.assertEqual(proc.stdout, b"unsupported\n", proc.stdout)
+
+    def test_echo_output_matches_bash(self):
+        # Print the file as `--inspect` does.
+        names = {0x5C: "\\\\", 0x09: "\\t", 0x0A: "\\n"}
+        for args in [
+            "",
+            "-- -n",
+            "-n -- a",
+            "-eE '\\t'",
+            "-nx",
+            "é",
+            r"-e 'é\t\é\q\1'",
+            r"-e '\E[1m\e\a'",
+            r"-e '\01234\08\0'",
+            r"-e '\x414\xg\x'",
+            r"-e '\u41\U42\u'",
+            r"-e a 'b\cc' d",
+            r"-ne 'a\'",
+        ]:
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as directory:
+                script = f"echo {args} > out"
+                subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c", script],
+                    cwd=directory,
+                    check=True,
+                )
+                written = "".join(
+                    names.get(b) or (chr(b) if 0x20 <= b < 0x7F else f"\\x{b:02x}")
+                    for b in (Path(directory) / "out").read_bytes()
+                )
+                proc = subprocess.run(
+                    [str(BINARY), "--inspect", "-c", script],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(
+                    proc.stdout.decode(), f"status\t0\nfile\t/out\t{written}\n"
+                )
 
     def test_fuel_flag(self):
         proc = subprocess.run(
