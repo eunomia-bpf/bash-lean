@@ -56,8 +56,10 @@ What is modelled:
   subshells run in a forked child whose environment and descriptor
   changes do not leak back. `if` / `elif` / `else`, `while` / `until`
   and `for` iterate over their bodies with fuel; `for` iterates over
-  its statically expanded words, or over the positional parameters
-  when `in` is omitted (an empty list here, since no argv is modelled).
+  its statically expanded words. A `for` with `in` omitted iterates
+  over the positional parameters, which `Env` does not model, so it
+  rejects with `none` instead of claiming success with the body
+  skipped; an explicit empty `in` still runs zero iterations.
   * `case` matches its statically expanded subject against patterns
   compiled by `compilePatParts` with a fuel-bounded backtracking
   matcher anchored at both ends (`*` consumes any byte run, `?` and
@@ -400,7 +402,7 @@ def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
       if !assignNameOk name then none
       else
         match source with
-        | .positional => some (.normal 0, state)
+        | .positional => none
         | .explicitWords words =>
           match expandArgs state.2 words with
           | none => none

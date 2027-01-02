@@ -77,6 +77,20 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map (fun p => flowSta
 -- An empty `for` list succeeds without running the body.
 #guard statusOf "false; for i in; do :; done" == some 0
 #guard statusOf "false; for i in; do false; done" == some 0
+-- `for` without `in` iterates over the positional parameters, which
+-- `Env` does not model, so it rejects rather than reporting success
+-- with the body skipped; an explicit empty `in` still runs zero
+-- iterations (above), and an explicit list still iterates.
+#guard statusOf "for i; do :; done" == none
+#guard statusOf "for i; do false; done" == none
+#guard statusOf "X=1; for x; do X=2; done" == none
+#guard (runSrc "X=1; for x; do X=2; done").isNone
+#guard statusOf "false && for i; do :; done" == some 1
+#guard statusOf "true && for i; do :; done" == none
+#guard statusOf "for i in a b; do :; done" == some 0
+#guard statusOf "for i in a b; do false; done" == some 1
+#guard (runSrc "for i in a b; do X=$i; done").map (fun p => Env.lookup p.2.2 "X") ==
+  some (some "b")
 #guard statusOf "{ true; }" == some 0
 #guard statusOf "{ false; }" == some 1
 #guard statusOf "(false)" == some 1
