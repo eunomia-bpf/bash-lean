@@ -65,6 +65,13 @@ def bracketWord (parts : List WordPart) : Word := ⟨⟨0, 0⟩, [.arithmetic .b
 #guard staticWord? [] (arithWord [.literal "0 && (1 / 0)".toUTF8]) == some "0".toUTF8.toList
 #guard staticWord? [] (arithWord [.literal "1 || (1 / 0)".toUTF8]) == some "1".toUTF8.toList
 #guard staticWord? [] (bracketWord [.literal "1+2".toUTF8]) == some "3".toUTF8.toList
+-- Double quotes are removed from the body. Single quotes and backslashes stay.
+#guard staticWord? [] (arithWord [.doubleQuoted [.literal "1".toUTF8]]) == some "1".toUTF8.toList
+#guard staticWord? [] (arithWord [.singleQuoted "1".toUTF8]) == none
+#guard staticWord? [] (arithWord [.ansiCQuoted "1".toUTF8]) == none
+#guard staticWord? [] (arithWord [.escaped 49]) == none
+#guard staticWord? [] (arithWord [.parameter (.braced false (.variable "x".toUTF8 none)
+  (.defaulting .useDefault true [.singleQuoted "1".toUTF8]))]) == none
 #guard staticWord? [("x", "5")] (arithWord [.parameter (.bare (.variable "x".toUTF8 none)),
   .literal "+1".toUTF8]) == some "6".toUTF8.toList
 #guard staticWord? [] (arithWord [.parameter (.bare (.variable "u".toUTF8 none)),

@@ -743,14 +743,19 @@ theorem expandArithWord_pure {env : Env} {src : String} {e : Arith} {v : Int}
 /-- A dynamic body rejects before any arithmetic is attempted. -/
 theorem expandArith_none_of_expandParts_none {env : Env} {parts : List WordPart}
     (h : expandParts env parts = none) : expandArith env parts = none := by
-  simp [expandArith, h]
+  simp [expandArith, whenQuotedOk, h]
+
+/-- A body with a quote that Bash keeps in the source rejects. -/
+theorem expandArith_none_of_kept_quote {env : Env} {parts : List WordPart}
+    (h : quotedPartsOk parts = false) : expandArith env parts = none := by
+  simp [expandArith, whenQuotedOk, h]
 
 /-- A body whose expansion is not valid UTF-8 rejects. -/
 theorem expandArith_none_of_not_utf8 {env : Env} {parts : List WordPart}
     {bs : List UInt8} (h : expandParts env parts = some bs)
     (hdec : String.fromUTF8? bs.toByteArray = none) :
     expandArith env parts = none := by
-  simp [expandArith, h, hdec]
+  by_cases hq : quotedPartsOk parts <;> simp [expandArith, whenQuotedOk, hq, h, hdec]
 
 /-- A mutating body rejects, even when its value would be determined. -/
 theorem expandArith_none_of_impure {env : Env} {parts : List WordPart}
@@ -759,6 +764,7 @@ theorem expandArith_none_of_impure {env : Env} {parts : List WordPart}
     (hdec : String.fromUTF8? bs.toByteArray = some src)
     (hp : parseArith src = some e) (himp : isPureArith e = false) :
     expandArith env parts = none := by
-  simp [expandArith, h, hdec, expandArithWord_impure_none hp himp]
+  by_cases hq : quotedPartsOk parts <;>
+    simp [expandArith, whenQuotedOk, hq, h, hdec, expandArithWord_impure_none hp himp]
 
 end BashLean.Semantics

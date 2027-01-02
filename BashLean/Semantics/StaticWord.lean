@@ -266,10 +266,12 @@ termination_by ps  => (sizeOf ps, 0)
 parts expand recursively to the arithmetic source text, which is
 parsed and evaluated by `expandArithWord`; a mutating expression, an
 evaluation error, or a variable whose text mutates `Env` when
-evaluated rejects with `none`. -/
+evaluated rejects with `none`. Bash expands the body as if it were in
+double quotes, so single quotes and most backslashes stay in the source
+and make it invalid. -/
 def expandArith (env : Env) : List WordPart → Option (List UInt8)
   | parts =>
-    match expandParts env parts with
+    match whenQuotedOk parts (expandParts env parts) with
     | none => none
     | some bs =>
       match String.fromUTF8? bs.toByteArray with
