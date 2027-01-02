@@ -504,17 +504,18 @@ if __name__ == "__main__":
 
 
 # (value of V, transform, expected expansion) for ${V@U}, ${V@L}, ${V@u},
-# ${V@Q}, ${V@A} and ${V@E}. ``None`` means V is unset. The expected values
-# are the ones the ``trWord`` guards in tests/Redirection.lean assert for the
-# same inputs. @A is ``V=`` followed by the @Q quoting of the value, and @E
-# decodes ANSI-C escapes in the value (named, \cX, octal, hex, \u/\U);
-# unknown or digit-less escapes stay literal and a NUL truncates the value.
-# The fragment is ASCII-only: how Bash converts or quotes a non-ASCII
-# value depends on the locale, so those guards assert ``none`` and are
-# not in this table. @Q on ASCII is locale-independent: printable ASCII
-# (32-126) takes single quotes, any other byte takes $'…' with named
-# escapes and three-digit octal escapes, and a lone single quote is the
-# exception, printed as ``\'``.
+# ${V@Q}, ${V@A}, ${V@K}, ${V@k} and ${V@E}. ``None`` means V is unset.
+# The expected values are the ones the ``trWord`` guards in
+# tests/Redirection.lean assert for the same inputs. @A is ``V=``
+# followed by the @Q quoting of the value, and @K/@k give the @Q
+# quoting byte for byte, and @E decodes ANSI-C escapes in the value
+# (named, \cX, octal, hex, \u/\U); unknown or digit-less escapes stay
+# literal and a NUL truncates the value. The fragment is ASCII-only:
+# how Bash converts or quotes a non-ASCII value depends on the
+# locale, so those guards assert ``none`` and are not in this table.
+# @Q/@A/@K/@k quote printable ASCII (32-126) with single quotes, any
+# other byte with $'…' and named or three-digit octal escapes, and a
+# lone single quote is the exception, printed as ``\'``.
 TRANSFORM_CASES = [
     ("hello World", "U", "HELLO WORLD"),
     ("MiXeD 123 !", "L", "mixed 123 !"),
@@ -545,6 +546,22 @@ TRANSFORM_CASES = [
     ("a\nb", "A", "V=$'a\\nb'"),
     ("'", "A", "V=\\'"),
     (None, "A", ""),
+    ("abc", "K", "'abc'"),
+    ("abc", "k", "'abc'"),
+    ("", "K", "''"),
+    ("", "k", "''"),
+    ("a b", "K", "'a b'"),
+    ("a'b", "K", "'a'\\''b'"),
+    ("a'b", "k", "'a'\\''b'"),
+    ("a\\b", "k", "'a\\b'"),
+    ("a\nb", "K", "$'a\\nb'"),
+    ("a\tb", "k", "$'a\\tb'"),
+    ("a\x01b", "K", "$'a\\001b'"),
+    ("a\x7fb", "k", "$'a\\177b'"),
+    ("'", "K", "\\'"),
+    ("'", "k", "\\'"),
+    (None, "K", ""),
+    (None, "k", ""),
     ("a\\tb\\nc", "E", "a\tb\nc"),
     ("a\\x41\\x4a\\101\\e[1m", "E", "aAJA\x1b[1m"),
     ("\\cz\\c?", "E", "\x1a\x7f"),

@@ -27,16 +27,16 @@ slicing), and indirect expansions `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
 `${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}` and
-`${NAME@A}` on plain named variables (ASCII values only; see
-`expandTransform`), and pure arithmetic expansions `$(( ... ))` and
-`$[...]` (see `expandArith`). Every other construct — command or process
-substitution, mutating arithmetic, globs, tilde, brace expansion, the
-assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
-`${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
-expansion exists), the other transforms (`${NAME@P}`, `${NAME@a}`,
-`${NAME@K}`, `${NAME@k}`), positional and special parameters,
-subscripts — is rejected with `none`
+`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`,
+`${NAME@A}`, `${NAME@K}` and `${NAME@k}` on plain named variables with
+ASCII values (see `expandTransform`), and pure arithmetic expansions
+`$(( ... ))` and `$[...]` (see `expandArith`).
+Every other construct — command or process substitution, mutating
+arithmetic, globs, tilde, brace expansion, the assigning defaults
+`${NAME=word}` / `${NAME:=word}` and the aborting `${NAME?word}` /
+`${NAME:?word}` (both change state or exit, so no pure expansion
+exists), the other transforms (`${NAME@P}`, `${NAME@a}`), positional
+and special parameters, subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
 when its expansion is statically determined.
@@ -525,11 +525,13 @@ ASCII value are statically determined, with an unset variable treated
 as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
 only the first, no pattern); `@Q` re-quotes the value's bytes; `@A`
 prefixes `name=` to that quoting; `@E` decodes ANSI-C escapes in the
-value (see `decodeEscapes`). The other transforms depend on the
-shell's prompt, quoting and word-splitting state, so they return
-`none`, as do non-ASCII values. An unset variable expands to empty
-for every transform, matching Bash, where only a set-but-empty value
-quotes as `''` under `@Q`. -/
+value (see `decodeEscapes`); `@K` and `@k` produce the same bytes as
+`@Q`, since the pair and split forms only differ once the quoted
+result is word-split or indexed, neither of which a pure expansion
+performs. The other transforms depend on the shell's prompt or
+attribute state, so they return `none`, as do non-ASCII values. An
+unset variable expands to empty for every transform, matching Bash,
+where only a set-but-empty value quotes as `''` under `@Q`. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
   match varName? p with
@@ -547,6 +549,8 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .quoted => some (quoteBytes bs)
         | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
         | .escaped => some (decodeEscapes bs)
+        | .quotedPairs => some (quoteBytes bs)
+        | .splitPairs => some (quoteBytes bs)
         | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form
