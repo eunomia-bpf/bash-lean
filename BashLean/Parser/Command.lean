@@ -120,8 +120,8 @@ def condition (read : ReadParts) : Nat → P TestExpr
         if let some op := unary? k then
           requireToken k
           spaces
-          return .unary op (← word read)
-        let lhs ← word read
+          return .unary op (← word read .conditional)
+        let lhs ← word read .conditional
         spaces
         let opName ← token
         if let some op := binary? opName then

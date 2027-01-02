@@ -657,6 +657,16 @@ def rejected (src : String) : Bool :=
 #guard parses "echo {1..+}" fun s => Id.run do
   let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
   return w.parts.all (fun p => !p.isSequence)
+-- Inside `[[ ... ]]` brace syntax stays literal on both sides:
+-- the left operand is a value, the right a pattern, and neither
+-- forms an alternatives or sequence part.
+#guard parses "[[ {a,b} = {a,b} ]]" fun s => Id.run do
+  let [⟨_, .compound (.conditional (.binary _ lhs rhs)) []⟩] := s.body.commands | return false
+  return lhs.parts.all (fun p => !p.isAlternatives && !p.isSequence) &&
+    rhs.parts.all (fun p => !p.isAlternatives && !p.isSequence)
+#guard parses "[[ {1..2} -eq 1 ]]" fun s => Id.run do
+  let [⟨_, .compound (.conditional (.binary _ lhs _)) []⟩] := s.body.commands | return false
+  return lhs.parts.all (fun p => !p.isAlternatives && !p.isSequence)
 -- Quoted braces never form a sequence, signed or not.
 #guard parses "echo \"{+1..3}\"" fun s => Id.run do
   let [⟨_, .simple ⟨.word _, [.word w]⟩⟩] := s.body.commands | return false
