@@ -33,6 +33,11 @@ inductive Arith where
   | preDec (name : String)
   | postInc (name : String)
   | postDec (name : String)
+  | subscript (name : String) (index : Arith)
+  | preIncSub (name : String) (index : Arith)
+  | preDecSub (name : String) (index : Arith)
+  | postIncSub (name : String) (index : Arith)
+  | postDecSub (name : String) (index : Arith)
   | assign (name : String) (e : Arith)
   | addAssign (name : String) (e : Arith)
   | subAssign (name : String) (e : Arith)
@@ -44,6 +49,17 @@ inductive Arith where
   | bitAndAssign (name : String) (e : Arith)
   | bitXorAssign (name : String) (e : Arith)
   | bitOrAssign (name : String) (e : Arith)
+  | assignSub (name : String) (index : Arith) (e : Arith)
+  | addAssignSub (name : String) (index : Arith) (e : Arith)
+  | subAssignSub (name : String) (index : Arith) (e : Arith)
+  | mulAssignSub (name : String) (index : Arith) (e : Arith)
+  | divAssignSub (name : String) (index : Arith) (e : Arith)
+  | modAssignSub (name : String) (index : Arith) (e : Arith)
+  | shlAssignSub (name : String) (index : Arith) (e : Arith)
+  | shrAssignSub (name : String) (index : Arith) (e : Arith)
+  | bitAndAssignSub (name : String) (index : Arith) (e : Arith)
+  | bitXorAssignSub (name : String) (index : Arith) (e : Arith)
+  | bitOrAssignSub (name : String) (index : Arith) (e : Arith)
   | ternary (cond thenE elseE : Arith)
   | comma (l r : Arith)
   deriving Repr, DecidableEq
@@ -65,7 +81,7 @@ def twoOps : List String :=
    "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="]
 
 def oneOps : List String :=
-  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ","]
+  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ",", "[", "]"]
 
 /-- Skip spaces; `true` when the first non-space character is a digit. -/
 def startsWithDigit : List Char → Bool
@@ -90,6 +106,7 @@ def nextIsName : List Char → Bool
   | c :: rest => if isSpaceC c then nextIsName rest else isAlphaC c
 
 mutual
+
 /-- Lex a list of characters into tokens. Numbers run over digits
 and letters (`0xFF`, `16#ff`, `2#1010`); names over letters, digits
 and `_`. Any other character must start a known operator. After an
@@ -368,16 +385,10 @@ def parseUnary : Nat → PState → Option (Arith × PState)
       | some (e, st2) => some (.bitNot e, st2)
       | none => none
     | some (.op "++") =>
-      match peekAt st 1 with
-      | some (.name n) => some (.preInc n, advance (advance st))
-      | _ =>
         match parseUnary fuel (advance st) with
         | some (e, st2) => some (.pos e, st2)
         | none => none
     | some (.op "--") =>
-      match peekAt st 1 with
-      | some (.name n) => some (.preDec n, advance (advance st))
-      | _ =>
         match parseUnary fuel (advance st) with
         | some (e, st2) => some (.neg (.neg e), st2)
         | none => none
@@ -650,8 +661,6 @@ where
         else some (lhs, st)
       | _ => some (lhs, st)
 
-/-- Assignment: `name op expr`, right-associative, only when the
-left side is a bare name followed by an assignment operator. -/
 def parseAssign : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -760,6 +769,13 @@ def staticallyNegExp : Arith → Bool
   | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
   | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
   | .bitXorAssign _ e | .bitOrAssign _ e => staticallyNegExp e
+  | .assignSub _ idx e | .addAssignSub _ idx e | .subAssignSub _ idx e
+  | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
+  | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
+  | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
+    staticallyNegExp idx || staticallyNegExp e
+  | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
+  | .postIncSub _ idx | .postDecSub _ idx => staticallyNegExp idx
   | _ => false
 
 /-- Parse a whole arithmetic expression string. Empty input is `0`,
