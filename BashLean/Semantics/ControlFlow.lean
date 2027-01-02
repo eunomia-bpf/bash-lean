@@ -54,10 +54,11 @@ What is modelled:
   and `for` iterate over their bodies with fuel; `for` iterates over
   its statically expanded words, or over the positional parameters
   when `in` is omitted (an empty list here, since no argv is modelled).
-  `case` matches its statically expanded subject against statically
-  expanded patterns with the same single-byte glob matcher the
-  case-conversion layer uses (`patternMatchesHead` on a one-byte
-  pattern), honouring `;;`, `;&` and `;;&`. `(( … ))` evaluates the
+  * `case` matches its statically expanded subject against patterns
+  compiled to `GlobTok`s with a fuel-bounded backtracking glob
+  matcher anchored at both ends (`*` consumes any byte run, `?` and
+  bracket classes consume one byte), honouring `;;`, `;&` and `;;&`.
+  `((  …  ))` evaluates the
   arithmetic fragment and reports `0` when nonzero, `1` when zero.
   `[[ … ]]` evaluates the conditional fragment against the static
   word expansion.
@@ -466,54 +467,63 @@ def evalArithForRoundLast (fuel : Nat) (state : ShellState) (prev : UInt8)
             | none => none
             | some (restSt, finalState) => some (restSt, finalState)
 
-/-- Expand a `case` pattern word into a single-byte glob token list
-for the one-byte match this layer supports. Only literal parts,
-escapes, continuations and `*` / `?` / bracket classes compile;
-anything else rejects the pattern. -/
-def compileCasePattern (env : Env) : List WordPart → Option (List GlobTok)
+/-- Expand a `case` pattern word into a glob token list. Only literal
+parts, escapes, continuations and `*` / `?` / bracket classes
+compile; quoted, parameter, arithmetic, command, process, tilde,
+brace, extglob and unclosed-extglob parts reject the pattern. -/
+def compileCasePattern : List WordPart → Option (List GlobTok)
   | [] => some []
   | .literal b :: ps =>
-    match compileCasePattern env ps with
+    match compileCasePattern ps with
     | none => none
     | some rest => some (b.toList.map GlobTok.lit ++ rest)
   | .escaped b :: ps =>
-    match compileCasePattern env ps with
+    match compileCasePattern ps with
     | none => none
     | some rest => some (.lit b :: rest)
-  | .continuation :: ps => compileCasePattern env ps
+  | .continuation :: ps => compileCasePattern ps
   | .star :: ps =>
-    match compileCasePattern env ps with
+    match compileCasePattern ps with
     | none => none
     | some rest => some (.all :: rest)
   | .question :: ps =>
-    match compileCasePattern env ps with
+    match compileCasePattern ps with
     | none => none
     | some rest => some (.any :: rest)
   | .bracket parts :: ps =>
     match bracketTok parts with
     | none => none
     | some tok =>
-      match compileCasePattern env ps with
+      match compileCasePattern ps with
       | none => none
       | some rest => some (tok :: rest)
   | _ :: _ => none
 termination_by ps => sizeOf ps
 
+/-- Fuel-bounded backtracking glob match of a compiled pattern
+against the whole subject, anchored at both ends. `.all` tries
+every split of the subject, shortest first: first the rest of
+the pattern on the whole subject, then `.all` again on the
+subject with one byte consumed. Every other token consumes
+exactly one byte via `tokMatches`. Every recursive call uses
+one less fuel, so the definition is structural on `fuel`; fuel
+above `toks.length + subject.length` is enough (the theorems
+in `ControlFlowProofs` use `subject.length + toks.length + 1`). -/
+def globMatchFuel : Nat → List GlobTok → List UInt8 → Bool
+  | _, [], [] => true
+  | _, [], _ :: _ => false
+  | 0, _, _ => false
+  | fuel + 1, .all :: ts, [] => globMatchFuel fuel ts []
+  | fuel + 1, _ :: _, [] => false
+  | fuel + 1, .all :: ts, b :: bs =>
+      globMatchFuel fuel ts (b :: bs) || globMatchFuel fuel (.all :: ts) bs
+  | fuel + 1, t :: ts, b :: bs =>
+      tokMatches t b && globMatchFuel fuel ts bs
+
 /-- Whether a compiled pattern matches the whole subject byte
-string. The matcher here is the same single-character rule as the
-case-conversion layer: a pattern matches when its first token
-matches the first byte and the pattern has no further tokens. A
-subject with a different length never matches, which keeps this
-layer honest about patterns such as `a*` (handled by `.all` first
-byte only when the subject is a single byte, as documented). -/
-def casePatternMatches : List GlobTok → List UInt8 → Bool
-  | [], [] => true
-  | [], _ => false
-  | _ :: _, [] => false
-  | t :: ts, b :: bs =>
-    match t with
-    | .all => ts.isEmpty || casePatternMatches ts bs
-    | _ => tokMatches t b && casePatternMatches ts bs
+string, anchored at both ends. -/
+def casePatternMatches (toks : List GlobTok) (subject : List UInt8) : Bool :=
+  globMatchFuel (toks.length + subject.length + 1) toks subject
 
 /-- Run a `case` statement. The subject expands statically; arms are
 tested in order until one matches. `;;` ends the statement, `;&`
@@ -583,7 +593,7 @@ def casePatternsMatches (env : Env) (subject : List UInt8) :
       -- Patterns are glob words (`*`, `?`, bracket classes), not
       -- static strings: compile the parts directly, so a bare `*`
       -- matches. Non-glob parts (parameter, command, …) reject.
-      match compileCasePattern env w.parts with
+      match compileCasePattern w.parts with
       | none => none
       | some toks =>
         if casePatternMatches toks subject then some true

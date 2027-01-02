@@ -52,6 +52,49 @@ def statusOf (src : String) : Option UInt8 := (runSrc src).map Prod.fst
 #guard statusOf "case x in y) true ;; esac" == some 0
 #guard statusOf "case x in x) false ;; esac" == some 1
 #guard statusOf "case x in *) false ;; esac" == some 1
+#guard statusOf "case abc in a*) true ;; esac" == some 0
+#guard statusOf "case abc in *c) true ;; esac" == some 0
+#guard statusOf "case abc in a*c) true ;; esac" == some 0
+#guard statusOf "case abc in a*d) true ;; esac" == some 0
+#guard statusOf "case abc in a*d) false ;; esac" == some 0
+#guard statusOf "case foo in *o*) true ;; esac" == some 0
+#guard statusOf "case foo in *x*) true ;; esac" == some 0
+#guard statusOf "case abc in ?) true ;; esac" == some 0
+#guard statusOf "case ab in ?) true ;; esac" == some 0
+#guard statusOf "case abc in ???) true ;; esac" == some 0
+#guard statusOf "case b in [abc]) true ;; esac" == some 0
+#guard statusOf "case d in [abc]) true ;; esac" == some 0
+#guard statusOf "case d in [abc]) false ;; esac" == some 0
+#guard statusOf "case abc in *) false ;; esac" == some 1
+#guard statusOf "case abc in *b*) false ;; esac" == some 1
+#guard statusOf "case abc in a*b*c) false ;; esac" == some 1
+#guard statusOf "case abc in a*d*c) true ;; esac" == some 0
+#guard statusOf "case abc in a*d*c) false ;; esac" == some 0
+#guard statusOf "case abc in *a*) true ;; esac" == some 0
+#guard statusOf "case abc in *d*) true ;; esac" == some 0
+#guard statusOf "case abc in *d*) false ;; esac" == some 0
+#guard statusOf "case abc in a*|*c) false ;; esac" == some 1
+#guard statusOf "case abc in a*|*c) true ;; esac" == some 0
+#guard statusOf "case abc in z*|*d) true ;; esac" == some 0
+#guard statusOf "case abc in z*|*d) false ;; esac" == some 0
+#guard statusOf "case '' in *) true ;; esac" == some 0
+#guard statusOf "case '' in '') true ;; esac" == none
+#guard statusOf "case x in '') true ;; esac" == none
+#guard statusOf "case '' in x*) true ;; esac" == some 0
+#guard statusOf "case '' in x*) false ;; esac" == some 0
+#guard statusOf "case abc in a*b) true ;; esac" == some 0
+#guard statusOf "case abc in a*b) false ;; esac" == some 0
+#guard statusOf "case abc in *c) false ;; esac" == some 1
+#guard statusOf "case abcd in a?c?) true ;; esac" == some 0
+#guard statusOf "case abcd in a?c?) false ;; esac" == some 1
+#guard statusOf "case abcd in a?d?) true ;; esac" == some 0
+#guard statusOf "case abcd in a?d?) false ;; esac" == some 0
+#guard statusOf "case abc in [a]??) true ;; esac" == some 0
+#guard statusOf "case abc in [a]??) false ;; esac" == some 1
+#guard statusOf "case abc in [d]??) true ;; esac" == some 0
+#guard statusOf "case abc in [d]??) false ;; esac" == some 0
+#guard runSrc "case abc in $x) true ;; esac" == none
+#guard runSrc "case abc in *(a)) true ;; esac" == none
 #guard runSrc "true | true" == none
 #guard runSrc "true | true | true" == none
 #guard statusOf "for i in a b; do true; done" == some 0
