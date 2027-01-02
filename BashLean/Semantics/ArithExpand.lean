@@ -52,8 +52,8 @@ def expandArithWord (env : Env) (src : String) : Option (String × Env) :=
   | some e =>
     if isPureArith e then
       match evalArithDefault env e with
-      | some (v, env2) => some (toString v, env2)
-      | none => none
+      | .ok (v, env2) => some (toString v, env2)
+      | .err _ => none
     else none
 
 /-- A literal evaluates to itself. -/

@@ -12,12 +12,23 @@ namespace ArithmeticTests
 
 /-- The value of an expression evaluated in an empty environment. -/
 def value (src : String) : Option Int :=
-  (evalArithText [] src).map Prod.fst
+  match evalArithText [] src with
+  | .ok (v, _) => some v
+  | .err _ => none
 
 /-- The `(value, environment)` pair of an expression in an
 environment, or `none` when Bash would error. -/
 def inEnv (env : Env) (src : String) : Option (Int × Env) :=
-  evalArithText env src
+  match evalArithText env src with
+  | .ok p => some p
+  | .err _ => none
+
+/-- The environment reached when an expression errors, or `none`
+when it succeeds: assignments made before the error persist. -/
+def errEnv (env : Env) (src : String) : Option Env :=
+  match evalArithText env src with
+  | .ok _ => none
+  | .err env' => some env'
 
 -- Precedence and associativity.
 #guard value "1 + 2 * 3" = some 7
@@ -206,14 +217,14 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 
 -- Bases above 36: uppercase letters are digits 36-61, lowercase
 -- stay 10-35, and `@`/`_` are 62/63.
-#guard evalArithText [] "62#A" = some (36, [])
-#guard evalArithText [] "62#Z" = some (61, [])
-#guard evalArithText [] "37#Z" = none
-#guard evalArithText [] "37#A" = some (36, [])
-#guard evalArithText [] "63#@" = some (62, [])
-#guard evalArithText [] "64#_" = some (63, [])
-#guard evalArithText [] "62#@" = none
-#guard evalArithText [] "62#AA" = some (2268, [])
+#guard evalArithText [] "62#A" = .ok (36, [])
+#guard evalArithText [] "62#Z" = .ok (61, [])
+#guard evalArithText [] "37#Z" = .err []
+#guard evalArithText [] "37#A" = .ok (36, [])
+#guard evalArithText [] "63#@" = .ok (62, [])
+#guard evalArithText [] "64#_" = .ok (63, [])
+#guard evalArithText [] "62#@" = .err []
+#guard evalArithText [] "62#AA" = .ok (2268, [])
 #guard parseNumber "64#@" = some 62
 #guard parseNumber "64#_" = some 63
 #guard parseNumber "62#A" = some 36
@@ -245,9 +256,9 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("x", "5")] "x++++x" = none
 
 -- Exponentiation wraps and survives huge exponents.
-#guard evalArithText [] "2 ** 63" = some (-9223372036854775808, [])
-#guard evalArithText [] "3 ** 41" = some (-420491770248316829, [])
-#guard evalArithText [] "2 ** 9223372036854775807" = some (0, [])
+#guard evalArithText [] "2 ** 63" = .ok (-9223372036854775808, [])
+#guard evalArithText [] "3 ** 41" = .ok (-420491770248316829, [])
+#guard evalArithText [] "2 ** 9223372036854775807" = .ok (0, [])
 
 -- A `++`/`--` pair directly after a number: a name start after the
 -- pair is a syntax error; anything else makes only the first sign
@@ -300,8 +311,9 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "1+++B" = some (.add (.lit 1) (.preInc "B"))
 
 -- A statically negative exponent is an error even in a branch
--- `&&`, `||` or `?:` never evaluates; a named exponent is not
--- flagged statically.
+-- `&&`, `||` or `?:` never evaluates: Bash rejects it before any
+-- evaluation, so an assignment inside the rejected branch never
+-- runs. A named exponent is not flagged statically.
 #guard value "0 && 2 ** -1" = none
 #guard value "1 ? 255 : 2 ** -1" = none
 #guard value "1 ? 2 ** -1 : 3" = none
@@ -319,7 +331,9 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("X", "-1")] "0 && 2 ** -X" = some (0, [("X", "-1")])
 #guard inEnv [("Y", "3")] "0 && 2 ** -Y" = some (0, [("Y", "3")])
 #guard parseArith "0 && 2 ** -1" = none
-#guard parseArith "2 ** -1" = none
+#guard parseArith "1 || 2 ** -1" = none
+#guard parseArith "1 ? 255 : 2 ** -1" = none
+#guard parseArith "2 ** -1" = some (.pow (.lit 2) (.neg (.lit 1)))
 #guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
 
 -- A `++`/`--` pair after `)` follows the same rule as after a number:
@@ -359,8 +373,28 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard value "0 && 2 ** (1/0)" = some 0
 #guard value "1 ? 2 : 2 ** (1-2)" = none
 #guard value "0 && 2 ** ((1-2) ** 2)" = some 0
-#guard parseArith "2 ** (1-2)" = none
+#guard parseArith "2 ** (1-2)" = some (.pow (.lit 2) (.sub (.lit 1) (.lit 2)))
 #guard parseArith "2 ** (1+1)" = some (.pow (.lit 2) (.add (.lit 1) (.lit 1)))
+
+-- A statically negative exponent in a branch that *is* evaluated,
+-- or in a sequential position, is left to the evaluator: the
+-- failure carries the environment reached, so assignments made
+-- before it persist. An assignment inside the rejected branch
+-- does not run.
+#guard errEnv [("B", "9")] "B=2, 1 / 0" = some [("B", "2")]
+#guard errEnv [("B", "9")] "B=2, 2 ** -1" = some [("B", "2")]
+#guard errEnv [("B", "9")] "(B=2) ** -1" = some [("B", "2")]
+#guard errEnv [("B", "9"), ("X", "3")] "B=2, 2 ** -X" = some [("B", "2"), ("X", "3")]
+#guard errEnv [("B", "9")] "1/0, B=2" = some [("B", "9")]
+#guard errEnv [("B", "9")] "(B=1, 1) && (B=2, 1/0)" = some [("B", "2")]
+#guard errEnv [("B", "9")] "1 && (B=2, 2 ** -1)" = some [("B", "2")]
+#guard errEnv [("B", "9")] "B /= 0" = some [("B", "9")]
+#guard errEnv [("B", "9")] "0 && (B=2, 2 ** -1)" = some [("B", "9")]
+#guard errEnv [("B", "9")] "1 || (B=2, 2 ** -1)" = some [("B", "9")]
+#guard errEnv [("B", "9")] "1 ? 3 : (B=2, 2 ** -1)" = some [("B", "9")]
+#guard errEnv [("B", "9")] "0 && (B=2, 1/0)" = none
+#guard errEnv [("B", "9")] "1 ? 3 : (B=2, 1/0)" = none
+#guard errEnv [("B", "9")] "1 + 1" = none
 
 -- Direct number and parse checks.
 #guard parseNumber "0x10" = some 16

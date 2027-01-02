@@ -696,7 +696,7 @@ theorem decodeEscapes_literal_and_nul :
 literal, wrapped to 64 bits, without changing the environment. -/
 theorem evalArith_var_lit {fuel : Nat} {env : Env} {name text : String} {k : Int}
     (h : Env.lookup env name = some text) (hp : parseArith text = some (.lit k)) :
-    evalArith (fuel + 2) env (.var name) = some (wrap64 k, env) := by
+    evalArith (fuel + 2) env (.var name) = .ok (wrap64 k, env) := by
   simp [evalArith, lookupArith, evalVarText, h, hp, evalArith_lit]
 
 /-- A literal body delegates to `parseArith` and `evalArithDefault`,
@@ -712,7 +712,7 @@ theorem expandArithWord_var_lit {env : Env} {src name text : String} {k : Int}
     (h : Env.lookup env name = some text)
     (hp2 : parseArith text = some (.lit k)) :
     expandArithWord env src = some (toString (wrap64 k), env) := by
-  have hv : evalArith defaultFuel env (.var name) = some (wrap64 k, env) := by
+  have hv : evalArith defaultFuel env (.var name) = .ok (wrap64 k, env) := by
     unfold defaultFuel
     exact evalArith_var_lit h hp2
   simp [expandArithWord, hp, evalArithDefault, hv, isPureArith_var]
@@ -721,7 +721,7 @@ theorem expandArithWord_var_lit {env : Env} {src name text : String} {k : Int}
 expands to its decimal value. -/
 theorem expandArithWord_pure {env : Env} {src : String} {e : Arith} {v : Int}
     (hp : parseArith src = some e) (h : isPureArith e = true)
-    (hv : evalArithDefault env e = some (v, env)) :
+    (hv : evalArithDefault env e = .ok (v, env)) :
     expandArithWord env src = some (toString v, env) := by
   simp [expandArithWord, hp, h, hv]
 

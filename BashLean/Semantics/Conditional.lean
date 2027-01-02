@@ -421,15 +421,16 @@ def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
     | some parts => some (patMatches parts subject.toUTF8.toList)
 
 /-- The arithmetic value of one `[[ … ]]` numeric-comparison operand:
-the expanded text evaluates with `evalArithText`, and an unparseable
-or erroneous operand reads as `0`, as in Bash. -/
+the expanded text evaluates with `evalArithText`; an unparseable
+or erroneous operand reads as `0` here, as in Bash's fallback for a
+non-numeric comparison operand. -/
 def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
   match staticString? env w with
   | none => none
   | some src =>
     match evalArithText env src with
-    | none => some (0, env)
-    | some v => some v
+    | .err _ => some (0, env)
+    | .ok v => some v
 
 /-- The numeric comparison of two `[[ … ]]` operands, evaluated as
 arithmetic. Operand evaluation threads its environment into the
