@@ -511,11 +511,14 @@ def evalVarText : Nat → Env → String → ArithResult
     match parseArith text with
     | some e => evalArith fuel env e
     | none =>
-      match stoppedArith text with
-      | none => .err env
-      | some e =>
-        match evalArith fuel env e with
-        | .ok _ env2 | .err env2 => .err env2
+      match repairedArith text with
+      | some e => evalArith fuel env e
+      | none =>
+        match stoppedArith text with
+        | none => .err env
+        | some e =>
+          match evalArith fuel env e with
+          | .ok _ env2 | .err env2 => .err env2
 
 /-- The current value of a variable, as an integer, by recursive
 evaluation of its text. -/

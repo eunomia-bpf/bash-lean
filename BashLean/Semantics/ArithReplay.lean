@@ -11,9 +11,12 @@ def evalArithText (env : Env) (src : String) : ArithResult :=
   match parseArith src with
   | some e => evalArithDefault env e
   | none =>
-    match (stoppedArith src).map (evalArithDefault env) with
-    | some (.ok _ env2) | some (.err env2) => .err env2
-    | none => .err env
+    match repairedArith src with
+    | some e => evalArithDefault env e
+    | none =>
+      match (stoppedArith src).map (evalArithDefault env) with
+      | some (.ok _ env2) | some (.err env2) => .err env2
+      | none => .err env
 
 /-- The success case of `evalArithText` as a pair, or `none` on
 any failure. The stateful entry points use `evalArithText` itself

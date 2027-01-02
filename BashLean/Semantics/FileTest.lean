@@ -10,7 +10,8 @@ model's own path resolution, following symlinks except for `-h` and
 inode supplies kind, mode, owner and timestamps. Permission tests use
 the model's `checkPerm`, so the calling process's identity and
 supplementary groups are honoured. A missing path answers `false`,
-as in Bash, rather than rejecting the conditional.
+as in Bash, rather than rejecting the conditional. The exception is
+`-nt` and `-ot`: a file that exists is newer than a missing one.
 
 The model's inode kinds are only regular files, directories and
 symlinks, so `-b`, `-c`, `-p`, `-S` and `-t` always answer `false`.
@@ -160,6 +161,17 @@ theorem stat_missing_root : statPath { fs := FSState.init, pid := 1 } "/no-such-
       | none => Except.error Errno.ENOENT | some curNode => _)
       = Except.error Errno.ENOENT
     simp]
+
+/-- A file that exists is newer than a missing one, so the missing one is older. -/
+theorem fileTest2_missing {w : World} {lhs rhs : String} {r : ProcState × InodeId × Inode}
+    (hl : statPath w lhs = some r) (hr : statPath w rhs = none) :
+    fileTest2 w .newer lhs rhs = true ∧ fileTest2 w .older rhs lhs = true := by
+  simp [fileTest2, fileTest2.node, newerNode, hl, hr]
+
+/-- A missing file is never newer, and a file is never older than a missing one. -/
+theorem fileTest2_missing_false {w : World} {lhs rhs : String} (hl : statPath w lhs = none) :
+    fileTest2 w .newer lhs rhs = false ∧ fileTest2 w .older rhs lhs = false := by
+  simp [fileTest2, fileTest2.node, newerNode, hl]
 
 theorem tsLt_refl (t : Timestamp) : tsLt t t = false := by
   simp [tsLt, Nat.lt_irrefl]
