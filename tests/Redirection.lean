@@ -727,6 +727,49 @@ def namesWord (stem : String) (mode : AllElements) : Word :=
 #guard staticWord? [("FOO", "1")] (namesWord "" .at) == none
 #guard staticWord? [("FOO", "1")] (namesWord "" .star) == none
 #guard staticWord? [("FOO", "1")] (namesWord "1F" .at) == none
+-- A quoted `${!prefix@}` as a redirect operand is ambiguous unless exactly
+-- one name matches: two matches and zero matches plan no open, one match
+-- plans the single name, and a quoted `${!prefix*}` always plans the
+-- single joined field. Unquoted forms stay rejected by `unquotedParam`.
+def quotedNamesWord (stem : String) (mode : AllElements) : Word :=
+  ⟨⟨0, 0⟩, [.doubleQuoted [.parameter (.names stem.toUTF8 mode)]]⟩
+#guard planFile [("F_a", "1"), ("F_b", "2")] .input .implicitFd .read
+    (quotedNamesWord "F_" .at) == none
+#guard planFile [] .input .implicitFd .read (quotedNamesWord "F_" .at) == none
+#guard planFile [("F_a", "1")] .input .implicitFd .read (quotedNamesWord "F_" .at) ==
+  some [.open "F_a" { access := .rdonly } [0]]
+#guard planFile [("F_a", "1"), ("F_b", "2")] .input .implicitFd .read
+    (quotedNamesWord "F_" .star) ==
+  some [.open "F_a F_b" { access := .rdonly } [0]]
+#guard planFile [("F_a", "1"), ("F_b", "2")] .output .implicitFd .write
+    (quotedNamesWord "F_" .at) == none
+#guard planBoth [("F_a", "1"), ("F_b", "2")] false (quotedNamesWord "F_" .at) == none
+#guard planBoth [("F_a", "1")] false (quotedNamesWord "F_" .at) ==
+  some [.open "F_a" { access := .wronly, creat := true, trunc := true } [1, 2]]
+#guard planDup [("F_a", "1"), ("F_b", "2")] .output .implicitFd
+    (.word (quotedNamesWord "F_" .at)) == none
+#guard planDup [("F_a", "1")] .output .implicitFd (.word (quotedNamesWord "F_" .at)) ==
+  some [.open "F_a" { access := .wronly, creat := true, trunc := true } [1, 2]]
+-- Joined to surrounding text a two-match quoted `@` is still ambiguous,
+-- while one match expands into the surrounding word.
+#guard planFile [("F_a", "1"), ("F_b", "2")] .output .implicitFd .write
+    ⟨⟨0, 0⟩, [.doubleQuoted [.literal "x".toUTF8,
+      .parameter (.names "F_".toUTF8 .at)]]⟩ == none
+#guard planFile [("F_a", "1")] .output .implicitFd .write
+    ⟨⟨0, 0⟩, [.doubleQuoted [.literal "x".toUTF8,
+      .parameter (.names "F_".toUTF8 .at)]]⟩ ==
+  some [.open "xF_a" { access := .wronly, creat := true, trunc := true } [1]]
+-- Parsed forms: two matches reject, one match plans, quoted `*` plans.
+#guard (firstRedirs ": <\"${!F_@}\"").map
+    (planRedirs [("F_a", "1"), ("F_b", "2")] ·) == some none
+#guard (firstRedirs ": <\"${!F_@}\"").map (planRedirs [("F_a", "1")] ·) ==
+  some (some [.open "F_a" { access := .rdonly } [0]])
+#guard (firstRedirs ": >\"${!F_@}\"").map
+    (planRedirs [("F_a", "1"), ("F_b", "2")] ·) == some none
+#guard (firstRedirs ": >\"${!F_*}\"").map
+    (planRedirs [("F_a", "1"), ("F_b", "2")] ·) ==
+  some (some [.open "F_a F_b" { access := .wronly, creat := true, trunc := true } [1]])
+#guard (firstRedirs ": <\"${!F_@}\"").map (planRedirs [] ·) == some none
 /-- A `${!name[@]}` / `${!name[*]}` word. -/
 def indicesWord (name : String) (mode : AllElements) : Word :=
   ⟨⟨0, 0⟩, [.parameter (.indices name.toUTF8 mode)]⟩

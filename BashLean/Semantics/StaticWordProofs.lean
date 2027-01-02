@@ -493,6 +493,40 @@ theorem expandNames_invalid_utf8 (env : Env) :
   have hbad : (ByteArray.mk #[255]).IsValidUTF8 = false := by decide
   simp [String.fromUTF8?, hbad]
 
+theorem staticWord?_names_multibyte_sep :
+    staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")]
+        ⟨⟨0, 0⟩, [.parameter (.names "ZZ".toUTF8 .star)]⟩ =
+      some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
+  unfold staticWord? staticWords? expandPartsWords
+  rw [show expandPartsWordsAux
+      (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+      (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps)
+      (listMeasure [.parameter (.names "ZZ".toUTF8 .star)] + 1)
+      [.parameter (.names "ZZ".toUTF8 .star)] =
+      some ["ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList] from by
+    have h1 : ∀ (f : Nat), expandPartWords
+        (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+        (expandPartsWordsAux (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+          (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps) f)
+        (.parameter (.names "ZZ".toUTF8 .star)) =
+        some ["ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList] := by
+      intro f
+      simp only [expandPartWords, expandPart, expandNames_star_multibyte_sep]
+    cases hm : listMeasure [.parameter (.names "ZZ".toUTF8 .star)] with
+    | zero =>
+      have h0 : expandPartsWordsAux
+          (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+          (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps) 0 [] = some [[]] := by
+        simp [expandPartsWordsAux]
+      rw [Nat.add_one, expandPartsWordsAux, h1 0, h0]; simp
+    | succ k =>
+      have hk : expandPartsWordsAux
+          (fun p => expandPart [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] p)
+          (fun ps => expandParts [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] ps) (k + 1) [] = some [[]] := by
+        simp [expandPartsWordsAux]
+      rw [Nat.add_one, expandPartsWordsAux, h1 (k + 1), hk]; simp
+  ]
+
 /-- Replacement applies to the resolved value. -/
 theorem expandIndirect_replace {env : Env} {n target v : String}
     {mode : ReplaceMode} {pattern replParts : List WordPart} {pat repl : List UInt8}
