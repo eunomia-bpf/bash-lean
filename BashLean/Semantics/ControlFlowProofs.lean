@@ -371,6 +371,110 @@ theorem evalCase_retest_last {word : Word} {s : String}
 
 end
 
+/-! ## Status threading laws -/
+
+/-- An empty `for` list succeeds without running the body, whatever
+the incoming status is. -/
+theorem evalIterateValues_nil (fuel : Nat) (state : ShellState) (prev : UInt8)
+    (varName : String) (body : CommandList) (last : UInt8) :
+    evalIterateValues (fuel + 1) state prev varName [] body last = some (.normal last, state) := by
+  simp [evalIterateValues]
+
+/-- After the last iteration the loop reports that iteration's
+body status, not the incoming one. -/
+theorem evalIterateValues_last {fuel : Nat} {state state' : ShellState} {prev : UInt8}
+    {varName : String} {body : CommandList} {v : String} {flow : ExitFlow}
+    (h : evalList (fuel + 1) (state.1, Env.set state.2 varName v) prev body = some (flow, state')) :
+    evalIterateValues (fuel + 2) state prev varName [v] body 0 =
+      some (flow, state') := by
+  cases flow with
+  | normal st => simp [evalIterateValues, h, flowIsExit, flowStatus, evalIterateValues_nil]
+  | exit st => simp [evalIterateValues, h, flowIsExit, flowStatus]
+
+/-- A background separator rejects the whole list before any chain
+runs, whatever the incoming status is. -/
+theorem evalListChains_background (fuel : Nat) (state : ShellState) (prev : UInt8)
+    {chain : AndOr} {rest : List (AndOr × Separator)} {final : Option AndOr} :
+    evalListChains (fuel + 1) state prev ((chain, .background) :: rest) final = none := by
+  simp [evalListChains]
+
+/-- An even number of `!` prefixes leaves a pipeline's status
+unchanged; an odd number inverts it. Here: two negations on a
+zero status give zero back. -/
+theorem evalPipeline_double_negate_zero {fuel : Nat} {state : ShellState}
+    {first : Located Command}
+    (h : evalCommand fuel state 0 first.value = some (.normal 0, state)) :
+    evalPipeline (fuel + 1) state 0
+        (.commands [.negate, .negate] first []) = some (.normal 0, state) := by
+  simp [evalPipeline, h, flowIsExit, flowStatus]
+
+/-- Two negations on a nonzero status give that status back. -/
+theorem evalPipeline_double_negate_nonzero {fuel : Nat} {state : ShellState}
+    {first : Located Command}
+    (h : evalCommand fuel state 0 first.value = some (.normal 3, state)) :
+    evalPipeline (fuel + 1) state 0
+        (.commands [.negate, .negate] first []) = some (.normal 3, state) := by
+  simp [evalPipeline, h, flowIsExit, flowStatus]
+
+/-- Three negations invert a zero status exactly once. -/
+theorem evalPipeline_triple_negate_zero {fuel : Nat} {state : ShellState}
+    {first : Located Command}
+    (h : evalCommand fuel state 0 first.value = some (.normal 0, state)) :
+    evalPipeline (fuel + 1) state 0
+        (.commands [.negate, .negate, .negate] first []) = some (.normal 1, state) := by
+  simp [evalPipeline, h, flowIsExit, flowStatus]
+
+/-- A bare `! !` prefix-only pipeline succeeds: an even number of
+`!` prefixes reports `0`, whatever the incoming status is. -/
+theorem evalPipeline_prefixOnly_double_negate (fuel : Nat) (state : ShellState) (prev : UInt8) :
+    evalPipeline (fuel + 1) state prev (.prefixOnly ⟨.negate, [.negate]⟩) =
+      some (.normal 0, state) := by
+  simp [evalPipeline, OneOrMore.toList]
+
+/-- A bare `!` prefix-only pipeline reports `1`, whatever the
+incoming status is. -/
+theorem evalPipeline_prefixOnly_single_negate (fuel : Nat) (state : ShellState) (prev : UInt8) :
+    evalPipeline (fuel + 1) state prev (.prefixOnly ⟨.negate, []⟩) =
+      some (.normal 1, state) := by
+  simp [evalPipeline, OneOrMore.toList]
+
+/-- A successful condition passes its status to the body: the body
+runs with the condition's status, not the incoming one. -/
+theorem evalIf_true_body_prev {fuel : Nat} {state state' : ShellState}
+    {cond body : CommandList}
+    (hcond : evalList fuel state 5 cond = some (.normal 0, state')) :
+    evalIf (fuel + 1) state 5 ⟨⟨cond, body⟩, []⟩ none =
+      evalList fuel state' 0 body := by
+  simp [evalIf, hcond, flowIsExit, flowStatus]
+
+/-- A failing condition with no `elif` passes its status to the
+`else` body, not the incoming one. -/
+theorem evalIf_else_body_prev {fuel : Nat} {state state' : ShellState}
+    {cond body : CommandList}
+    (hcond : evalList fuel state 5 cond = some (.normal 4, state')) :
+    evalIf (fuel + 1) state 5 ⟨⟨cond, body⟩, []⟩ (some body) =
+      evalList fuel state' 4 body := by
+  simp [evalIf, hcond, flowIsExit, flowStatus]
+
+/-- A failing condition passes its status to the next `elif`
+condition, not the incoming one. -/
+theorem evalIf_elif_prev {fuel : Nat} {state state' : ShellState}
+    {cond : CommandList} {branch : BranchF Command}
+    (hcond : evalList fuel state 5 cond = some (.normal 4, state')) :
+    evalIf (fuel + 1) state 5 ⟨⟨cond, ⟨[], none⟩⟩, [branch]⟩ none =
+      evalIf fuel state' 4 ⟨branch, []⟩ none := by
+  simp [evalIf, hcond, flowIsExit, flowStatus]
+
+/-- A `while` body runs with the condition's status, not the
+incoming one; the next round then threads the body's status. -/
+theorem evalLoopLast_body_prev {fuel : Nat} {state state' bodyState : ShellState}
+    {condition body : CommandList}
+    (hcond : evalList fuel state 5 condition = some (.normal 0, state'))
+    (hbody : evalList fuel state' 0 body = some (.normal 2, bodyState))
+    (hnext : evalLoopLast fuel bodyState 2 .whileTrue condition body 2 = some (.normal 7, bodyState)) :
+    evalLoopLast (fuel + 1) state 5 .whileTrue condition body 9 = some (.normal 7, bodyState) := by
+  simp [evalLoopLast, hcond, hbody, hnext, flowIsExit, flowStatus]
+
 /-! ## `exit` ends the enclosing shell -/
 
 /-- `exit` itself reports the `exit` flow with its status. -/
@@ -391,9 +495,13 @@ the `exit` flow propagates through `evalListChains` unchanged. -/
 theorem evalListChains_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
     {st : UInt8} {chain : AndOr} {sep : Separator}
     {rest : List (AndOr × Separator)} {final : Option AndOr}
+    (hsep : sep ≠ .background)
     (h : evalAndOr fuel state prev chain = some (.exit st, state)) :
     evalListChains (fuel + 1) state prev ((chain, sep) :: rest) final =
       some (.exit st, state) := by
-  simp only [evalListChains, h, flowIsExit, flowStatus, ite_true]
+  cases sep with
+  | background => exact absurd rfl hsep
+  | semicolon => simp only [evalListChains, h, flowIsExit, flowStatus, ite_true]
+  | newline => simp only [evalListChains, h, flowIsExit, flowStatus, ite_true]
 
 end BashLean.Semantics
