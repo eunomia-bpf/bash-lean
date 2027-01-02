@@ -160,7 +160,7 @@ class WordExpansionPatterns(unittest.TestCase):
         self.assertEqual(bash_pattern_file({"X": "hello"}, '${X#"h"}'), "ello")
         self.assertEqual(bash_pattern("hello", "${X#'h'}"), "ello")
         self.assertEqual(bash_pattern("hello", r"${X#\h}"), "ello")
-        self.assertEqual(bash_pattern("hello", r'${X#\"he\"}'), "llo")
+        self.assertEqual(bash_pattern_file({"X": "hello"}, '${X#"he"}'), "llo")
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "he"}, "${X#$P}"), "llo")
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "h*"}, "${X#\"$P\"}"), "hello")
         self.assertEqual(bash_pattern_env({"X": "hello", "P": "lo"}, "${X%$P}"), "hel")
