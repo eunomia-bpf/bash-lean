@@ -248,4 +248,13 @@ theorem staticWord?_useAlternate_set (env : Env) (operand : List WordPart)
     expandDefaulting_useAlternate_set h (by decide)]
   cases expandParts env operand <;> simp
 
+/-- A `${!ZZ*}` word joins the matching names with the UTF-8 bytes of the
+first character of `IFS`. -/
+theorem staticWord?_names_multibyte_sep :
+    staticWord? [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")]
+        ⟨⟨0, 0⟩, [.parameter (.names "ZZ".toUTF8 .star)]⟩ =
+      some ("ZZ_A".toUTF8.toList ++ [196, 128] ++ "ZZ_B".toUTF8.toList) := by
+  rw [staticWord?_of_expandParts (by simp [isBracePart])]
+  simp only [expandParts, expandPart, expandNames_star_multibyte_sep, List.append_nil]
+
 end BashLean.Semantics

@@ -169,7 +169,6 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
 
-
 mutual
 /-- Expand `${!name[@]}` and `${!name[*]}`: the indices of a variable.
 Under the scalar reading of `Env` a set variable has the single index
@@ -562,7 +561,6 @@ decreasing_by
     exact h
   exact Prod.Lex.left (b₁ := 0) (b₂ := 0) hlt
 
-
 /-- Expand `${NAME^pat}` etc. for a named variable. Values and patterns
 outside `caseSupported` reject the word. -/
 def expandChangeCase : Env → Parameter (List WordPart) → Bool → Bool →
@@ -603,7 +601,6 @@ def expandToggleCase : Env → Parameter (List WordPart) → Bool →
                          then some (toggleApply all (some toks) v.toUTF8.toList) else none
           | none => none
 termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
-
 
 /-- Expand a transform `${NAME@…}`. Only plain named variables are
 statically determined, with an unset variable treated as empty.
@@ -788,15 +785,6 @@ def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
 is dynamic or its expansion is not valid UTF-8. -/
 def staticString? (env : Env) (w : Word) : Option String :=
   (staticWord? env w).bind fun bytes => String.fromUTF8? (List.toByteArray bytes)
-
-
-/-- The character count of a statically determined word, or `none` when the
-word is dynamic or its expansion is not valid UTF-8. Characters, not
-bytes: the count is `String.length` of the decoded expansion, so
-`staticLength?` is the word-level form of the `${#NAME}` length, which
-is defined only on a named variable. -/
-def staticLength? (env : Env) (w : Word) : Option Nat :=
-  (staticString? env w).map String.length
 
 /-- Whether any part of the word is quoted. An unquoted word whose
 expansion is empty yields no field; a quoted word always yields

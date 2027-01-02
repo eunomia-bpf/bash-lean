@@ -13,6 +13,14 @@ namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
+/-- The character count of a statically determined word, or `none` when the
+word is dynamic or its expansion is not valid UTF-8. Characters, not
+bytes: the count is `String.length` of the decoded expansion, so
+`staticLength?` is the word-level form of the `${#NAME}` length, which
+is defined only on a named variable. -/
+def staticLength? (env : Env) (w : Word) : Option Nat :=
+  (staticString? env w).map String.length
+
 /-- `l.drop i` is the `i`-th element followed by the rest of the drop. -/
 theorem drop_eq_cons (l : List UInt8) (i : Nat) (h : i < l.length) :
     l.drop i = l[i] :: l.drop (i + 1) := by
