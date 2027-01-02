@@ -74,7 +74,16 @@ def inspectLines (src : String) : Option (List String) :=
 #guard inspectLines "true" == some []
 #guard inspectLines "true | true" == none
 #guard BashLean.EvalMain.escapeBytes [0, 9, 10, 32, 65, 127, 255] ==
-  "\\x00\t\n A\\x7f\\xff"
+  "\\x00\\t\\n A\\x7f\\xff"
+-- A backslash is escaped, so a literal `\x00` in the input renders
+-- differently from a real NUL byte, and a rendered field never
+-- contains a raw tab, newline or backslash.
+#guard BashLean.EvalMain.escapeBytes [92] == "\\\\"
+#guard BashLean.EvalMain.escapeBytes [92, 120, 48, 48] == "\\\\x00"
+#guard BashLean.EvalMain.escapeBytes [92, 9, 10] == "\\\\\\t\\n"
+#guard BashLean.EvalMain.escapeString "a\tb\nc\\d" == "a\\tb\\nc\\\\d"
+#guard BashLean.EvalMain.inspectEnvLines [("X", "a\tb\nc\\d")] ==
+  ["env\tX\ta\\tb\\nc\\\\d"]
 #guard BashLean.EvalMain.hexByte 255 == "ff"
 
 -- A negative exponent reports status 1 with the environment reached
