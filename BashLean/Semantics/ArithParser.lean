@@ -6,6 +6,22 @@ namespace BashLean.Semantics
 inductive Arith where
   | lit (n : Int)
   | var (name : String)
+  | subscript (name : String) (idx : Arith)
+  | preIncSub (name : String) (idx : Arith)
+  | preDecSub (name : String) (idx : Arith)
+  | postIncSub (name : String) (idx : Arith)
+  | postDecSub (name : String) (idx : Arith)
+  | assignSub (name : String) (idx : Arith) (e : Arith)
+  | addAssignSub (name : String) (idx : Arith) (e : Arith)
+  | subAssignSub (name : String) (idx : Arith) (e : Arith)
+  | mulAssignSub (name : String) (idx : Arith) (e : Arith)
+  | divAssignSub (name : String) (idx : Arith) (e : Arith)
+  | modAssignSub (name : String) (idx : Arith) (e : Arith)
+  | shlAssignSub (name : String) (idx : Arith) (e : Arith)
+  | shrAssignSub (name : String) (idx : Arith) (e : Arith)
+  | bitAndAssignSub (name : String) (idx : Arith) (e : Arith)
+  | bitXorAssignSub (name : String) (idx : Arith) (e : Arith)
+  | bitOrAssignSub (name : String) (idx : Arith) (e : Arith)
   | neg (e : Arith)
   | pos (e : Arith)
   | not (e : Arith)
@@ -65,7 +81,7 @@ def twoOps : List String :=
    "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="]
 
 def oneOps : List String :=
-  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ","]
+  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ",", "[", "]"]
 
 /-- Skip spaces; `true` when the first non-space character is a digit. -/
 def startsWithDigit : List Char → Bool
@@ -318,10 +334,10 @@ def eatOp (st : PState) (op : String) : Option PState :=
   match peek st with
   | some (.op o) => if o = op then some (advance st) else none
   | _ => none
-
 mutual
 /-- Parse a parenthesized expression, a number, or a name (with a
-possible postfix `++`/`--`). -/
+possible postfix `++`/`--` or a `[ idx ]` subscript, itself possibly
+followed by a postfix `++`/`--`). -/
 def parsePrimary : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -334,6 +350,17 @@ def parsePrimary : Nat → PState → Option (Arith × PState)
       match peekAt st 1 with
       | some (.op "++") => some (.postInc n, advance (advance st))
       | some (.op "--") => some (.postDec n, advance (advance st))
+      | some (.op "[") =>
+        match parseComma fuel (advance (advance st)) with
+        | some (idx, st2) =>
+          match eatOp st2 "]" with
+          | some st3 =>
+            match peek st3 with
+            | some (.op "++") => some (.postIncSub n idx, advance st3)
+            | some (.op "--") => some (.postDecSub n idx, advance st3)
+            | _ => some (.subscript n idx, st3)
+          | none => none
+        | none => none
       | _ => some (.var n, advance st)
     | some (.op "(") =>
       match parseComma fuel (advance st) with
@@ -343,7 +370,6 @@ def parsePrimary : Nat → PState → Option (Arith × PState)
         | none => none
       | none => none
     | _ => none
-
 /-- Parse a unary expression: prefix `+`, `-`, `!`, `~`, and prefix
 `++`/`--` on a name. `++`/`--` on anything else is a double
 unary `+`/`-`, as in Bash. -/
@@ -369,20 +395,37 @@ def parseUnary : Nat → PState → Option (Arith × PState)
       | none => none
     | some (.op "++") =>
       match peekAt st 1 with
-      | some (.name n) => some (.preInc n, advance (advance st))
+      | some (.name n) =>
+        match peekAt st 2 with
+        | some (.op "[") =>
+          match parseComma fuel (advance (advance (advance st))) with
+          | some (idx, st2) =>
+            match eatOp st2 "]" with
+            | some st3 => some (.preIncSub n idx, st3)
+            | none => none
+          | none => none
+        | _ => some (.preInc n, advance (advance st))
       | _ =>
         match parseUnary fuel (advance st) with
         | some (e, st2) => some (.pos e, st2)
         | none => none
     | some (.op "--") =>
       match peekAt st 1 with
-      | some (.name n) => some (.preDec n, advance (advance st))
+      | some (.name n) =>
+        match peekAt st 2 with
+        | some (.op "[") =>
+          match parseComma fuel (advance (advance (advance st))) with
+          | some (idx, st2) =>
+            match eatOp st2 "]" with
+            | some st3 => some (.preDecSub n idx, st3)
+            | none => none
+          | none => none
+        | _ => some (.preDec n, advance (advance st))
       | _ =>
         match parseUnary fuel (advance st) with
         | some (e, st2) => some (.neg (.neg e), st2)
         | none => none
     | _ => parsePrimary fuel st
-
 /-- Parse an exponentiation: right-associative `**` over unary. -/
 def parsePow : Nat → PState → Option (Arith × PState)
   | 0, _ => none
@@ -396,7 +439,6 @@ def parsePow : Nat → PState → Option (Arith × PState)
         | some (exp, st4) => some (.pow base exp, st4)
         | none => none
       | none => some (base, st2)
-
 def parseMul : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -422,7 +464,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseAdd : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -452,7 +493,6 @@ where
           none
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseShift : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -477,7 +517,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseRel : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -504,7 +543,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseEq : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -529,7 +567,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseBitAnd : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -553,7 +590,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseBitXor : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -577,7 +613,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseBitOr : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -601,7 +636,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseLand : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -625,7 +659,6 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
 def parseLor : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
@@ -649,35 +682,73 @@ where
           | none => some (lhs, st)
         else some (lhs, st)
       | _ => some (lhs, st)
-
-/-- Assignment: `name op expr`, right-associative, only when the
-left side is a bare name followed by an assignment operator. -/
+/-- The constructor for a plain-name assignment operator, or `none`. -/
+def plainAssignCtor (op : String) : Option (String → Arith → Arith) := match op with
+  | "=" => some Arith.assign
+  | "+=" => some Arith.addAssign
+  | "-=" => some Arith.subAssign
+  | "*=" => some Arith.mulAssign
+  | "/=" => some Arith.divAssign
+  | "%=" => some Arith.modAssign
+  | "<<=" => some Arith.shlAssign
+  | ">>=" => some Arith.shrAssign
+  | "&=" => some Arith.bitAndAssign
+  | "^=" => some Arith.bitXorAssign
+  | "|=" => some Arith.bitOrAssign
+  | _ => none
+/-- The constructor for a subscripted-name assignment operator, or `none`. -/
+def subAssignCtor (op : String) : Option (String → Arith → Arith → Arith) := match op with
+  | "=" => some Arith.assignSub
+  | "+=" => some Arith.addAssignSub
+  | "-=" => some Arith.subAssignSub
+  | "*=" => some Arith.mulAssignSub
+  | "/=" => some Arith.divAssignSub
+  | "%=" => some Arith.modAssignSub
+  | "<<=" => some Arith.shlAssignSub
+  | ">>=" => some Arith.shrAssignSub
+  | "&=" => some Arith.bitAndAssignSub
+  | "^=" => some Arith.bitXorAssignSub
+  | "|=" => some Arith.bitOrAssignSub
+  | _ => none
+/-- Assignment: `name op expr` or `name[idx] op expr`,
+right-associative, only when the left side is a bare name (or a
+subscripted name) followed by an assignment operator. -/
 def parseAssign : Nat → PState → Option (Arith × PState)
   | 0, _ => none
   | fuel + 1, st =>
     match peek st, peekAt st 1 with
     | some (.name n), some (.op op) =>
-      let mk : String → Option (String → Arith → Arith) := fun op => match op with
-        | "=" => some Arith.assign
-        | "+=" => some Arith.addAssign
-        | "-=" => some Arith.subAssign
-        | "*=" => some Arith.mulAssign
-        | "/=" => some Arith.divAssign
-        | "%=" => some Arith.modAssign
-        | "<<=" => some Arith.shlAssign
-        | ">>=" => some Arith.shrAssign
-        | "&=" => some Arith.bitAndAssign
-        | "^=" => some Arith.bitXorAssign
-        | "|=" => some Arith.bitOrAssign
-        | _ => none
-      match mk op with
-      | some f =>
-        match parseAssign fuel (advance (advance st)) with
-        | some (rhs, st2) => some (f n rhs, st2)
-        | none => none
-      | none => parseTernary fuel st
+      if op = "[" then
+        parseSubAssign fuel n st
+      else
+        match plainAssignCtor op with
+        | some f =>
+          match parseAssign fuel (advance (advance st)) with
+          | some (rhs, st2) => some (f n rhs, st2)
+          | none => none
+        | none => parseTernary fuel st
     | _, _ => parseTernary fuel st
-
+/-- Assignment to a subscripted name: `name[idx] op expr`,
+right-associative. Only called at `name [`; anything else falls
+through to `parseTernary`. -/
+def parseSubAssign : Nat → String → PState → Option (Arith × PState)
+  | 0, _, _ => none
+  | fuel + 1, n, st =>
+    match parseComma fuel (advance (advance st)) with
+    | some (idx, st2) =>
+      match eatOp st2 "]" with
+      | some st3 =>
+        match peek st3 with
+        | some (.op op) =>
+          match subAssignCtor op with
+          | some f =>
+            match parseAssign fuel (advance st3) with
+            | some (rhs, st4) => some (f n idx rhs, st4)
+            | none => none
+          | none => parseTernary fuel st
+        | _ => parseTernary fuel st
+      | none => none
+    | none => none
 /-- Ternary `cond ? then : else`, right-associative. -/
 def parseTernary : Nat → PState → Option (Arith × PState)
   | 0, _ => none
@@ -697,7 +768,6 @@ def parseTernary : Nat → PState → Option (Arith × PState)
             match parseTernary fuel st5 with
             | some (elseE, st6) => some (.ternary cond thenE elseE, st6)
             | none => none
-
 /-- Comma operator: lowest precedence, left-associative. -/
 def parseComma : Nat → PState → Option (Arith × PState)
   | 0, _ => none
@@ -715,64 +785,5 @@ where
         match parseAssign fuel st2 with
         | some (rhs, st3) => go fuel (.comma lhs rhs) st3
         | none => none
-
 end
-
-/-- The value of an expression that is a literal under a chain of
-unary `+`, `-`, `!` and `~` (`-1`, `-+1`, `~0`), or `none` when
-the sign chain reaches anything else. `!` and `~` are handled
-exactly: `!n` is `1` for `n = 0` and `0` otherwise, `~n` is
-`-n - 1`. -/
-def literalVal? : Arith → Option Int
-  | .lit n => some n
-  | .neg e => literalVal? e |>.map (· * -1)
-  | .pos e => literalVal? e
-  | .not e => literalVal? e |>.map fun n => if n = 0 then 1 else 0
-  | .bitNot e => literalVal? e |>.map fun n => -n - 1
-  | _ => none
-
-/-- `some true` when the expression is statically negative, `some
-false` when it is statically non-negative, `none` when its sign is
-not known without evaluating (`2 ** -X`, `2 ** (-1 ** 2)`). A
-power is negative only for a negative literal base to an odd
-literal exponent; otherwise the sign chain is decided by
-`literalVal?` (`-0` is not negative, `~0` is). -/
-def staticallyNeg? : Arith → Option Bool
-  | .pow l r =>
-      match literalVal? l, literalVal? r with
-      | some a, some b => some (a < 0 && b % 2 ≠ 0)
-      | _, _ => none
-  | e => (literalVal? e).map fun n => n < 0
-
-/-- `true` when the expression contains a `**` whose exponent is
-statically negative (`2 ** -1`, `2 ** -+1`, `2 ** - 1`, even
-inside a branch `&&`, `||` or `?:` never evaluates). Bash reports
-these at parse time, before any short-circuiting. A named exponent
-is not flagged: its value is only known when evaluated. -/
-def staticallyNegExp : Arith → Bool
-  | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
-  | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
-  | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
-  | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
-  | .bitAnd l r | .bitXor l r | .bitOr l r | .land l r | .lor l r
-  | .comma l r => staticallyNegExp l || staticallyNegExp r
-  | .ternary c t e => staticallyNegExp c || staticallyNegExp t || staticallyNegExp e
-  | .assign _ e | .addAssign _ e | .subAssign _ e | .mulAssign _ e | .divAssign _ e
-  | .modAssign _ e | .shlAssign _ e | .shrAssign _ e | .bitAndAssign _ e
-  | .bitXorAssign _ e | .bitOrAssign _ e => staticallyNegExp e
-  | _ => false
-
-/-- Parse a whole arithmetic expression string. Empty input is `0`,
-as in Bash. Trailing tokens are rejected. A statically negative
-exponent (`2 ** -1`) is rejected even inside a branch `&&`, `||`
-or `?:` never evaluates, as Bash reports it at parse time. -/
-def parseArith (src : String) : Option Arith :=
-  match tokenizeChars src.toList with
-  | none => none
-  | some [] => some (.lit 0)
-  | some toks =>
-    match parseComma (32 * toks.length + 32) { toks := toks, pos := 0 } with
-    | some (e, st) => if st.pos = toks.length && !staticallyNegExp e then some e else none
-    | none => none
-
 end BashLean.Semantics
