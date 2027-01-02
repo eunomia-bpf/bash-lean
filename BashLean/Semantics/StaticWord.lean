@@ -438,13 +438,10 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
   | _ :: _ => none
 termination_by ps => sizeOf ps
 decreasing_by
-  all_goals
-    first
-      | (exact collectBracketBytes_sizeOf_suffix h)
-      | (simp only [List._sizeOf_1]
-         first | omega | skip)
-      | (simp
-         first | omega | skip)
+  all_goals first
+    | exact collectBracketBytes_sizeOf_suffix h
+    | (simp only [List._sizeOf_1]; first | omega | skip)
+    | (simp; first | omega | skip)
 
 /-- Expand `${NAME^pat}` / `${NAME^^pat}` / `${NAME,pat}` /
 `${NAME,,pat}` for a named variable. Values and patterns outside
