@@ -2,6 +2,7 @@ import BashLean.Parser.Parser
 import BashLean.OS.Env
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Arithmetic
 
 /-!
 # Static word expansion
@@ -26,7 +27,7 @@ variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}` and `${NAME@Q}` on plain named
 variables (ASCII values only; see `expandTransform`). Every other
-construct — command or process substitution, arithmetic, globs, tilde,
+construct — command or process substitution, globs, tilde,
 brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
@@ -224,6 +225,11 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
       (match mode with | .at => [32] | .star => starSeparator env)
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
+
+/-- An arithmetic style has positive size, so a body list is strictly
+smaller than the `.arithmetic` part wrapping it. -/
+theorem sizeOf_arithmeticStyle (s : ArithmeticStyle) : 0 < sizeOf s := by
+  cases s <;> decide
 
 mutual
 /-- Expand one statically determined word part. Dynamic parts return
