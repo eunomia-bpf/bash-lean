@@ -13,6 +13,6 @@ def unmodelledBuiltins : List String :=
     "exec", "export", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill",
     "local", "logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray",
     "readonly", "set", "shift", "shopt", "source", "suspend", "test", "times", "trap",
-    "type", "typeset", "ulimit", "umask", "unalias", "unset", "wait"]
+    "type", "typeset", "ulimit", "unalias", "unset", "wait"]
 
 end BashLean.Semantics

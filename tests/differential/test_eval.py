@@ -183,6 +183,43 @@ class BashleanEval(unittest.TestCase):
                     proc.stdout.decode(), f"status\t0\nfile\t/out\t{written}\n"
                 )
 
+    def test_umask_output_matches_bash(self):
+        # The final mask is visible through the file `umask`
+        # writes to descriptor 1; compare it with Bash.
+        for script in [
+            "umask > out",
+            "umask 077 > out",
+            "umask 077; umask > out",
+            "umask -S > out",
+            "umask -S 022 > out",
+            "umask -p > out",
+            "umask -p 077 > out",
+            "umask -S -p 077 > out",
+            "umask 027; umask -S > out",
+            "umask 7777; umask -S > out",
+            "umask 7777; umask > out",
+            "umask 010; umask > out",
+            "umask 0; umask -S > out",
+            "umask -S; umask -p > out",
+        ]:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as directory:
+                subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c", script],
+                    cwd=directory,
+                    check=True,
+                )
+                bash_bytes = (Path(directory) / "out").read_bytes()
+                proc = subprocess.run(
+                    [str(BINARY), "--inspect", "-c", script],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout)
+                rendered = bash_bytes.decode().replace("\n", "\\n").replace("\t", "\\t")
+                self.assertEqual(
+                    proc.stdout.decode(), f"status\t0\nfile\t/out\t{rendered}\n"
+                )
+
     def test_fuel_flag(self):
         proc = subprocess.run(
             [str(BINARY), "--fuel", "0", "-c", "true"],

@@ -55,6 +55,7 @@ import BashLean.Semantics.Echo
 import BashLean.Semantics.SimpleCommand
 import BashLean.Semantics.ControlFlow
 import BashLean.Semantics.ControlFlowProofs
+import BashLean.Semantics.UmaskProofs
 
 open Lean
 
