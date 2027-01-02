@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.CwdBuiltins
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -45,7 +46,9 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, and the other builtins
+  `false`, `:` and `exit` are modelled directly, `cd` changes the
+  process cwd through the OS `chdir` syscall and `pwd` writes the
+  current working directory to descriptor `1`, and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
@@ -153,6 +156,17 @@ def caseArmStatus (body : CommandList) (st : UInt8) : UInt8 :=
 
 mutual
 
+/-- Keep the cwd `after`'s process reached and restore every other
+process-local field (the descriptor table, credentials, umask) from
+`before`. A redirection sets up a temporary descriptor table, so a
+`cd` keeps its new cwd while the redirection's descriptor changes
+are restored, as with `restoreShellWorld` but for the one field a
+`cd` owns. -/
+def restoreCwdWorld (before after : World) : World :=
+  match before.fs.procs.get before.pid, after.fs.procs.get after.pid with
+  | some p, some q => { after with fs := after.fs.setProc after.pid { p with cwd := q.cwd } }
+  | _, _ => after
+
 /-- Expand a simple command's leading assignments and words, then run
 it. Redirections run before the assignments, unless there is no command
 word. They run in source order; the descriptor changes
@@ -195,6 +209,14 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
           | "exit" =>
             match exitStatus prev args with
             | some st => some (.exit st, (restoreShellWorld w wSetup, env))
+            | none => none
+          | "cd" =>
+            match runCd wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreCwdWorld w wAfter, env))
+            | none => none
+          | "pwd" =>
+            match runPwd wSetup args with
+            | some (st, wAfter) => some (.normal st, (restoreShellWorld w wAfter, env))
             | none => none
           | _ =>
             if unmodelledBuiltins.contains name then none else
