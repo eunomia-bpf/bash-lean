@@ -28,14 +28,14 @@ variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
 `${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`,
-`${NAME@A}` and `${NAME@a}` on plain named variables (ASCII values only;
+`${NAME@K}` and `${NAME@k}` on plain named variables (ASCII values only;
 see `expandTransform`), and pure arithmetic expansions `$(( ... ))` and
 `$[...]` (see `expandArith`). Every other construct — command or process
 substitution, mutating arithmetic, globs, tilde, brace expansion, the
 assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
 `${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
-expansion exists), the other transforms (`${NAME@P}`, `${NAME@K}`,
-`${NAME@k}`), positional and special parameters,
+expansion exists), the other transforms (`${NAME@P}`), positional and
+special parameters,
 subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
@@ -533,12 +533,13 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 /-- Expand a transform `${NAME@…}`. Only plain named variables with an
 ASCII value are statically determined, with an unset variable treated
 as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
-only the first, no pattern); `@Q` re-quotes the value's bytes; `@E`
-decodes ANSI-C escapes in the value (see `decodeEscapes`). The other
-transforms depend on the shell's prompt, quoting and word-splitting
-state, so they return `none`, as do non-ASCII values. An unset variable
-expands to empty for every transform, matching Bash, where only a
-set-but-empty value quotes as `''` under `@Q`. `@A` and `@a` report
+only the first, no pattern); `@Q`, `@K` and `@k` re-quote the value's
+bytes (for a scalar, Bash 5.2 prints `@K` and `@k` exactly as `@Q`);
+`@E` decodes ANSI-C escapes in the value (see `decodeEscapes`). The
+remaining transform, `${NAME@P}`, depends on the shell's prompt state,
+so it returns `none`, as do non-ASCII values. An unset variable expands
+to empty for every transform, matching Bash, where only a set-but-empty
+value quotes as `''` under `@Q`, `@K` and `@k`. `@A` and `@a` report
 whether a variable is exported, and `Env` records no attributes, so a
 set variable rejects: an environment variable is exported in Bash and
 would report `declare -x` / `x`, which this model cannot show. -/
@@ -557,6 +558,7 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .lower => some (applyCase false true none bs)
         | .upperFirst => some (applyCase true false none bs)
         | .quoted => some (quoteBytes bs)
+        | .quotedPairs | .splitPairs => some (quoteBytes bs)
         | .escaped => some (decodeEscapes bs)
         | _ => none
 
