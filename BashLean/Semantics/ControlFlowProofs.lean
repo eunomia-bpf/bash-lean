@@ -324,13 +324,6 @@ theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-! ## Status threading laws -/
 
-/-- An omitted `in` iterates over the positional parameters, which
-the environment model does not carry, so the loop rejects instead
-of reporting success with the body unrun. -/
-theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (name : ByteArray) (body : CommandList) :
-    evalIterate fuel state prev .forEach name .positional body = none := by
-  cases hname : String.fromUTF8? name <;> simp [evalIterate, hname]
 
 /-- An empty `for` list succeeds without running the body, whatever
 the incoming status is. -/

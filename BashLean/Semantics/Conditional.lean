@@ -399,28 +399,34 @@ def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
     | none => none
     | some parts => some (patMatches parts subject.toUTF8.toList)
 
-/-- The arithmetic value of one `[[ … ]]` numeric-comparison operand:
-the expanded text evaluates with `evalArithText`, and an unparseable
-or erroneous operand reads as `0`, as in Bash. -/
-def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
+/-- The arithmetic value of one `[[ … ]]` numeric-comparison operand,
+paired with the environment reached. The expanded text evaluates
+with `evalArithText`; an unparseable or erroneous operand reports
+`none` together with the environment at the failure, so the caller
+can answer `false` while keeping the effects reached. -/
+def arithOperand (env : Env) (w : Word) : Option (Option Int × Env) :=
   match staticString? env w with
   | none => none
   | some src =>
     match evalArithText env src with
-    | .err env2 => some (0, env2)
-    | .ok v env2 => some (v, env2)
+    | .err env2 => some (none, env2)
+    | .ok v env2 => some (some v, env2)
 
 /-- The numeric comparison of two `[[ … ]]` operands, evaluated as
-arithmetic. Operand evaluation threads its environment into the
-right-hand operand, but only the Boolean result is returned, so a
-`[[ … ]]` test never changes the environment. -/
-def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) : Option Bool :=
+arithmetic in source order. An error in either operand makes the
+comparison `false`, keeping the environment reached at the error,
+and an error in the left operand skips the right operand. Both
+operand effects persist through the returned environment. -/
+def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) :
+    Option (Bool × Env) :=
   match arithOperand env lhs with
   | none => none
-  | some (a, env') =>
+  | some (none, env') => some (false, env')
+  | some (some a, env') =>
     match arithOperand env' rhs with
     | none => none
-    | some (b, _) =>
+    | some (none, env'') => some (false, env'')
+    | some (some b, env'') =>
       some (match op with
         | .eq => a == b
         | .ne => a != b
@@ -428,6 +434,6 @@ def matchArith (env : Env) (op : BinaryTest) (lhs rhs : Word) : Option Bool :=
         | .le => a ≤ b
         | .gt => a > b
         | .ge => a ≥ b
-        | _ => false)
+        | _ => false, env'')
 
 end BashLean.Semantics
