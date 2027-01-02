@@ -1,4 +1,5 @@
 import BashLean.Semantics.Builtins
+import BashLean.Semantics.CdPwd
 import BashLean.Semantics.ExitFlow
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.SimpleCommand
@@ -45,9 +46,12 @@ What is modelled:
   made only of assignments updates the environment and returns `0`.
   Prefix assignments to a real command are visible while the command
   runs and are restored afterwards, as in Bash. The builtins `true`,
-  `false`, `:` and `exit` are modelled directly, `let` evaluates its
-  arguments as arithmetic expressions and `return` reports `2` outside a
-  function (this layer defines no functions), and the other builtins
+  `false`, `:` and `exit` are modelled directly, `cd` enters its one
+  argument through the verified `chdir` syscall and `pwd` writes the
+  current working directory name through the OS write path, `let`
+  evaluates its arguments as arithmetic expressions and `return`
+  reports `2` outside a function (this layer defines no functions),
+  and the other builtins
   (`unmodelledBuiltins`) are rejected. Every other command name goes through `World.pathLookup`
   and `World.execve` against the same filesystem, so PATH search,
   search permissions and CLOEXEC handling are the OS model's, and a
@@ -254,6 +258,19 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
             -- continues in every case.
             some (.normal (if args.length > 1 then 1 else 2),
               (restoreShellWorld w wSetup, env))
+          | "cd" =>
+            -- `cd` enters its one argument through the verified
+            -- `chdir` syscall, so a failure reports `1` with the
+            -- world unchanged; only the cwd change persists.
+            match runCd w wSetup args with
+            | some (st, wAfter) => some (.normal st, (wAfter, env))
+            | none => none
+          | "pwd" =>
+            -- `pwd` writes the current working directory name
+            -- through the OS write path, so `pwd > file` captures it.
+            match runPwd w wSetup args with
+            | some (st, wAfter) => some (.normal st, (wAfter, env))
+            | none => none
           | _ =>
             if unmodelledBuiltins.contains name then none else
             match runExternal wSetup envRun name args with
