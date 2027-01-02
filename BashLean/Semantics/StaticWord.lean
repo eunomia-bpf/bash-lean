@@ -608,13 +608,16 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 /-- Expand a transform `${NAME@…}`. Only plain named variables are
 statically determined, with an unset variable treated as empty.
 `@U`, `@L` and `@u` reuse `applyCase` (every character, or only the
-first, no pattern) and accept values whose characters `transformCaseOk`
-admits: ASCII and Latin-1 pairs, plus the multibyte characters the
-bytewise maps leave unchanged. `@Q`, `@K` and `@k` re-quote the
-value's bytes (for a scalar, Bash 5.2 prints `@K` and `@k` exactly
-as `@Q`) with `quoteBytesUtf8`, which prints well-formed multibyte
-characters unchanged; `@E` decodes ANSI-C escapes in the value (see
-`decodeEscapes`), which is bytewise; `@P` decodes the state-free
+first, no pattern) and accept only values whose characters
+`transformCaseOk` admits: ASCII and Latin-1 pairs, whose case maps
+stay inside the pair; every other multibyte character rejects, so
+the bytewise maps never print a wrong case. `@Q`, `@K` and `@k`
+re-quote the value's bytes (for a scalar, Bash 5.2 prints `@K` and
+`@k` exactly as `@Q`) with `quoteBytesUtf8`, which prints assigned
+characters unchanged and escapes control, unassigned and
+noncharacter characters byte-wise; `@E` decodes ANSI-C escapes in
+the value (see `decodeEscapes`), which is bytewise; `@P` decodes
+the state-free
 fragment of the prompt-string escapes (see `decodePrompt`),
 rejecting escapes that read shell state or run a substitution.
 The remaining transforms (`@A`, `@a`) read variable attributes, as

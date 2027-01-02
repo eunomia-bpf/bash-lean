@@ -1,4 +1,5 @@
 import BashLean.Parser.Parser
+import BashLean.Semantics.TransformPlain
 
 /-!
 # Transform quoting
@@ -62,18 +63,21 @@ def charLen? : List UInt8 → Nat
 
 /-- Whether every character in `bytes` prints unchanged in a
 single-quoted string: a printable ASCII byte, or a well-formed
-multibyte character that is not a C1 control (a two-byte character
-`194` with a second byte `128..159`). A control byte (below `32`
-or `127`) or a malformed head forces the `$'…'` form instead. -/
+multibyte character accepted by `plainPair?`, `plainTriple?` or
+`plainQuad?`. A control byte (below `32` or `127`), a malformed
+head, or an unassigned or noncharacter code point forces the
+`$'…'` form instead. -/
 def allPlainQuote : List UInt8 → Bool
   | [] => true
   | b :: bs =>
     match charLen? (b :: bs) with
     | 0 => false
     | 1 => (32 ≤ b && b ≤ 126) && allPlainQuote bs
-    | 2 => (b != 194 || 159 < bs.getD 0 0) && allPlainQuote ((b :: bs).drop 2)
-    | 3 => allPlainQuote ((b :: bs).drop 3)
-    | _ => allPlainQuote ((b :: bs).drop 4)
+    | 2 => plainPair? b (bs.getD 0 0) && allPlainQuote ((b :: bs).drop 2)
+    | 3 => plainTriple? b (bs.getD 0 0) ((bs.drop 1).getD 0 0) &&
+             allPlainQuote ((b :: bs).drop 3)
+    | _ => plainQuad? b (bs.getD 0 0) ((bs.drop 1).getD 0 0) ((bs.drop 2).getD 0 0) &&
+             allPlainQuote ((b :: bs).drop 4)
 termination_by bytes => bytes.length
 decreasing_by
   all_goals
@@ -81,23 +85,34 @@ decreasing_by
     omega
 
 /-- The body of a `$'…'` string for a value: printable ASCII bytes
-print unchanged, control bytes escape through `quoteByteAnsi`, and
-multibyte characters print unchanged except for C1 controls
-(`194` with a second byte `128..159`), whose second byte escapes
-as three-digit octal. -/
+print unchanged, control bytes and `'`/`\` escape through
+`quoteByteAnsi`, and multibyte characters accepted by the plain
+predicates print unchanged while every other well-formed character
+escapes byte-wise as three-digit octal. A malformed head escapes
+byte-wise. -/
 def ansiQuoteBytes : List UInt8 → List UInt8
   | [] => []
   | b :: bs =>
     match charLen? (b :: bs) with
     | 0 => quoteByteAnsi b ++ ansiQuoteBytes bs
-    | 1 => (if isPrintableByte b then [b] else quoteByteAnsi b) ++ ansiQuoteBytes bs
+    | 1 => (if b == 39 || b == 92 then quoteByteAnsi b
+              else if isPrintableByte b then [b] else quoteByteAnsi b) ++ ansiQuoteBytes bs
     | 2 =>
-      let c := bs.getD 0 0
-      let head := if b == 194 && c ≤ 159 then [b, 92] ++ octal3 c.toNat else [b, c]
-      head ++ ansiQuoteBytes ((b :: bs).drop 2)
-    | 3 => [b, bs.getD 0 0, ((bs.drop 1).getD 0 0)] ++ ansiQuoteBytes ((b :: bs).drop 3)
-    | _ => [b, bs.getD 0 0, ((bs.drop 1).getD 0 0), ((bs.drop 2).getD 0 0)] ++
-             ansiQuoteBytes ((b :: bs).drop 4)
+      (if plainPair? b (bs.getD 0 0) then [b, bs.getD 0 0]
+       else quoteByteAnsi b ++ quoteByteAnsi (bs.getD 0 0)) ++
+        ansiQuoteBytes ((b :: bs).drop 2)
+    | 3 =>
+      (if plainTriple? b (bs.getD 0 0) ((bs.drop 1).getD 0 0) then
+         [b, bs.getD 0 0, ((bs.drop 1).getD 0 0)]
+       else quoteByteAnsi b ++ quoteByteAnsi (bs.getD 0 0) ++
+         quoteByteAnsi ((bs.drop 1).getD 0 0)) ++
+        ansiQuoteBytes ((b :: bs).drop 3)
+    | _ =>
+      (if plainQuad? b (bs.getD 0 0) ((bs.drop 1).getD 0 0) ((bs.drop 2).getD 0 0) then
+         [b, bs.getD 0 0, ((bs.drop 1).getD 0 0), ((bs.drop 2).getD 0 0)]
+       else quoteByteAnsi b ++ quoteByteAnsi (bs.getD 0 0) ++
+         quoteByteAnsi ((bs.drop 1).getD 0 0) ++ quoteByteAnsi ((bs.drop 2).getD 0 0)) ++
+        ansiQuoteBytes ((b :: bs).drop 4)
 termination_by bytes => bytes.length
 decreasing_by
   all_goals
@@ -105,22 +120,25 @@ decreasing_by
     omega
 
 /-- Re-quote a value as GNU Bash 5.2 prints it for `${NAME@Q}`:
-a single-quoted string when every character is printable,
-otherwise a `$'…'` ANSI-C string whose multibyte characters print
-unchanged except for C1 controls. A lone single quote prints
-as `\'`. -/
+a single-quoted string when every character is printable, or
+the `$'…'` ANSI-C form when a control, unassigned or noncharacter
+character forces it. A lone single quote prints as `\'`. -/
 def quoteBytesUtf8 (bytes : List UInt8) : List UInt8 :=
   if bytes == [39] then [92, 39]
   else if allPlainQuote bytes then plainQuoted bytes
   else [36, 39] ++ ansiQuoteBytes bytes ++ [39]
 
 /-- Whether the value's characters can be case-converted by the
-bytewise maps in `CaseConversion`: ASCII bytes, Latin-1 pairs
-(`194`/`195` with a second byte in `128..190`, excluding `183` and
-`151`), and three- and four-byte characters, which the maps leave
-unchanged. A lead byte outside `194`/`195`/`224..247` (a bare
-continuation, or a two-byte character such as U+0100 or U+0178,
-whose uppercase is a different three-byte form) rejects. -/
+bytewise maps in `CaseConversion`: ASCII bytes and Latin-1 pairs
+(`194`/`195` with a second byte in `128..190`, excluding `151`,
+`181` (`µ`) and `183`), whose case maps stay inside the pair. Every other
+multibyte character rejects: a two-byte character outside the
+pair range (U+00FF `ÿ` uppercases to a three-byte form, U+00B5 `µ`
+uppercases to U+039C) and any three- or four-byte character (many
+have a case of a different length, e.g. U+1E41 `ḁ` to U+1E40
+`Ḁ`, U+2167 `ⅷ` to U+2167's uppercase `Ⅷ`, U+10428 to U+10400),
+so the bytewise maps would print a wrong result rather than
+reject. -/
 def transformCaseOk : List UInt8 → Bool
   | [] => true
   | b :: bs =>
@@ -128,20 +146,10 @@ def transformCaseOk : List UInt8 → Bool
     else if b == 194 || b == 195 then
       match bs with
       | b' :: rest =>
-        if b' < 128 || 190 < b'.toNat || b'.toNat == 183 || b'.toNat == 151 then false
+        if b' < 128 || 190 < b'.toNat || b'.toNat == 183 || b'.toNat == 151 ||
+            b'.toNat == 181 then false
         else transformCaseOk rest
       | [] => false
-    else if b < 224 then false
-    else if b ≤ 239 then
-      match bs with
-      | b1 :: b2 :: rest => if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 then false else transformCaseOk rest
-      | _ => false
-    else if b ≤ 247 then
-      match bs with
-      | b1 :: b2 :: b3 :: rest =>
-        if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 || b3 < 128 || b3 > 191 then false
-        else transformCaseOk rest
-      | _ => false
     else false
 
 /-- The value of a hexadecimal digit byte, or `16` when `b` is not one. -/

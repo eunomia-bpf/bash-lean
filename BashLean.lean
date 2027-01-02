@@ -12,6 +12,7 @@ import BashLean.Syntax.Ast
 import BashLean.Syntax.Properties
 import BashLean.Parser.Parser
 import BashLean.Semantics.ArithExpand
+import BashLean.Semantics.TransformPlain
 import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.StaticWord
 import BashLean.Semantics.Brace
