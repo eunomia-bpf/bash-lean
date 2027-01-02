@@ -18,6 +18,8 @@ import BashLean.Semantics.StaticWord
 import BashLean.Semantics.Brace
 import BashLean.Semantics.BraceProofs
 import BashLean.Semantics.StaticWordProofs
+import BashLean.Semantics.Subscript
+import BashLean.Semantics.SubscriptProofs
 import BashLean.Semantics.StaticWordTildeProofs
 import BashLean.Semantics.TransformProofs
 import BashLean.Semantics.PromptProofs

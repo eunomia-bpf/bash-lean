@@ -50,13 +50,11 @@ theorem compileCondPattern_param_star {env : Env} {n : String}
     have hb : ("h*".toUTF8 : ByteArray).toList = [104, 42] := by
       rw [show ("h*".toUTF8 : ByteArray) = "h*".toByteArray from rfl, byteArray_toList_eq_data_toList]
       decide
-    show (match String.fromUTF8? n.toUTF8 with
-      | some n' => some (Option.getD ((Env.lookup env n').map (fun s => s.toUTF8.toList)) [])
-      | none => none) = some [104, 42]
-    rw [hn]
-    show some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) []) = some [104, 42]
-    rw [h]
-    show some ("h*".toUTF8.toList) = some [104, 42]
+    have h2 : lookupVar (.variable n.toUTF8 none) env = some (some "h*") := by
+      simp [lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, h]
+    unfold expandParam
+    rw [h2]
+    simp only [Option.map_some, Option.getD_some]
     rw [hb]
   rw [compileCondPattern, h1, compileCondPattern]
   rfl
@@ -136,7 +134,7 @@ theorem arithOperand_unset {env : Env} {n : String}
   have h1 : staticString? env
       ⟨⟨0, 0⟩, [.parameter (.bare (.variable n.toUTF8 none))]⟩ = some "" := by
     simp [staticString?, staticWord?, staticWords?, expandPartsWords, expandPartsWordsAux, expandPartWords, expandParts, expandPart, expandParam,
-      varName?, fromUTF8?_toByteArray, h, show String.fromUTF8? (ByteArray.empty : ByteArray) = some "" from rfl]
+      lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, h, show String.fromUTF8? (ByteArray.empty : ByteArray) = some "" from rfl]
   rw [arithOperand, h1]
   have hp : parseArith "" = some (.lit 0) := parseArith_empty
   simp [evalArithText, hp, evalArithDefault, evalArith_lit, wrap64]

@@ -20,7 +20,7 @@ theorem expandTransform_quoted {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
     expandTransform env (.variable n.toUTF8 none) .quoted =
       some (quoteBytesUtf8 v.toByteArray.toList) := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
+  simp [expandTransform, lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, hv]
 
 /-- `@K` quotes a set value exactly as `@Q` does, reusing the
 shared `quoteBytesUtf8` helper. -/
@@ -28,7 +28,7 @@ theorem expandTransform_quotedPairs {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
     expandTransform env (.variable n.toUTF8 none) .quotedPairs =
       some (quoteBytesUtf8 v.toByteArray.toList) := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
+  simp [expandTransform, lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, hv]
 
 /-- `@k` quotes a set value exactly as `@Q` does, reusing the
 shared `quoteBytesUtf8` helper. -/
@@ -36,7 +36,7 @@ theorem expandTransform_splitPairs {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) :
     expandTransform env (.variable n.toUTF8 none) .splitPairs =
       some (quoteBytesUtf8 v.toByteArray.toList) := by
-  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv]
+  simp [expandTransform, lookupVar, scalarNameAndIndex?, fromUTF8?_toByteArray, hv]
 
 /-- The `@K` quoting agrees with the `@Q` quoting on set values,
 since both dispatch to the same `quoteBytesUtf8` call. -/

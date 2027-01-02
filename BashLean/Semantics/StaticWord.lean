@@ -6,6 +6,7 @@ import BashLean.Semantics.BracketRun
 import BashLean.Semantics.Substring
 import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.ArithExpand
+import BashLean.Semantics.Subscript
 import BashLean.Semantics.Tilde
 import BashLean.Semantics.Brace
 
@@ -16,60 +17,58 @@ The statically determined fragment of word expansion: literals, backslash
 escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
 `${NAME}` / `${#NAME}` lookups, brace expansion `{a,b,...}` and `{x..y[..step]}`
 through the word-list layer in `BashLean.Semantics.Brace` (a word
-expanding to zero or several words is rejected by `staticWord?`), the non-assigning, non-aborting default
-operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, and the literal
-pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
-`${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
-`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
-expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, and the case-conversion
-operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
-`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), and the
-substring operators `${NAME:offset[:length]}` (see
-`BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), the prefix name lists
-`${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
-`${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
+expanding to zero or several words is rejected by `staticWord?`), the
+non-assigning, non-aborting default operators `${NAME-word}`,
+`${NAME:-word}`, `${NAME+word}` and `${NAME:+word}` with recursively
+expanded operands, and the literal pattern removal and replacement
+operators `${NAME#pat}`, `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}`,
+`${NAME/pat/repl}`, `${NAME//pat/repl}`, `${NAME/#pat/repl}` and
+`${NAME/%pat/repl}` (pattern and replacement expand statically to byte
+strings without glob metacharacters, quoting characters, backslashes or
+substitution syntax), and the case-conversion operators
+`${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
+`${NAME~pat}` and `${NAME~~pat}` (see
+`BashLean.Semantics.CaseConversion`), and the substring operators
+`${NAME:offset[:length]}` (see `BashLean.Semantics.Substring`), and
+indirect expansions `${!NAME}` whose value names the variable to expand
+(see `resolveIndirect`), the prefix name lists `${!prefix*}` and
+`${!prefix@}` (see `expandNames`), the scalar indices `${!name[@]}` and
+`${!name[*]}` (see `expandIndices`), and the transforms
 `${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`, `${NAME@K}`,
 `${NAME@k}` and `${NAME@P}` (state-free fragment) on plain named variables
-(ASCII values only; see `expandTransform`), and pure arithmetic expansions
-`$(( ... ))` and `$[...]` (see `expandArith`), and tilde prefixes `~`,
-`~+` and `~-` (see `expandTilde`). Every other construct — command or
-process substitution, mutating arithmetic, globs, named tilde stems (`~user`), the
-assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
-`${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
-expansion exists), the other transforms (`@A`, `@a`), positional and
-special parameters,
-subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+(ASCII values only; see `expandTransform`), scalar indexed forms
+`${NAME[i]}` with a statically determined integer-literal subscript
+(see `BashLean.Semantics.Subscript`, shared through `lookupVar`), pure
+arithmetic expansions `$(( ... ))` and `$[...]` (see `expandArith`),
+and tilde prefixes `~`, `~+` and `~-` (see `expandTilde`). Every other
+construct — command or process substitution, mutating arithmetic,
+globs, named tilde stems (`~user`), the assigning defaults
+`${NAME=word}` / `${NAME:=word}` and the aborting `${NAME?word}` /
+`${NAME:?word}` (both change state or exit, so no pure expansion
+exists), the other transforms (`@A`, `@a`), positional and special
+parameters, and non-literal or out-of-range subscripts — is rejected
+with `none` rather than approximated. This is the boundary at which
+the redirection and pipeline layer below takes over: a redirect
+operand is only acted on when its expansion is statically determined.
 -/
 
 namespace BashLean.Semantics
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
-/-- The name of a bare variable parameter, if plain. -/
-def varName? : Parameter (List WordPart) → Option String
-  | .variable name none => String.fromUTF8? name
-  | _ => none
-
-/-- Expand a statically determined parameter: plain named variables only. -/
-def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
-  | .variable name none =>
-    match String.fromUTF8? name with
-    | some n => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
-    | none => none
-  | _ => none
-
-/-- Look up a plain named variable, or `none` for other shapes. -/
+/-- Look up a named variable, or the scalar element selected by its
+statically determined subscript. -/
 def lookupVar (p : Parameter (List WordPart)) (env : Env) : Option (Option String) :=
-  match varName? p with
-  | some n => some (Env.lookup env n)
+  match scalarNameAndIndex? p with
+  | some (n, idx) => selectScalar (Env.lookup env n) idx
+  | none => none
+
+/-- Expand a statically determined parameter at an unsubscripted index
+or a statically determined scalar subscript (`${NAME[i]}`); anything
+else is not statically determined. -/
+def expandParam (env : Env) (p : Parameter (List WordPart)) : Option (List UInt8) :=
+  match lookupVar p env with
+  | some val => some (Option.getD (val.map (fun s => s.toUTF8.toList)) [])
   | none => none
 
 mutual
@@ -625,10 +624,10 @@ set variable rejects: an environment variable is exported in Bash and
 would report `declare -x` / `x`, which this model cannot show. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
-  match varName? p with
+  match lookupVar p env with
   | none => none
-  | some n =>
-    match Env.lookup env n with
+  | some val =>
+    match val with
     | none => some []
     | some v =>
       let bs := v.toUTF8.toList
@@ -653,8 +652,8 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
   | env, true, p, op => expandIndirect env p op
   | env, false, p, .value => expandParam env p
   | env, false, p, .length =>
-    match varName? p with
-    | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+    match lookupVar p env with
+    | some val => some ((toString (Option.getD (val.map String.length) 0)).toUTF8.toList)
     | none => none
   | env, false, p, .defaulting op testNull operand => expandDefaulting env p op testNull operand
   | env, false, p, .remove side longest pattern => expandRemove env p side longest pattern
@@ -698,8 +697,8 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
   | env, p, .length =>
     match resolveIndirect env p with
     | some q =>
-      match varName? q with
-      | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
+      match lookupVar q env with
+      | some val => some ((toString (Option.getD (val.map String.length) 0)).toUTF8.toList)
       | none => none
     | none => none
   | env, p, .defaulting op testNull operand =>

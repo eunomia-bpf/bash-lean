@@ -111,26 +111,14 @@ theorem expandParam_set {env : Env} {n v : String}
     (h : Env.lookup env n = some v) :
     expandParam env (.variable n.toUTF8 none) = some v.toUTF8.toList := by
   have e : String.fromUTF8? n.toByteArray = some n := fromUTF8?_toByteArray n
-  show (match String.fromUTF8? n.toByteArray with
-    | some n => some ((Option.map (fun s => s.toUTF8.toList) (env.lookup n)).getD [])
-    | none => none) = some v.toUTF8.toList
-  rw [e]
-  simp only []
-  rw [h]
-  rfl
+  simp [expandParam, lookupVar, scalarNameAndIndex?, selectScalar_zero, e, h]
 
 /-- An unset bare variable expands to empty. -/
 theorem expandParam_unset {env : Env} {n : String}
     (h : Env.lookup env n = none) :
     expandParam env (.variable n.toUTF8 none) = some [] := by
   have e : String.fromUTF8? n.toByteArray = some n := fromUTF8?_toByteArray n
-  show (match String.fromUTF8? n.toByteArray with
-    | some n => some ((Option.map (fun s => s.toUTF8.toList) (env.lookup n)).getD [])
-    | none => none) = some []
-  rw [e]
-  simp only []
-  rw [h]
-  rfl
+  simp [expandParam, lookupVar, scalarNameAndIndex?, selectScalar_zero, e, h]
 
 /-- `staticLength?` counts the characters of a literal word. -/
 theorem staticLength?_literal (env : Env) (s : String) :
