@@ -457,9 +457,10 @@ def evalArithField (env : Env) (field : Option Word) : Option Env :=
     match staticString? env w with
     | none => none
     | some src =>
-      match evalArithText env src with
-      | .err _ => none
-      | .ok _ env' => some env'
+      match evalArithTextChecked env src with
+      | none => none
+      | some (.err _) => none
+      | some (.ok _ env') => some env'
 
 /-- Whether an arithmetic field evaluates to a nonzero value, for
 the `for (( … ))` test. An absent test always passes. -/
@@ -470,9 +471,10 @@ def arithFieldNonzero (env : Env) (field : Option Word) : Option (Bool × Env) :
     match staticString? env w with
     | none => none
     | some src =>
-      match evalArithText env src with
-      | .err _ => none
-      | .ok v env' => some (v != 0, env')
+      match evalArithTextChecked env src with
+      | none => none
+      | some (.err _) => none
+      | some (.ok v env') => some (v != 0, env')
 
 /-- Run a `for (( init; test; step )) body` loop. The init runs
 once; each iteration tests, runs the body, then runs the step. The
@@ -609,9 +611,10 @@ def evalArithCommand (state : ShellState) (_prev : UInt8) (expr : Word) :
   match staticString? env expr with
   | none => none
   | some src =>
-    match evalArithText env src with
-    | .err env' => some (.normal 1, (w, env'))
-    | .ok v env' => some (.normal (if v == 0 then 1 else 0), (w, env'))
+    match evalArithTextChecked env src with
+    | none => none
+    | some (.err env') => some (.normal 1, (w, env'))
+    | some (.ok v env') => some (.normal (if v == 0 then 1 else 0), (w, env'))
 
 /-- Evaluate a `[[ … ]]` conditional. Only the static word fragment
 is expanded; file tests, regexes and `-R` / `-o` options reject. -/

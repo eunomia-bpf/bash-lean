@@ -324,14 +324,6 @@ theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
 
 /-! ## Status threading laws -/
 
-/-- An omitted `in` iterates over the positional parameters, which
-the environment model does not carry, so the loop rejects instead
-of reporting success with the body unrun. -/
-theorem evalIterate_positional (fuel : Nat) (state : ShellState) (prev : UInt8)
-    (name : ByteArray) (body : CommandList) :
-    evalIterate fuel state prev .forEach name .positional body = none := by
-  cases hname : String.fromUTF8? name <;> simp [evalIterate, hname]
-
 /-- An empty `for` list succeeds without running the body, whatever
 the incoming status is. -/
 theorem evalIterateValues_nil (fuel : Nat) (state : ShellState) (prev : UInt8)
@@ -493,8 +485,17 @@ reached at the failure, and leaves the OS world unchanged: the
 effects completed before the error survive. -/
 theorem evalArithCommand_err {w : World} {env env' : Env} {word : Word} {src : String}
     (hs : staticString? env word = some src)
-    (he : evalArithText env src = .err env') :
+    (he : evalArithTextChecked env src = some (.err env')) :
     evalArithCommand (w, env) 0 word = some (.normal 1, (w, env')) := by
+  simp only [evalArithCommand, hs, he]
+
+/-- A `(( ... ))` command whose text does not parse and may have
+mutated the environment before the syntax error fails closed
+instead of reporting the stale environment as if nothing ran. -/
+theorem evalArithCommand_parse_mutating {w : World} {env : Env} {word : Word} {src : String}
+    (hs : staticString? env word = some src)
+    (he : evalArithTextChecked env src = none) :
+    evalArithCommand (w, env) 0 word = none := by
   simp only [evalArithCommand, hs, he]
 
 end BashLean.Semantics

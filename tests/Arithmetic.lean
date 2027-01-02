@@ -482,3 +482,28 @@ end ArithmeticTests
 #guard evalArithText [("B", "2")] "0 && (--B ** -1)" = .err [("B", "2")]
 #guard evalArithText [("B", "9")] "1 || (B=5) ** -1" = .err [("B", "9")]
 #guard evalArithText [("B", "9")] "0 ? (B=5) : 2 ** -1" = .err [("B", "9")]
+
+-- A parse failure in text that may mutate fails closed: Bash runs
+-- the assignment or increment before the syntax error, and the
+-- parse-first model has no reached environment to report. Pure
+-- parse failures keep the input environment as `err`, and a
+-- parseable assignment still evaluates.
+#guard mayMutateArithText "B=5, " = true
+#guard mayMutateArithText "(B=5) + " = true
+#guard mayMutateArithText "B=5, 1 + " = true
+#guard mayMutateArithText "B=5, 08" = true
+#guard mayMutateArithText "B++ + " = true
+#guard mayMutateArithText "1 + " = false
+#guard mayMutateArithText "08" = false
+#guard evalArithTextChecked [("B", "2")] "B=5, " = none
+#guard evalArithTextChecked [("B", "2")] "(B=5) + " = none
+#guard evalArithTextChecked [("B", "2")] "B=5, 1 + " = none
+#guard evalArithTextChecked [("B", "2")] "B=5, 08" = none
+#guard evalArithTextChecked [("B", "2")] "1 + " = some (.err [("B", "2")])
+#guard evalArithTextChecked [("B", "2")] "08" = some (.err [("B", "2")])
+#guard evalArithTextChecked [("B", "2")] "B=5" = some (.ok 5 [("B", "5")])
+#guard evalArithTextChecked [("B", "2")] "1 + 2" = some (.ok 3 [("B", "2")])
+#guard mayMutateArithText "1\r+ 2" = false
+#guard mayMutateArithText "B=5\r" = true
+#guard evalArithTextChecked [] "1\r+ 2" = some (.err [])
+#guard evalArithTextChecked [("B", "2")] "B=5\r" = none

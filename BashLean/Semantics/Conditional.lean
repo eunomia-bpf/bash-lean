@@ -400,18 +400,20 @@ def matchPattern (env : Env) (lhs rhs : Word) : Option Bool :=
     | some parts => some (patMatches parts subject.toUTF8.toList)
 
 /-- Evaluate one `[[ … ]]` numeric-comparison operand: the expanded
-text evaluates with `evalArithText`, whose `err` keeps the
+text evaluates with `evalArithTextChecked`, whose `err` keeps the
 environment reached at the failure (an assignment or increment
 completed before a division by zero or a bad octal constant stays
-in effect). The raw result is returned so a comparison can tell an
+in effect). A parse failure in text that may mutate rejects, since
+Bash would have run the assignment or increment before the syntax
+error. The raw result is returned so a comparison can tell an
 arithmetic error from a value: an error makes the comparison
 false, while a successful evaluation of an unset or non-numeric
 name reads as `0`. `none` is only for a word outside the static
-fragment. -/
+fragment or a mutating parse failure. -/
 def arithOperand (env : Env) (w : Word) : Option ArithResult :=
   match staticString? env w with
   | none => none
-  | some src => some (evalArithText env src)
+  | some src => evalArithTextChecked env src
 
 /-- The numeric comparison of two `[[ … ]]` operands, evaluated as
 arithmetic. The operands evaluate left to right, threading the
