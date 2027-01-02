@@ -664,6 +664,66 @@ theorem expandTransform_escaped {env : Env} {n v : String}
       some (decodeEscapes v.toUTF8.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
+/-- `@P` expands the state-free fragment of prompt escapes in the
+value's bytes. -/
+theorem expandTransform_promptString {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .promptString =
+      promptDecode v.toUTF8.toList := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
+/-- The named state-free prompt escapes decode to their control
+bytes. -/
+theorem promptDecode_named :
+    promptDecode [97, 92, 97, 92, 101, 92, 110, 92, 114] =
+      some [97, 7, 27, 10, 13] := by
+  simp [promptDecode, promptEscape]
+
+/-- A backslash before a special byte is dropped, a backslash before
+a DEL byte is kept, and a backslash-newline is dropped. -/
+theorem promptDecode_dropped_backslash :
+    promptDecode [92, 96, 92, 34, 92, 36, 92, 92, 92, 91, 92, 93, 92, 127, 92, 10, 98] =
+      some [96, 34, 35, 92, 92, 98] := by
+  simp [promptDecode, promptEscape]
+
+/-- A three-digit octal escape decodes to its byte; a value of `0` or
+above `255` drops the escape, and fewer than three octal digits leave
+the escape literal. -/
+theorem promptDecode_octal :
+    promptDecode [92, 49, 48, 49, 92, 48, 48, 48, 92, 52, 48, 48, 92, 51, 55, 55, 92, 49, 48] =
+      some [65, 255, 92, 49, 48] ∧
+    promptDecode [92, 51, 55, 55] = some [255] ∧
+    promptDecode [92, 51, 55, 54] = some [254] := by
+  refine ⟨?_, ?_, ?_⟩ <;> simp [promptDecode, promptEscape]
+
+/-- Every other backslash escape stays literal. -/
+theorem promptDecode_literal_escape :
+    promptDecode [92, 113, 92, 120, 52, 49, 92, 98, 92, 102] =
+      some [92, 113, 92, 120, 52, 49, 92, 98, 92, 102] := by
+  simp [promptDecode, promptEscape]
+
+/-- State-dependent escapes, a raw `$` or backtick, and a trailing
+backslash reject. -/
+theorem promptDecode_stateful_none :
+    promptDecode [92, 33] = none ∧ promptDecode [92, 35] = none ∧
+    promptDecode [92, 64] = none ∧ promptDecode [92, 65] = none ∧
+    promptDecode [92, 72] = none ∧ promptDecode [92, 84] = none ∧
+    promptDecode [92, 86] = none ∧ promptDecode [92, 87] = none ∧
+    promptDecode [92, 100] = none ∧ promptDecode [92, 104] = none ∧
+    promptDecode [92, 106] = none ∧ promptDecode [92, 108] = none ∧
+    promptDecode [92, 115] = none ∧ promptDecode [92, 116] = none ∧
+    promptDecode [92, 117] = none ∧ promptDecode [92, 118] = none ∧
+    promptDecode [92, 119] = none ∧ promptDecode [36] = none ∧
+    promptDecode [96] = none ∧ promptDecode [92] = none ∧
+    promptDecode [92, 102] = some [92, 102] ∧
+    promptDecode [92, 98] = some [92, 98] := by
+  simp [promptDecode, promptEscape]
+
+/-- A state-dependent escape anywhere rejects the whole value. -/
+theorem promptDecode_stateful_late_none :
+    promptDecode [97, 92, 116, 98] = none := by
+  simp [promptDecode, promptEscape]
+
 /-- Named escapes decode byte-wise, including the control escapes. -/
 theorem decodeEscapes_named :
     decodeEscapes [97, 92, 116, 98, 92, 110, 99, 92, 101, 92, 118, 92, 102,

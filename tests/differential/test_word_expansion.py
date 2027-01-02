@@ -524,6 +524,29 @@ TRANSFORM_CASES = [
     ("\\x4", "E", "\x04"),
     ("abc", "E", "abc"),
     (None, "E", ""),
+    # @P: only the state-free fragment of prompt escapes. \a, \e, \n and
+    # \r decode, a backslash before ` " $ \ [ ] is dropped, a
+    # backslash-newline is dropped, and three-digit octal escapes decode
+    # (values 0 or above 255 drop the escape); every other escape stays
+    # literal. State-dependent escapes (\t, \u, \w, \d, \!, ...), raw
+    # $ and backticks, and a trailing backslash are not in this table:
+    # the Lean guards assert ``none`` for them.
+    ("a\\nb", "P", "a\nb"),
+    ("a\\eb\\ac\\rd", "P", "a\x1bb\x07c\rd"),
+    ("a\\$b\\`c\\\\d", "P", "a#b`c\\d"),
+    ('a\\"b', "P", 'a"b'),
+    ("a\\[b\\]c", "P", "abc"),
+    ("a\\\nb", "P", "ab"),
+    ("a\\101b", "P", "aAb"),
+    ("a\\177b", "P", "a\x7fb"),
+    ("a\\000b", "P", "ab"),
+    ("a\\400b", "P", "ab"),
+    ("a\\10b", "P", "a\\10b"),
+    ("a\\qb\\x41c", "P", "a\\qb\\x41c"),
+    ("a\\fb\\bc\\Db", "P", "a\\fb\\bc\\Db"),
+    ("abc", "P", "abc"),
+    (None, "P", ""),
+    ("", "P", ""),
 ]
 
 
@@ -537,11 +560,13 @@ def bash_transform(value, transform, locale="C.UTF-8"):
         prefix = "V=$'%s'\n" % octal
     env = {k: v for k, v in os.environ.items() if k != "V"}
     env["LC_ALL"] = locale
+    # Capture bytes and decode manually: text mode would translate a
+    # raw CR in an @P result (from \r) to LF, hiding a mismatch.
     proc = subprocess.run(
         ["bash", "--noprofile", "--norc", "-c",
          prefix + 'printf \'%s\' "${V@' + transform + '}"\n'],
-        capture_output=True, text=True, check=True, env=env)
-    return proc.stdout
+        capture_output=True, check=True, env=env)
+    return proc.stdout.decode("utf-8")
 
 
 class WordExpansionTransforms(unittest.TestCase):
