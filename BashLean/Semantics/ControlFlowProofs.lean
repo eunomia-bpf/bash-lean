@@ -70,7 +70,7 @@ theorem evalSimple_assign_only {fuel : Nat} {w : World} {env : Env}
     evalSimple (fuel + 2) (w, env) 0 ⟨.assignment a, []⟩ = some (.normal 0, (w, env')) := by
   simp only [evalSimple, OneOrMore.toList, redirections, splitAssignmentPrefix,
     runRedirs, List.filterMap, SimplePartF.redirection?, List.foldl_nil,
-    expandPrefix, h]
+    expandPrefix, h, restoreShellWorld_self]
 
 /-- `true` reports `0` in the same state. -/
 theorem evalSimple_true (fuel : Nat) (state : ShellState) :
@@ -81,7 +81,7 @@ theorem evalSimple_true (fuel : Nat) (state : ShellState) :
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
-    fromUTF8?_toByteArray_toList]
+    fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
 /-- `false` reports `1` in the same state. -/
 theorem evalSimple_false (fuel : Nat) (state : ShellState) :
@@ -92,7 +92,7 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
-    fromUTF8?_toByteArray_toList]
+    fromUTF8?_toByteArray_toList, restoreShellWorld_self]
 
 /-! ## Glob matching laws -/
 
@@ -171,7 +171,7 @@ theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
     expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords,
     expandParts, expandPart, expandArgs,
     runExternal, h, fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
-    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8]
+    fromUTF8?_toByteArray_toList, fromUTF8?_toUTF8, restoreShellWorld_self]
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hn
   simp [h1, h2, h3, h4, h5, h6, h7]
 
@@ -438,7 +438,7 @@ theorem evalSimple_exit {fuel : Nat} {state : ShellState} {prev : UInt8}
     splitAssignmentPrefix, expandPrefix, staticString?, staticWord?, staticWords?,
     expandPartsWords, expandPartsWordsAux_cons, expandPartsWordsAux_nil, expandPartWords, expandParts, expandPart, expandArgs, h,
     fromUTF8?_toByteArray_toList,
-    SimplePartF.redirection?, List.filterMap]
+    SimplePartF.redirection?, List.filterMap, restoreShellWorld_self]
 
 /-- Once a chain ends in `exit`, the following chains do not run:
 the `exit` flow propagates through `evalListChains` unchanged. -/

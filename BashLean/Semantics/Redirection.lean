@@ -408,6 +408,62 @@ def runRedirs (w : World) (env : Env) (rs : List Redirection) :
     Result Unit × World :=
   rs.foldl (fun acc r => andThen acc (runRedir · env r)) (.ok (), w)
 
+/-- Restore the shell's process-local view of `after` onto the
+pre-command world `before`, keeping every shared filesystem effect.
+
+Bash applies a simple command's or compound command's redirections
+to a copy of the descriptor table and restores that table when the
+command returns, but the kernel side effects of the opens themselves
+— creation, truncation and writes to the shared inode table — are
+not undone. This merge keeps `after`'s inode and open-file tables
+and allocation counters, and `before`'s process image, pid,
+descriptor table (as recorded in `procs`), inactive process table
+and pipe table. A forked subshell's extra process entry is dropped
+with `before`'s table, while its filesystem writes survive in the
+shared inode table. -/
+def restoreShellWorld (before after : World) : World :=
+  { before with fs := { before.fs with
+      inodes := after.fs.inodes
+      openFiles := after.fs.openFiles
+      nextIno := after.fs.nextIno
+      nextOfd := after.fs.nextOfd
+      nextFd := after.fs.nextFd
+      clock := after.fs.clock } }
+
+/-- A restored world has the pre-command process image and pid. -/
+theorem restoreShellWorld_processImage (before after : World) :
+    (restoreShellWorld before after).toProcessImage = before.toProcessImage ∧
+      (restoreShellWorld before after).pid = before.pid := by
+  constructor <;> rfl
+
+/-- A restored world keeps the pre-command process and inactive
+tables: the descriptor changes of a temporary redirection never leak
+back into the shell, and a subshell's child process is forgotten. -/
+theorem restoreShellWorld_tables (before after : World) :
+    (restoreShellWorld before after).fs.procs = before.fs.procs ∧
+      (restoreShellWorld before after).inactive = before.inactive ∧
+      (restoreShellWorld before after).pipes = before.pipes := by
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- A restored world keeps the post-command shared filesystem: every
+inode and open-file description created, truncated or written while
+the command ran stays visible to the next command. -/
+theorem restoreShellWorld_sharedFs (before after : World) :
+    (restoreShellWorld before after).fs.inodes = after.fs.inodes ∧
+      (restoreShellWorld before after).fs.openFiles = after.fs.openFiles ∧
+      (restoreShellWorld before after).fs.nextIno = after.fs.nextIno ∧
+      (restoreShellWorld before after).fs.nextOfd = after.fs.nextOfd ∧
+      (restoreShellWorld before after).fs.nextFd = after.fs.nextFd ∧
+      (restoreShellWorld before after).fs.clock = after.fs.clock ∧
+      (restoreShellWorld before after).fs.locks = before.fs.locks := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Restoring onto a world whose shared filesystem is untouched
+changes nothing: the pre-command world is returned exactly. -/
+theorem restoreShellWorld_self (w : World) : restoreShellWorld w w = w := by
+  unfold restoreShellWorld
+  cases w <;> rfl
+
 /-- When the kernel returns the target itself, the file is already in
 place: nothing is duplicated and the target stays open. -/
 theorem installFd_self (w : World) (fd : Fd) : installFd w fd [fd] = (.ok (), w) := by
