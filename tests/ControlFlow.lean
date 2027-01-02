@@ -426,3 +426,32 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard statusOf "{ : > ./grp; }; : < ./grp" == some 0
 #guard statusOf ": > ./out; : > ./out < /nonexistent" == some 1
 #guard statusOf ": > ./out; : > ./out < /nonexistent; : < ./out" == some 0
+
+-- `[[ ]]` numeric comparisons: an arithmetic error in either operand
+-- is false (not `0`), in either position; a successful operand's
+-- side effect persists into the next comparison and command, and a
+-- short-circuited operand is never evaluated.
+#guard statusOf "[[ 08 -eq 8 ]]" == some 1
+#guard statusOf "[[ 08 -eq 0 ]]" == some 1
+#guard statusOf "[[ 1/0 -eq 0 ]]" == some 1
+#guard statusOf "[[ 1 -eq 1/0 ]]" == some 1
+#guard statusOf "[[ 1 -lt 1/0 ]]" == some 1
+#guard statusOf "[[ unsetname -eq 0 ]]" == some 0
+#guard statusOf "X=0; [[ ++x -eq 1 ]] && [[ $x -eq 1 ]]" == some 0
+#guard statusOf "X=1; [[ X++ -eq 1 ]]" == some 0
+#guard (runSrc "X=1; [[ X++ -eq 1 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "2")
+#guard (runSrc "X=1; [[ X++ -eq 1 ]] ; [[ X -eq 2 ]]").map (fun p => flowStatus p.1) == some 0
+#guard statusOf "X=1; [[ X++ -eq 08 ]]" == some 1
+#guard (runSrc "X=1; [[ X++ -eq 08 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "2")
+#guard (runSrc "X=1; [[ 08 -eq X++ ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard (runSrc "X=1; [[ X++ -eq 1/0 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "2")
+#guard (runSrc "X=1; [[ 1/0 -eq X++ ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard (runSrc "X=1; [[ X++ -eq 1 && X++ -eq 2 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "3")
+#guard (runSrc "X=1; [[ 1 -eq 1 || X++ -eq 1 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+#guard (runSrc "X=1; [[ X++ -eq 2 || X++ -eq 1 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "3")
+#guard (runSrc "X=1; [[ ! X++ -eq 1 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "2")
+#guard statusOf "[[ 08 -eq 8 || 1 -eq 1 ]]" == some 0
+#guard statusOf "[[ 08 -eq 8 && 1 -eq 1 ]]" == some 1
+#guard statusOf "[[ ! 08 -eq 8 ]]" == some 0
+#guard statusOf "X=5; [[ X++ -eq 6 ]]" == some 1
+#guard (runSrc "X=5; [[ X++ -eq 6 ]]").map (fun p => Env.lookup p.2.2 "X") == some (some "6")
