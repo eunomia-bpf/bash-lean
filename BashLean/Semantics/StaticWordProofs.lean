@@ -482,22 +482,6 @@ theorem matchingNames_nodup (env : Env) (stem : String) :
     (matchingNames env stem).Nodup :=
   dedupNames_nodup _
 
-/-- An unset `IFS` joins `${!prefix*}` with a space. -/
-theorem starSeparator_unset (env : Env) (h : Env.lookup env "IFS" = none) :
-    starSeparator env = [32] := by
-  simp [starSeparator, h]
-
-/-- An empty `IFS` joins `${!prefix*}` with no separator. -/
-theorem starSeparator_empty (env : Env) (h : Env.lookup env "IFS" = some "") :
-    starSeparator env = [] := by
-  simp [starSeparator, h]
-
-/-- A nonempty `IFS` joins `${!prefix*}` with its first character. -/
-theorem starSeparator_first (env : Env) (v : String) (c : Char) (cs : List Char)
-    (h : Env.lookup env "IFS" = some v) (hv : v.toList = c :: cs) (hne : v ≠ "") :
-    starSeparator env = [c.toNat.toUInt8] := by
-  simp [starSeparator, h, hv, hne]
-
 /-- A valid nonempty stem expands `@` as the space-joined prefix list. -/
 theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
     (hname : isVarName stem = true) :
@@ -510,7 +494,7 @@ theorem expandNames_at_of (env : Env) (stem : String) (hne : stem ≠ "")
     cases he : stem.isEmpty with
     | false => rfl
     | true => exact absurd (String.isEmpty_iff.mp he) hne
-  simp [hempty, hname]
+  simp [hempty, hname, allElementsSeparator]
 
 /-- The empty stem matches nothing and rejects, as in Bash. -/
 theorem expandNames_empty_stem (env : Env) :

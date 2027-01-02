@@ -1,5 +1,6 @@
 import BashLean.Parser.Parser
 import BashLean.OS.Env
+import BashLean.Semantics.AllElements
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
 
@@ -31,7 +32,7 @@ brace expansion, the assigning defaults `${NAME=word}` / `${NAME:=word}`
 and the aborting `${NAME?word}` / `${NAME:?word}` (both change state or
 exit, so no pure expansion exists), the other transforms (`${NAME@E}`,
 `${NAME@P}`, `${NAME@A}`, `${NAME@a}`, `${NAME@K}`, `${NAME@k}`),
-positional and special parameters, subscripts — is rejected with `none`
+positional and special parameters, indexed subscripts — is rejected with `none`
 rather than approximated. This is the boundary at which the redirection
 and pipeline layer below takes over: a redirect operand is only acted on
 when its expansion is statically determined.
@@ -47,12 +48,14 @@ def varName? : Parameter (List WordPart) → Option String
   | _ => none
 
 /-- Expand a statically determined parameter. Only plain named variables
-occur; anything else is not statically determined. -/
+occur, with or without an all-elements subscript; anything else is not
+statically determined. -/
 def expandParam (env : Env) : Parameter (List WordPart) → Option (List UInt8)
   | .variable name none =>
     match String.fromUTF8? name with
     | some n => some (Option.getD ((Env.lookup env n).map (fun s => s.toUTF8.toList)) [])
     | none => none
+  | .variable name (some (.all mode)) => expandAllElements env (.variable name none) mode
   | _ => none
 
 /-- Look up a plain named variable: `some (Env.lookup env n)` when the
@@ -198,30 +201,19 @@ in environment order, each name once. Duplicates in the ordered
 def matchingNames (env : Env) (stem : String) : List String :=
   dedupNames ((env.map Prod.fst).filter (hasNamePrefix stem))
 
-/-- The separator joining a `${!prefix*}` result: the first character of
-`IFS` when `IFS` is set and nonempty, a space when `IFS` is unset, and
-no separator when `IFS` is empty. -/
-def starSeparator (env : Env) : List UInt8 :=
-  match Env.lookup env "IFS" with
-  | none => [32]
-  | some "" => []
-  | some v => match v.toList with
-    | [] => []
-    | c :: _ => c.toNat.toUInt8 :: []
-
 /-- Expand `${!prefix*}` and `${!prefix@}`: the names of the set
 variables whose names begin with `prefix`. The `@` form always joins
-with a space; the `*` form joins with `starSeparator`. An empty prefix
-matches nothing and a prefix that does not start with a letter or `_`
-is a bad substitution, so both reject with `none`, as does a prefix
-that is not valid UTF-8. An empty match is empty, never `none`. -/
+with a space; the `*` form joins with `allElementsSeparator`. An empty
+prefix matches nothing and a prefix that does not start with a letter
+or `_` is a bad substitution, so both reject with `none`, as does a
+prefix that is not valid UTF-8. An empty match is empty, never `none`. -/
 def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
     Option (List UInt8) :=
   match String.fromUTF8? stem with
   | some stemStr =>
     if stemStr.isEmpty || !isVarName stemStr then none
     else some (List.intercalate
-      (match mode with | .at => [32] | .star => starSeparator env)
+      (allElementsSeparator env mode)
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
 
@@ -242,6 +234,7 @@ def expandPart (env : Env) : WordPart → Option (List UInt8)
   | .parameter (.bare p) => expandParam env p
   | .parameter (.braced indirect p op) => expandBraced env indirect p op
   | .parameter (.names stem mode) => expandNames env stem mode
+  | .parameter (.indices name mode) => expandAllElementsIndices env name mode
   | _ => none
 termination_by p => sizeOf p
 
@@ -660,6 +653,8 @@ def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List 
     Option (List UInt8)
   | env, true, p, op => expandIndirect env p op
   | env, false, p, .value => expandParam env p
+  | env, false, (.variable name (some (.all mode))), .length =>
+    expandAllElementsLength env (.variable name none) mode
   | env, false, p, .length =>
     match varName? p with
     | some n => some ((toString (Option.getD ((Env.lookup env n).map String.length) 0)).toUTF8.toList)
