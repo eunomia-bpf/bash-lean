@@ -154,6 +154,69 @@ theorem evalSimple_false (fuel : Nat) (state : ShellState) :
     fromUTF8?_toByteArray, SimplePartF.redirection?, List.filterMap,
     fromUTF8?_toByteArray_toList]
 
+/-! ## Glob matching laws -/
+
+/-- The empty pattern matches the empty subject. -/
+theorem casePatternMatches_nil_nil :
+    casePatternMatches [] ([] : List UInt8) = true := rfl
+
+theorem casePatternMatches_nil_cons (b : UInt8) (bs : List UInt8) :
+    casePatternMatches [] (b :: bs) = false := rfl
+
+/-- A bare `*` matches every subject, including the empty one: the
+matcher may stop consuming at any point. -/
+theorem globMatchFuel_all {fuel : Nat} (bs : List UInt8)
+    (hf : bs.length < fuel) :
+    globMatchFuel fuel [.all] bs = true := by
+  induction bs generalizing fuel with
+  | nil =>
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          cases fuel with
+          | zero => rfl
+          | succ fuel' =>
+              show globMatchFuel (fuel' + 1) [] ([] : List UInt8) = true
+              rfl
+  | cons b bs ih =>
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          show globMatchFuel fuel [] (b :: bs) ||
+              globMatchFuel fuel [.all] bs = true
+          rw [ih (by simp at hf ⊢; omega)]
+          simp
+
+/-- A bare `*` matches every subject. -/
+theorem casePatternMatches_all (bs : List UInt8) :
+    casePatternMatches [.all] bs = true := by
+  unfold casePatternMatches
+  exact globMatchFuel_all bs (by omega)
+
+/-- A literal-only pattern matches its own byte list. -/
+theorem globMatchFuel_lits {fuel : Nat} (bs : List UInt8)
+    (hf : bs.length < fuel) :
+    globMatchFuel fuel (bs.map GlobTok.lit) bs = true := by
+  induction bs generalizing fuel with
+  | nil =>
+      cases fuel with
+      | zero => omega
+      | succ fuel => simp only [List.map_nil]; rfl
+  | cons b bs ih =>
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          show tokMatches (.lit b) b &&
+              globMatchFuel fuel (bs.map GlobTok.lit) bs = true
+          rw [ih (by simp at hf ⊢; omega)]
+          simp [tokMatches]
+
+/-- A literal-only pattern matches exactly its byte list. -/
+theorem casePatternMatches_lits (bs : List UInt8) :
+    casePatternMatches (bs.map GlobTok.lit) bs = true := by
+  unfold casePatternMatches
+  exact globMatchFuel_lits bs (by omega)
+
 /-- The status of an unknown command with no PATH entry is `127`
 and the world is unchanged. -/
 theorem evalSimple_unknown {fuel : Nat} {w : World} {env : Env}
