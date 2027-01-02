@@ -362,3 +362,45 @@ def extStatusOf (src : String) : Option UInt8 :=
 -- succeeds with status zero.
 #guard extStatusOf "case abc in *(a)) false ;; esac" == some 0
 #guard extStatusOf "case aaa in *(a)) false ;; esac" == some 1
+
+-- Brace expansion in simple-command argv: each brace result is a
+-- separate field, in source order, and the first field is the
+-- command name. An empty unquoted expansion vanishes.
+#guard statusOf "{true,false}" == some 0
+#guard statusOf "{false,true}" == some 1
+#guard statusOf "{,}" == some 0
+#guard statusOf "exit {,}" == some 0
+#guard statusOf "$UNSET true" == some 0
+#guard statusOf "true {0,1}" == some 0
+#guard statusOf "false {0,1}" == some 1
+#guard statusOf "exit {0,1}" == none
+#guard statusOf "exit 0 1" == none
+
+-- Brace expansion in explicit `for` lists: one iteration per field,
+-- and an empty unquoted expansion runs no iteration at all.
+#guard statusOf "for i in {1..3}; do exit 5; done" == some 5
+#guard statusOf "for i in {,}; do exit 5; done" == some 0
+#guard statusOf "for i in \"\"{,}; do exit 5; done" == some 5
+#guard statusOf "for i in {a,b} {1..2}; do exit 5; done" == some 5
+#guard (runSrc "for i in {,}; do :; done").map (fun p => Env.lookup p.2.2 "i") == some none
+
+-- Brace expansion is not disabled by `--posix`.
+def runPosixSrc (src : String) : Option FlowResult :=
+  match parseScript { posix := true } src.toByteArray with
+  | .parsed script _ => evalScript 64 ({}, []) script
+  | .failed _ => none
+
+def posixStatusOf (src : String) : Option UInt8 :=
+  (runPosixSrc src).map (fun p => flowStatus p.1)
+
+#guard posixStatusOf "{true,false}" == some 0
+#guard posixStatusOf "{false,true}" == some 1
+#guard posixStatusOf "exit {0,1}" == none
+
+-- Scalar assignments and here-strings keep braces literal, and a
+-- redirection operand that expands to several words is ambiguous
+-- and fails closed.
+#guard runSrc "x={1..2}" == none
+#guard (runSrc "x='{1..2}'").map (fun p => Env.lookup p.2.2 "x") == some (some "{1..2}")
+#guard statusOf "true <<<{a,b}" == some 0
+#guard statusOf "true >{a,b}" == none

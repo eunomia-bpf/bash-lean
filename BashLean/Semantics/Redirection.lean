@@ -75,7 +75,10 @@ def unquotedParam : WordPart → Bool
   | .parameter _ => true
   | _ => false
 
-/-- The path named by a statically determined redirect operand. -/
+/-- The path named by a statically determined redirect operand. A
+redirect operand must expand to exactly one word: an expansion to
+several words (brace expansion) is an ambiguous redirect in Bash,
+so it rejects rather than picking one. -/
 def operandPath? (env : Env) (w : Word) : Option String :=
   if w.parts.any unquotedParam then none else staticString? env w
 

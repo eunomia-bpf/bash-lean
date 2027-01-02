@@ -208,24 +208,25 @@ def evalSimple (fuel : Nat) (state : ShellState) (prev : UInt8)
           -- Assignment-only command: the new environment persists.
           some (.normal 0, (wSetup, envRun))
         | firstWord :: argWords =>
-          match staticString? envRun firstWord with
+          -- The first word expands to a list (brace expansion): the
+          -- first field is the command name and the rest are its
+          -- arguments. No fields at all is a no-op (status `0`).
+          match expandCommandWords envRun firstWord argWords with
           | none => none
-          | some name =>
-            match expandArgs envRun argWords with
-            | none => none
-            | some argStrings =>
-              match name with
-              | "true" | ":" => some (.normal 0, state)
-              | "false" => some (.normal 1, state)
-              | "exit" =>
-                match exitStatus prev argStrings with
-                | some st => some (.exit st, state)
-                | none => none
-              | "return" | "break" | "continue" => none
-              | _ =>
-                match runExternal wSetup envRun name argStrings with
-                | some (st, wAfter) => some (.normal st, (wAfter, env))
-                | none => none
+          | some [] => some (.normal 0, state)
+          | some (name :: rest) =>
+            match name with
+            | "true" | ":" => some (.normal 0, state)
+            | "false" => some (.normal 1, state)
+            | "exit" =>
+              match exitStatus prev rest with
+              | some st => some (.exit st, state)
+              | none => none
+            | "return" | "break" | "continue" => none
+            | _ =>
+              match runExternal wSetup envRun name rest with
+              | some (st, wAfter) => some (.normal st, (wAfter, env))
+              | none => none
 
 /-- Split a simple command's parts into its leading assignment prefix
 and the remainder, in order. -/
@@ -248,18 +249,49 @@ def expandPrefix (fuel : Nat) (env : Env) : List (Located (Assignment Word)) →
       | none => none
       | some env' => expandPrefix fuel env' rest
 
-/-- Expand argument words, in order. An unquoted empty expansion yields no field; a quoted word always yields one field, possibly empty. -/
+/-- Convert one byte string to a string, failing on non-UTF-8. -/
+def wordString? (bs : List UInt8) : Option String :=
+  String.fromUTF8? (List.toByteArray bs)
+
+/-- Empty fields of a wholly unquoted word drop out. -/
+def dropEmptyFields (fields : List String) : List String :=
+  fields.filter fun s => !s.isEmpty
+
+/-- Expand one word to its fields, in order. Empty results drop out
+only when the word is wholly unquoted; a quoted word keeps every
+result, so `""` yields one empty field and `""{,}` yields two. -/
+def expandWordFields (env : Env) (w : Word) : Option (List String) :=
+  match staticWords? env w with
+  | none => none
+  | some results =>
+    let fields := results.filterMap wordString?
+    if wordHasQuotedPart w then some fields
+    else some (dropEmptyFields fields)
+
+/-- Expand argument words, in order, splicing each word's brace
+results into the list. -/
 def expandArgs (env : Env) : List Word → Option (List String)
   | [] => some []
   | w :: ws =>
-    match staticString? env w with
+    match expandWordFields env w with
     | none => none
-    | some s =>
+    | some fields =>
       match expandArgs env ws with
       | none => none
-      | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then some rest
-          else some (s :: rest)
+      | some rest => some (fields ++ rest)
+
+/-- Expand a first word together with its argument words: the first
+word's brace results precede the argument fields, and a first word
+that expands to no fields is dropped, so the first argument becomes
+the command name. -/
+def expandCommandWords (env : Env) (first : Word) (args : List Word) :
+    Option (List String) :=
+  match expandWordFields env first with
+  | none => none
+  | some firstFields =>
+    match expandArgs env args with
+    | none => none
+    | some rest => some (firstFields ++ rest)
 
 /-- Run one command. `fuel` bounds compound recursion; simple commands
 delegate to `evalSimple`. -/
@@ -404,7 +436,8 @@ def evalIterate (fuel : Nat) (state : ShellState) (prev : UInt8)
         | .explicitWords words =>
           match expandArgs state.2 words with
           | none => none
-          | some values => evalIterateValues fuel state prev varName values body 0
+          | some values =>
+              evalIterateValues fuel state prev varName values body 0
 
 /-- Iterate over already-expanded values, one body run per unit of
 fuel, threading the environment so assignments inside the body see
