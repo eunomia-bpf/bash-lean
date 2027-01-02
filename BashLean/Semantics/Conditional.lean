@@ -124,42 +124,37 @@ def compileCondPattern (env : Env) : List WordPart → Option (List GlobTok)
     match compileCondPattern env ps with
     | none => none
     | some rest => some (.any :: rest)
-  | .bracket parts :: .literal b :: .bracket inner :: .literal close :: rest =>
-    if close.toList.getLast? == some 93 then
-      match compileCondPattern env rest with
-      | none => none
-      | some restToks =>
-        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
-          ++ bracketTailParts close)).map (· :: restToks)
-    else
-      match compileCondPattern env (.literal close :: rest) with
-      | none => none
-      | some restToks =>
-        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: .literal b :: .bracket inner :: rest =>
-    match compileCondPattern env rest with
+  | .bracket parts :: rest0 =>
+    -- One bracket class at a time, through the shared boundary:
+    -- a separately closed class (`[[:alpha:]][[:digit:]]`,
+    -- `[a][b]`) yields one token and leaves the next class to
+    -- match a second character, while a class still open for a
+    -- POSIX class or collating element absorbs only the parts
+    -- up to its own closing `]`. An open class with no closing
+    -- literal is unterminated in Bash (a literal there), so
+    -- reject.
+    match hbr : bracketRest (.bracket parts :: rest0) with
     | none => none
-    | some restToks =>
-      (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: .literal b :: rest =>
-    if b.toList.getLast? == some 93 then
-      match compileCondPattern env rest with
-      | none => none
-      | some restToks => (bracketTok (parts ++ bracketTailParts b)).map (· :: restToks)
-    else
-      match compileCondPattern env (.literal b :: rest) with
-      | none => none
-      | some restToks => (bracketTok parts).map (· :: restToks)
-  | .bracket parts :: .bracket inner :: rest =>
-    match compileCondPattern env rest with
-    | none => none
-    | some restToks => (bracketTok (parts ++ [.bracket inner])).map (· :: restToks)
-  | .bracket parts :: ps =>
-    match compileCondPattern env ps with
-    | none => none
-    | some rest => (bracketTok parts).map (· :: rest)
+    | some (classParts, closed, rest) =>
+      if bracketStillOpen parts && !closed then none
+      else
+        match compileCondPattern env rest with
+        | none => none
+        | some restToks => (bracketTok classParts).map (· :: restToks)
   | _ :: _ => none
 termination_by ps => (sizeOf ps, 0)
+decreasing_by
+  all_goals
+    first
+      | (guard_hyp hbr : bracketRest (WordPartF.bracket parts :: rest0) =
+            some (classParts, closed, rest)
+         apply Prod.Lex.left
+         show sizeOf rest < sizeOf (WordPartF.bracket parts :: rest0)
+         have hdecomp : sizeOf (WordPartF.bracket parts :: rest0) =
+             1 + (1 + sizeOf parts) + sizeOf rest0 := by simp
+         have hle : sizeOf rest ≤ sizeOf rest0 := bracketRest_rest_le hbr
+         omega)
+      | decreasing_tactic
 
 /-- A compiled pattern part for matching: a flat sequence of
 single-byte tokens, or an extended pattern. The token list is
@@ -254,15 +249,39 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
     match compilePatSeg env expand ps with
     | none => none
     | some (toks, rest) => some (.any :: toks, rest)
-  | .bracket parts :: ps =>
-    match bracketTok parts with
+  | .bracket parts :: rest0 =>
+    -- One bracket class at a time, through the shared boundary:
+    -- a separately closed class (`[[:alpha:]][[:digit:]]`,
+    -- `[a][b]`) yields one token and leaves the next class to
+    -- match a second character, while a class still open for a
+    -- POSIX class or collating element absorbs only the parts
+    -- up to its own closing `]`. An open class with no closing
+    -- literal is unterminated in Bash (a literal there), so
+    -- reject.
+    match hbr : bracketRest (.bracket parts :: rest0) with
     | none => none
-    | some tok =>
-      match compilePatSeg env expand ps with
-      | none => none
-      | some (toks, rest) => some (tok :: toks, rest)
+    | some (classParts, closed, rest) =>
+      if bracketStillOpen parts && !closed then none
+      else
+        match bracketTok classParts with
+        | none => none
+        | some tok =>
+          match compilePatSeg env expand rest with
+          | none => none
+          | some (toks, rest) => some (tok :: toks, rest)
   | _ :: _ => none
 termination_by ps => sizeOf ps
+decreasing_by
+  all_goals
+    first
+      | (guard_hyp hbr : bracketRest (WordPartF.bracket parts :: rest0) =
+            some (classParts, closed, rest)
+         show sizeOf rest < sizeOf (WordPartF.bracket parts :: rest0)
+         have hdecomp : sizeOf (WordPartF.bracket parts :: rest0) =
+             1 + (1 + sizeOf parts) + sizeOf rest0 := by simp
+         have hle : sizeOf rest ≤ sizeOf rest0 := bracketRest_rest_le hbr
+         omega)
+      | decreasing_tactic
 
 
 mutual

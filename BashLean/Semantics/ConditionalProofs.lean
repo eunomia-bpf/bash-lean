@@ -61,6 +61,73 @@ theorem compileCondPattern_param_star {env : Env} {n : String}
   rw [compileCondPattern, h1, compileCondPattern]
   rfl
 
+/-- The shared bracket boundary separates two classes closed by
+their own `]` literals: `[[:alpha:]][[:digit:]]` yields one
+class and leaves the second `.bracket` for a second character. -/
+-- Separated classes: the boundary stops at the first closing
+-- literal, leaving the second class for a second character.
+example :
+    bracketRest ([.bracket [.literal "[:alpha:".toByteArray],
+          .literal "]".toByteArray,
+          .bracket [.literal "[:digit:".toByteArray],
+          .literal "]".toByteArray] : List WordPart) =
+    some ([.literal "[:alpha:".toByteArray], true,
+          [.bracket [.literal "[:digit:".toByteArray],
+           .literal "]".toByteArray]) := by
+  have hopen : bracketStillOpen ([.literal "[:alpha:".toByteArray] : List WordPart) = true := by
+    have hl : "[:alpha:".toByteArray.toList = [91, 58, 97, 108, 112, 104, 97, 58] := by
+      rw [byteArray_toList_eq_data_toList]; decide
+    simp [bracketStillOpen, hl]
+  have hclose : ("]".toByteArray.toList.getLast? == some 93) = true := by
+    have hl : "]".toByteArray.toList = [93] := by
+      rw [byteArray_toList_eq_data_toList]; decide
+    rw [hl]; rfl
+  have htail : bracketTailParts "]".toByteArray = [] := by
+    unfold bracketTailParts
+    have hl : "]".toByteArray.toList = [93] := by
+      rw [byteArray_toList_eq_data_toList]; decide
+    rw [hl]; rfl
+  show bracketRest ([.bracket [.literal "[:alpha:".toByteArray],
+          .literal "]".toByteArray,
+          .bracket [.literal "[:digit:".toByteArray],
+          .literal "]".toByteArray] : List WordPart) =
+      some ([.literal "[:alpha:".toByteArray], true,
+            [.bracket [.literal "[:digit:".toByteArray],
+             .literal "]".toByteArray])
+  rw [bracketRest, ite_eq_left hopen, bracketRestOpen, ite_eq_left hclose, htail]
+  simp
+
+/-- The same boundary absorbs a second class sharing the first
+class's closing `]`: `[[:alpha:][:digit:]]` is one class whose
+parts both classes feed, matching one character. -/
+-- Shared closing bracket: both classes absorb into one token's parts.
+example :
+    bracketRest ([.bracket [.literal "[:alpha:".toByteArray],
+          .bracket [.literal "[:digit:".toByteArray],
+          .literal "]".toByteArray] : List WordPart) =
+    some ([.literal "[:alpha:".toByteArray,
+           .bracket [.literal "[:digit:".toByteArray]], true, []) := by
+  have hopen : bracketStillOpen ([.literal "[:alpha:".toByteArray] : List WordPart) = true := by
+    have hl : "[:alpha:".toByteArray.toList = [91, 58, 97, 108, 112, 104, 97, 58] := by
+      rw [byteArray_toList_eq_data_toList]; decide
+    simp [bracketStillOpen, hl]
+  have hclose : ("]".toByteArray.toList.getLast? == some 93) = true := by
+    have hl : "]".toByteArray.toList = [93] := by
+      rw [byteArray_toList_eq_data_toList]; decide
+    rw [hl]; rfl
+  have htail : bracketTailParts "]".toByteArray = [] := by
+    unfold bracketTailParts
+    have hl : "]".toByteArray.toList = [93] := by
+      rw [byteArray_toList_eq_data_toList]; decide
+    rw [hl]; rfl
+  show bracketRest ([.bracket [.literal "[:alpha:".toByteArray],
+          .bracket [.literal "[:digit:".toByteArray],
+          .literal "]".toByteArray] : List WordPart) =
+      some ([.literal "[:alpha:".toByteArray,
+             .bracket [.literal "[:digit:".toByteArray]], true, [])
+  rw [bracketRest, ite_eq_left hopen, bracketRestOpen, bracketRestOpen, ite_eq_left hclose, htail]
+  simp
+
 theorem compilePatParts_star (env : Env) :
     compilePatParts env [.star] = some [.toks [.all]] := by
   simp [compilePatParts, compilePatPartsFuel, compilePatSeg]
