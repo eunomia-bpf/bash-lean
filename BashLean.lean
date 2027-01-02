@@ -15,6 +15,7 @@ import BashLean.Semantics.StaticWord
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.AllElements
 import BashLean.Semantics.AllElementsProofs
+import BashLean.Semantics.Tilde
 import BashLean.Semantics.Substring
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.CaseConversionProofs

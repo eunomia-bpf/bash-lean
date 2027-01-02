@@ -3,6 +3,7 @@ import BashLean.OS.Env
 import BashLean.Semantics.AllElements
 import BashLean.Semantics.CaseConversion
 import BashLean.Semantics.Substring
+import BashLean.Semantics.Tilde
 
 /-!
 # Static word expansion
@@ -23,7 +24,7 @@ for the bytewise maps and single-character glob matcher), and the
 substring operators `${NAME:offset[:length]}` (see
 `BashLean.Semantics.Substring` for the bound parsing and character
 slicing), tilde prefixes `~`, `~+` and `~-` resolved from `HOME`,
-`PWD` and `OLDPWD` (see `expandTilde`), and indirect expansions
+`PWD` and `OLDPWD` (see `BashLean.Semantics.Tilde`), and indirect expansions
 `${!NAME}` whose value names the
 variable to expand (see `resolveIndirect`), the prefix name lists
 `${!prefix*}` and `${!prefix@}` (see `expandNames`), and the transforms
@@ -219,23 +220,6 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
       (allElementsSeparator env mode)
       ((matchingNames env stemStr).map (fun n => n.toUTF8.toList)))
   | none => none
-
-/-- Expand a tilde prefix. An empty stem expands to `HOME`; when
-`HOME` is unset Bash falls back to a user-database lookup `Env` does
-not model, so the word is rejected rather than approximated. `+`
-expands to `PWD` and `-` to `OLDPWD`, falling back to the literal
-`~+` / `~-` when the directory variable is unset, as the here-string
-model does. Any other stem names a user and is rejected. -/
-def expandTilde (env : Env) (stem : ByteArray) : Option (List UInt8) :=
-  if stem.isEmpty then
-    match Env.lookup env "HOME" with
-    | some home => some home.toUTF8.toList
-    | none => none
-  else if stem == "+".toUTF8 then
-    some ((Env.lookup env "PWD").getD "~+").toUTF8.toList
-  else if stem == "-".toUTF8 then
-    some ((Env.lookup env "OLDPWD").getD "~-").toUTF8.toList
-  else none
 
 mutual
 /-- Expand one statically determined word part. Dynamic parts return
