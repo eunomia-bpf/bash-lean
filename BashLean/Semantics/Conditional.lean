@@ -327,7 +327,7 @@ every remainder left after the extglob matches some prefix. -/
 def extRemsFuel : Nat → GlobOp → OneOrMore (List PatPart) → List UInt8 → List (List UInt8)
   | 0, _, _, _ => []
   | fuel + 1, .optional, arms, bs =>
-      (armRemsFuel fuel arms.first bs) ++ [bs]
+      (arms.toList.flatMap fun arm => armRemsFuel fuel arm bs) ++ [bs]
   | fuel + 1, .exactlyOne, arms, bs =>
       arms.toList.flatMap fun arm => armRemsFuel fuel arm bs
   | fuel + 1, .zeroOrMore, arms, bs =>

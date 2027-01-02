@@ -556,7 +556,7 @@ theorem patMatches_extglob_repetitions :
     rw [matchPartsFuel.eq_5]
     have h : extRemsFuel 3 .optional ⟨[.toks [.lit 97]], []⟩ ([] : List UInt8) = [[]] := by
       rw [extRemsFuel.eq_2]
-      simp only [OneOrMore.first]
+      simp only [OneOrMore.toList, List.flatMap_cons, List.flatMap_nil]
       rw [(armRemsFuel_lit (f := 2) (by omega)).2.2]
       rfl
     rw [h]
@@ -624,6 +624,89 @@ theorem patMatches_oneOrMore_empty_arm :
 /-- The two arms of `@(a|b)`, for the exactly-one theorem. -/
 def abArms : OneOrMore (List PatPart) :=
   { first := [.toks [.lit 97]], rest := [[.toks [.lit 98]]] }
+
+/-- `?(a|b)` tries every alternative, not only the first:
+`b` matches through the second arm, `a` through the first,
+the empty subject matches by skipping the group, and `ab`
+matches neither because the group consumes at most one
+alternative. -/
+theorem patMatches_optional_all_arms :
+    patMatches [.ext .optional abArms] [98] = true ∧
+    patMatches [.ext .optional abArms] [97] = true ∧
+    patMatches [.ext .optional abArms] ([] : List UInt8) = true ∧
+    patMatches [.ext .optional abArms] [97, 98] = false := by
+  have hsize : patPartsSize [.ext .optional abArms] = 5 := by rfl
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold patMatches
+    rw [hsize]
+    show matchPartsFuel 7 [.ext .optional abArms] [98] = true
+    rw [matchPartsFuel.eq_5]
+    have h : extRemsFuel 6 .optional abArms [98] = [[], [98]] := by
+      rw [extRemsFuel.eq_2]
+      simp only [abArms, OneOrMore.toList, List.flatMap_cons, List.flatMap_nil]
+      have hA : armRemsFuel 5 [.toks [.lit 97]] [98] = ([] : List (List UInt8)) := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks, tokMatches]
+      have hB : armRemsFuel 5 [.toks [.lit 98]] [98] = [[]] := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks, tokMatches, armRemsFuel_nil]
+      rw [hA, hB]
+      simp
+    rw [h]
+    simp [matchPartsFuel_nil_nil]
+  · unfold patMatches
+    rw [hsize]
+    show matchPartsFuel 7 [.ext .optional abArms] [97] = true
+    rw [matchPartsFuel.eq_5]
+    have h : extRemsFuel 6 .optional abArms [97] = [[], [97]] := by
+      rw [extRemsFuel.eq_2]
+      simp only [abArms, OneOrMore.toList, List.flatMap_cons, List.flatMap_nil]
+      have hA : armRemsFuel 5 [.toks [.lit 97]] [97] = [[]] := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks, tokMatches, armRemsFuel_nil]
+      have hB : armRemsFuel 5 [.toks [.lit 98]] [97] = ([] : List (List UInt8)) := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks, tokMatches]
+      rw [hA, hB]
+      simp
+    rw [h]
+    simp [matchPartsFuel_nil_nil]
+  · unfold patMatches
+    rw [hsize]
+    show matchPartsFuel 6 [.ext .optional abArms] ([] : List UInt8) = true
+    rw [matchPartsFuel.eq_5]
+    have h : extRemsFuel 5 .optional abArms ([] : List UInt8) = [[]] := by
+      rw [extRemsFuel.eq_2]
+      simp only [abArms, OneOrMore.toList, List.flatMap_cons, List.flatMap_nil]
+      have hA : armRemsFuel 4 [.toks [.lit 97]] ([] : List UInt8) =
+          ([] : List (List UInt8)) := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks]
+      have hB : armRemsFuel 4 [.toks [.lit 98]] ([] : List UInt8) =
+          ([] : List (List UInt8)) := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks]
+      rw [hA, hB]
+      simp
+    rw [h]
+    simp [matchPartsFuel_nil_nil]
+  · unfold patMatches
+    rw [hsize]
+    show matchPartsFuel 8 [.ext .optional abArms] [97, 98] = false
+    rw [matchPartsFuel.eq_5]
+    have h : extRemsFuel 7 .optional abArms [97, 98] = [[98], [97, 98]] := by
+      rw [extRemsFuel.eq_2]
+      simp only [abArms, OneOrMore.toList, List.flatMap_cons, List.flatMap_nil]
+      have hA : armRemsFuel 6 [.toks [.lit 97]] [97, 98] = [[98]] := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks, tokMatches, armRemsFuel_nil]
+      have hB : armRemsFuel 6 [.toks [.lit 98]] [97, 98] = ([] : List (List UInt8)) := by
+        rw [armRemsFuel.eq_3]
+        simp [splitToks, tokMatches]
+      rw [hA, hB]
+      simp
+    rw [h]
+    simp [matchPartsFuel_nil_cons]
 
 /-- `@(a|b)*` matches `abc` (one alternative, then `*`) and
 rejects `xyz` (no first alternative). -/

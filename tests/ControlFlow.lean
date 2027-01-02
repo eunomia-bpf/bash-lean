@@ -498,9 +498,11 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard extStatusOf "case abc in *(@(a|b)*)c) false ;; *) true ;; esac" == some 1
 #guard extStatusOf "case ac in *(@(a|b)*)c) false ;; *) true ;; esac" == some 1
 
--- `?(…)` matches zero or one alternative.
+-- `?(…)` matches zero or one alternative, from any arm.
 #guard extStatusOf "case '' in ?(a|b)) false ;; *) true ;; esac" == some 1
 #guard extStatusOf "case a in ?(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case b in ?(a|b)) false ;; *) true ;; esac" == some 1
+#guard extStatusOf "case c in ?(a|b)) false ;; *) true ;; esac" == some 0
 #guard extStatusOf "case ab in ?(a|b)) false ;; *) true ;; esac" == some 0
 #guard extStatusOf "case '' in ?()) false ;; *) true ;; esac" == some 1
 #guard extStatusOf "case a in ?()) false ;; *) true ;; esac" == some 0
@@ -538,6 +540,9 @@ def extStatusOf (src : String) : Option UInt8 :=
 #guard extStatusOf "[[ aXb = !(a|b) ]]" == some 0
 #guard extStatusOf "[[ a = !(a|b) ]]" == some 1
 #guard extStatusOf "[[ '' = ?(a|b) ]]" == some 0
+#guard extStatusOf "[[ b = ?(a|b) ]]" == some 0
+#guard extStatusOf "[[ c = ?(a|b) ]]" == some 1
+#guard extStatusOf "[[ ab = ?(a|b) ]]" == some 1
 #guard extStatusOf "[[ '' = *(a|b) ]]" == some 0
 #guard extStatusOf "[[ hello = h?(e|l)* ]]" == some 0
 #guard extStatusOf "[[ hello = @(h*|x) ]]" == some 0
