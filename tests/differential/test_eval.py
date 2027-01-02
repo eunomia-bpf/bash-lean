@@ -105,6 +105,42 @@ class BashleanEval(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(proc.stdout, b"status\t1\n")
 
+    def test_inspect_flag(self):
+        proc = subprocess.run(
+            [str(BINARY), "--inspect", "-c", "X=1; Y=hello"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(
+            proc.stdout, b"status\t0\nenv\tX\t1\nenv\tY\thello\n", proc.stdout
+        )
+        # A redirection's filesystem effect is visible after the run.
+        proc = subprocess.run(
+            [str(BINARY), "--inspect", "-c", "X=1 > out"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(
+            proc.stdout, b"status\t0\nenv\tX\t1\nfile\t/out\t\n", proc.stdout
+        )
+        # Without the flag the output is the status line only.
+        proc = subprocess.run(
+            [str(BINARY), "-c", "X=1 > out"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(proc.stdout, b"status\t0\n", proc.stdout)
+        # Unsupported runs print no state even with --inspect.
+        proc = subprocess.run(
+            [str(BINARY), "--inspect", "-c", "true | true"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 3, proc.stdout)
+        self.assertEqual(proc.stdout, b"unsupported\n", proc.stdout)
+
     def test_fuel_flag(self):
         proc = subprocess.run(
             [str(BINARY), "--fuel", "0", "-c", "true"],

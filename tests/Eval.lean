@@ -1,4 +1,5 @@
 import BashLean.Semantics.ControlFlow
+import EvalMain
 
 /-! Behavioural checks for the `bashlean-eval` entry-point contract,
 driven through the same `parseScript` + `evalScript` pipeline that
@@ -45,6 +46,24 @@ def evalStatus (src : String) : Option UInt8 := (runEval src).map (fun p => flow
 #guard evalStatus "echo a || false" == none
 #guard evalStatus "X=1" == some 0
 #guard (runEval "X=1").map (fun p => Env.lookup p.2.2 "X") == some (some "1")
+
+-- `--inspect` state reporting: the final environment and filesystem
+-- entries below the root, in the same shape `EvalMain.report` prints.
+def inspectLines (src : String) : Option (List String) :=
+  match runEval src with
+  | none => none
+  | some (_, (w, env)) => some (BashLean.EvalMain.inspectEnvLines env ++
+      BashLean.EvalMain.inspectFsLines w.fs)
+
+#guard inspectLines "X=1; Y=hello" ==
+  some ["env\tX\t1", "env\tY\thello"]
+#guard inspectLines "X=1 > out" ==
+  some ["env\tX\t1", "file\t/out\t"]
+#guard inspectLines "true" == some []
+#guard inspectLines "true | true" == none
+#guard BashLean.EvalMain.escapeBytes [0, 9, 10, 32, 65, 127, 255] ==
+  "\\x00\t\n A\\x7f\\xff"
+#guard BashLean.EvalMain.hexByte 255 == "ff"
 
 -- A negative exponent reports status 1 with the environment reached
 -- before the `**`: `--B`, `(B=5)` and the comma control keep their
