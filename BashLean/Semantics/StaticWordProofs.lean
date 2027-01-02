@@ -1,4 +1,5 @@
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.SubstringProofs
 
 open BashLean.Syntax BashLean.Parser BashLean.OS
 
@@ -11,17 +12,6 @@ and replacement, and indirect expansions.
 -/
 
 namespace BashLean.Semantics
-
-/-- Decoding a string's UTF-8 bytes returns the string. -/
-theorem fromUTF8?_toUTF8 (n : String) : String.fromUTF8? n.toUTF8 = some n := by
-  unfold String.fromUTF8?
-  rw [dite_eq_left (by simpa using n.isValidUTF8)]
-  apply congrArg some
-  exact (String.append_left_inj n).mp rfl
-
-theorem fromUTF8?_toByteArray (n : String) :
-    String.fromUTF8? n.toByteArray = some n :=
-  fromUTF8?_toUTF8 n
 theorem expandParts_nil (env : Env) : expandParts env [] = some [] := by
   simp only [expandParts]
 
@@ -515,31 +505,6 @@ theorem expandIndirect_replace {env : Env} {n target v : String}
       some (replaceMode mode pat repl v.toUTF8.toList) := by
   simp [expandIndirect, resolveIndirect, expandReplace, lookupVar, varName?, h, hname,
     fromUTF8?_toByteArray, hv, hp, hne, hlit, hparts, hrp, hrlit, hrparts]
-
-/-- Substring with no length applies to the resolved value. -/
-theorem expandIndirect_substring_none {env : Env} {n target v : String}
-    {offset : List WordPart} {obs : List UInt8} {off : Int}
-    (h : Env.lookup env n = some target) (hname : isVarName target = true)
-    (hv : Env.lookup env target = some v)
-    (hbo : boundsOk offset none = true) (ho : expandParts env offset = some obs)
-    (hio : intBound? obs = some off) :
-    expandIndirect env (.variable n.toUTF8 none) (.substring offset none) =
-      substringOf off none v := by
-  simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio]
-
-/-- Substring with a length applies to the resolved value. -/
-theorem expandIndirect_substring_some {env : Env} {n target v : String}
-    {offset lenParts : List WordPart} {obs lbs : List UInt8} {off : Int} {len : Int}
-    (h : Env.lookup env n = some target) (hname : isVarName target = true)
-    (hv : Env.lookup env target = some v)
-    (hbo : boundsOk offset (some lenParts) = true)
-    (ho : expandParts env offset = some obs) (hio : intBound? obs = some off)
-    (hlb : expandParts env lenParts = some lbs) (hilb : intBound? lbs = some len) :
-    expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
-      substringOf off (some len) v := by
-  simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb]
 
 /-- Case conversion applies to the resolved value, with no pattern. -/
 theorem expandIndirect_changeCase_none {env : Env} {n target v : String}

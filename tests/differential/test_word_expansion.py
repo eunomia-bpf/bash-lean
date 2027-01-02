@@ -369,6 +369,25 @@ SUBSTRING_CASES = [
     ("hello", " -9223372036854775809", None, ""),
     ("hello", "1", "18446744073709551617", "e"),
     ("hello", "1", "9223372036854775808", None),
+    # Bound whitespace: tab, newline and carriage return like space
+    # before the digits, after a sign and after the digits; a form
+    # feed only before the sign or digits; a vertical tab never.
+    # A start strictly past the end (or before the value) is empty
+    # before the length is read; a start at the end still reads it.
+    ("hello", "6", "08", ""),
+    ("hello", "100", "08", ""),
+    ("hello", "6", "x", ""),
+    ("hello", "6", " -9223372036854775808 ", ""),
+    ("hello", " -6 ", "08", ""),
+    ("hello", " -10 ", " -1 ", ""),
+    ("hello", " -6 ", "x", ""),
+    ("hello", "5", "08", None),
+    ("hello", "5", " -1 ", None),
+    ("hello", "5", "x", ""),  # bare name: unset arithmetic var in Bash; Lean static fragment rejects it,
+    ("hello", " -5 ", "08", None),
+    ("hello", " -5 ", " -1 ", "hell"),
+    ("hello", " -5 ", " -2 ", "hel"),
+    ("hello", " -5 ", " -5 ", ""),
 ]
 
 

@@ -737,7 +737,7 @@ expand recursively and must read as statically determined integers
 counts from the end, and a negative length drops that many characters
 from the end of the value. A start before the value, or an end before
 the start, rejects the word, matching Bash's error; an absent length
-runs to the end. An unset variable expands to empty. -/
+runs to the end. Unset is empty. -/
 def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, offset, length =>
@@ -753,7 +753,9 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
           match intBound? obs with
           | none => none
           | some off =>
-            match length with
+            if (if off < 0 then (v.length : Int) + off else off) < 0 ||
+                (v.length : Int) < (if off < 0 then (v.length : Int) + off else off)
+                then some [] else match length with
             | none => substringOf off none v
             | some lenParts =>
               match expandParts env lenParts with

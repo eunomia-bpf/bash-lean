@@ -38,31 +38,50 @@ def boundsOk (offset : List WordPart) (length : Option (List WordPart)) : Bool :
     | none => !offset.isEmpty
     | some ps => boundPartsOk ps
 
-/-- Trim spaces from both ends of a string, by character list. -/
-def trimSpaces (s : String) : String :=
-  String.ofList ((s.toList.dropWhile (· == ' ')).reverse.dropWhile (· == ' ') |>.reverse)
+/-- Whitespace inside a statically determined bound: space, tab,
+newline and carriage return. These may appear before the digits and
+after a sign, and after the digits. A vertical tab is never bound
+whitespace. -/
+def isBoundWs (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+/-- Whitespace allowed before a bound's sign or digits: the bound
+whitespace plus form feed, which Bash accepts only in the leading
+position, never after a sign or after the digits. -/
+def isBoundLeadingWs (c : Char) : Bool := isBoundWs c || c == '\u000C'
+
+/-- Drop leading bound whitespace, including a leading form feed. -/
+def trimBoundLeading (s : String) : String :=
+  String.ofList (s.toList.dropWhile isBoundLeadingWs)
+
+/-- Trim bound whitespace from both ends, leaving any form feed. -/
+def trimBoundWs (s : String) : String :=
+  String.ofList ((s.toList.dropWhile isBoundWs).reverse.dropWhile isBoundWs |>.reverse)
 
 /-- Whether a bound's expanded bytes are a statically determined integer
-constant: after trimming surrounding spaces, an optional sign, then
-spaces again, then an integer constant read by `parseNumber` — decimal,
-leading-zero octal, `0x`/`0X` hex, or `base#digits` — and wrapped into
-signed 64 bits, as in arithmetic expansion. Empty or all-space bounds
-are zero, matching Bash's arithmetic reading of a blank offset. A
-digit too large for its base, a base outside `2..64`, a `base#` with
-no digits, or any other shape (operators, names, quotes, backslashes)
-is dynamic. -/
+constant: after dropping leading whitespace (including a leading form
+feed), an optional sign, then bound whitespace again, then an integer
+constant read by `parseNumber` — decimal, leading-zero octal, `0x`/`0X`
+hex, or `base#digits` — and trailing bound whitespace, wrapped into
+signed 64 bits, as in arithmetic expansion. Whitespace is space, tab,
+newline or carriage return, except that a form feed is accepted only
+before the sign or digits; a vertical tab is never accepted. Empty or
+all-whitespace bounds are zero, matching Bash's arithmetic reading of
+a blank offset. A digit too large for its base, a base outside `2..64`,
+a `base#` with no digits, whitespace between digits, or any other
+shape (operators, names, quotes, backslashes) is dynamic. -/
 def intBound? (bs : List UInt8) : Option Int :=
   match String.fromUTF8? bs.toByteArray with
   | none => none
   | some src =>
-    let trimmed := trimSpaces src
+    let trimmed := trimBoundLeading src
     if trimmed.isEmpty then some 0
     else
       let (neg, rest) :=
         if trimmed.startsWith "-" then (true, String.ofList (trimmed.toList.drop 1))
         else if trimmed.startsWith "+" then (false, String.ofList (trimmed.toList.drop 1))
         else (false, trimmed)
-      let digits := trimSpaces rest
+      let digits := trimBoundWs rest
       if digits.isEmpty then none
       else (parseNumber digits).map fun v => if neg then wrap64 (-v) else v
 
@@ -76,12 +95,14 @@ def substringChars (start n : Nat) (s : String) : String :=
 
 /-- The substring of `v` for already-parsed bounds, or `none` on Bash's
 error. The start is `off` from the front, or `v.length + off` for a
-negative offset; a negative start is empty before any end check. With
-no length the end is the value length; a negative length ends at
-`v.length + len`; an end before the start is an error. -/
+negative offset; a negative start, or a start strictly past the end,
+is empty before any end check. With no length the end is the value
+length; a negative length ends at `v.length + len`; an end before
+the start is an error. -/
 def substringOf (off : Int) (len : Option Int) (v : String) : Option (List UInt8) :=
   let start := if off < 0 then (v.length : Int) + off else off
   if start < 0 then some []
+  else if (v.length : Int) < start then some []
   else match len with
     | none => some (substringChars start.toNat v.length v).toUTF8.toList
     | some l =>
@@ -113,7 +134,8 @@ theorem substringChars_self (s : String) : substringChars 0 s.length s = s := by
 /-- Offset `0` with no length is the whole string. -/
 theorem substringOf_zero_none (s : String) : substringOf 0 none s = some s.toUTF8.toList := by
   have h0 : ¬ ((0 : Int) < 0) := by omega
-  simp only [substringOf, if_neg h0]
+  have hle : ¬ ((s.length : Int) < 0) := by omega
+  simp only [substringOf, ite_eq_right h0, ite_eq_right hle]
   have e1 : (Int.toNat (0 : Int)) = 0 := rfl
   rw [e1, substringChars_self]
 
@@ -121,18 +143,97 @@ theorem substringOf_zero_none (s : String) : substringOf 0 none s = some s.toUTF
 theorem substringOf_past_end (s : String) {off : Int} (h : (s.length : Int) ≤ off) :
     substringOf off none s = some [] := by
   have ho : ¬ (off < 0) := by omega
-  simp only [substringOf, if_neg ho]
-  have hd : s.toList.drop off.toNat = [] := by
-    have hle : s.toList.length ≤ off.toNat := by
-      rw [String.length_toList]; omega
-    exact drop_nil_of_length_le s.toList hle
-  simp [substringChars, hd]
+  by_cases hgt : (s.length : Int) < off
+  · simp only [substringOf, ite_eq_right ho, ite_eq_left hgt]
+  · have heq : (s.length : Int) = off := by omega
+    simp only [substringOf, ite_eq_right ho,
+      ite_eq_right (by omega : ¬ (s.length : Int) < off)]
+    have hd : s.toList.drop off.toNat = [] := by
+      have hle : s.toList.length ≤ off.toNat := by
+        rw [String.length_toList]; omega
+      exact drop_nil_of_length_le s.toList hle
+    simp [substringChars, hd]
+
+/-- A start strictly past the end is empty for any already-parsed
+length, without checking the end against the start. -/
+theorem substringOf_past_end_some (s : String) {off l : Int}
+    (h : (s.length : Int) < off) :
+    substringOf off (some l) s = some [] := by
+  have ho : ¬ (off < 0) := by omega
+  simp only [substringOf, ite_eq_right ho, ite_eq_left h]
+
+/-- A start before the value is empty for any already-parsed length. -/
+theorem substringOf_start_neg (s : String) {off l : Int}
+    (h : (if off < 0 then (s.length : Int) + off else off) < 0) :
+    substringOf off (some l) s = some [] := by
+  by_cases hneg : off < 0
+  · rw [ite_eq_left hneg] at h
+    simp only [substringOf, ite_eq_left hneg, ite_eq_left h]
+  · rw [ite_eq_right hneg] at h
+    omega
+
+/-- A start before the value is empty with no length. -/
+theorem substringOf_start_neg_none (s : String) {off : Int}
+    (h : (if off < 0 then (s.length : Int) + off else off) < 0) :
+    substringOf off none s = some [] := by
+  by_cases hneg : off < 0
+  · rw [ite_eq_left hneg] at h
+    simp only [substringOf, ite_eq_left hneg, ite_eq_left h]
+  · rw [ite_eq_right hneg] at h
+    exact absurd h hneg
+
+/-- A start strictly past the end is empty with no length. -/
+theorem substringOf_start_past_none (s : String) {off : Int}
+    (h : (s.length : Int) <
+      (if off < 0 then (s.length : Int) + off else off)) :
+    substringOf off none s = some [] := by
+  by_cases hneg : off < 0
+  · rw [ite_eq_left hneg] at h
+    simp only [substringOf, ite_eq_left hneg,
+      ite_eq_right (by omega : ¬ ((s.length : Int) + off < 0)), ite_eq_left h]
+  · rw [ite_eq_right hneg] at h
+    simp only [substringOf, ite_eq_right hneg, ite_eq_left h]
+
+/-- A start strictly past the end is empty for any already-parsed
+length, whether the offset was negative or not. -/
+theorem substringOf_start_past (s : String) {off l : Int}
+    (h : (s.length : Int) <
+      (if off < 0 then (s.length : Int) + off else off)) :
+    substringOf off (some l) s = some [] := by
+  by_cases hneg : off < 0
+  · rw [ite_eq_left hneg] at h
+    simp only [substringOf, ite_eq_left hneg,
+      ite_eq_right (by omega : ¬ ((s.length : Int) + off < 0)), ite_eq_left h]
+  · rw [ite_eq_right hneg] at h
+    simp only [substringOf, ite_eq_right hneg, ite_eq_left h]
+
+/-- `dropWhile` keeps the whole list when no element matches. -/
+theorem dropWhile_eq_self_of_not {p : Char → Bool} {l : List Char}
+    (h : ∀ c ∈ l, p c = false) : l.dropWhile p = l := by
+  induction l with
+  | nil => rfl
+  | cons c cs ih =>
+      rw [List.dropWhile_cons, h c (by simp), if_neg (by simp)]
+
+/-- Trimming bound whitespace leaves a string with no bound
+whitespace unchanged: trimming preserves a valid constant's digits. -/
+theorem trimBoundWs_of_no_ws {s : String}
+    (h : ∀ c ∈ s.toList, isBoundWs c = false) :
+    trimBoundWs s = s := by
+  unfold trimBoundWs
+  rw [dropWhile_eq_self_of_not h,
+    dropWhile_eq_self_of_not (fun c hc =>
+      h c (by
+        have : c ∈ s.toList.reverse := hc
+        rwa [List.mem_reverse] at this)),
+    List.reverse_reverse]
+  exact String.ofList_toList
 
 /-- An empty bound is `0`, matching Bash's blank offset. -/
 theorem intBound?_empty : intBound? [] = some 0 := by
   simp only [intBound?]
   rw [show String.fromUTF8? ([] : List UInt8).toByteArray = some "" by decide]
-  simp [trimSpaces]
+  simp [trimBoundLeading]
 
 /-- An unsigned bound is the `parseNumber` constant, unwrapped only by
 the grammar itself: `intBound?` delegates to the arithmetic-constant
@@ -140,7 +241,7 @@ reader, so hex, `base#digits`, octal and wrapping all agree with
 `$((...))` literals. -/
 theorem intBound?_of_trimmed {bs : List UInt8} {src digits : String}
     (hdec : String.fromUTF8? bs.toByteArray = some src)
-    (ht : trimSpaces src = digits) (htrim : trimSpaces digits = digits)
+    (ht : trimBoundLeading src = digits) (htrim : trimBoundWs digits = digits)
     (hne : digits ≠ "")
     (hsign : !digits.startsWith "-" && !digits.startsWith "+") :
     intBound? bs = parseNumber digits := by
