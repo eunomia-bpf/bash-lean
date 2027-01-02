@@ -726,13 +726,15 @@ def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPar
     | none => none
 termination_by _ _ op  => (sizeOf op + 1, 0)
 
-/-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
-expand recursively and must read as statically determined integers
-(`boundsOk`, `intBound?`); the value is then taken character-wise, a negative offset
-counts from the end, and a negative length drops that many characters
-from the end of the value. A start before the value, or an end before
-the start, rejects the word, matching Bash's error; an absent length
-runs to the end. An unset variable expands to empty. -/
+/-- Expand `${NAME:offset[:length]}` for a named variable. The offset
+expands recursively and must read as a statically determined integer
+(`boundsOk`, `intBound?`); the value is then taken character-wise, a
+negative offset counts from the end, and a negative length drops that
+many characters from the end of the value. A start before the value,
+or a start strictly past the end of the value, expands to empty
+before the length is read, so a bad length is not reported there;
+an end before the start rejects the word, matching Bash's error;
+an absent length runs to the end. An unset variable expands to empty. -/
 def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, offset, length =>
@@ -748,15 +750,17 @@ def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
           match intBound? obs with
           | none => none
           | some off =>
-            match length with
-            | none => substringOf off none v
-            | some lenParts =>
-              match expandParts env lenParts with
-              | none => none
-              | some lbs =>
-                match intBound? lbs with
+            if substringStart off v < 0 || (v.length : Int) < substringStart off v then
+              some []
+            else match length with
+              | none => substringOf off none v
+              | some lenParts =>
+                match expandParts env lenParts with
                 | none => none
-                | some len => substringOf off (some len) v
+                | some lbs =>
+                  match intBound? lbs with
+                  | none => none
+                  | some len => substringOf off (some len) v
 termination_by _ _ offset length  => (sizeOf offset + sizeOf length + 1, 0)
 end
 

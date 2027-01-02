@@ -561,8 +561,8 @@ theorem expandIndirect_substring_none {env : Env} {n target v : String}
     (hio : intBound? obs = some off) :
     expandIndirect env (.variable n.toUTF8 none) (.substring offset none) =
       substringOf off none v := by
-  simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio]
+  by_cases hb : (substringStart off v < 0 || (v.length : Int) < substringStart off v) = true
+  <;> simp [expandIndirect, resolveIndirect, expandSubstring, substringOf, lookupVar, varName?, fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hb]
 
 /-- Substring with a length applies to the resolved value. -/
 theorem expandIndirect_substring_some {env : Env} {n target v : String}
@@ -574,8 +574,8 @@ theorem expandIndirect_substring_some {env : Env} {n target v : String}
     (hlb : expandParts env lenParts = some lbs) (hilb : intBound? lbs = some len) :
     expandIndirect env (.variable n.toUTF8 none) (.substring offset (some lenParts)) =
       substringOf off (some len) v := by
-  simp [expandIndirect, resolveIndirect, expandSubstring, lookupVar, varName?,
-    fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb]
+  by_cases hb : (substringStart off v < 0 || (v.length : Int) < substringStart off v) = true
+  <;> simp [expandIndirect, resolveIndirect, expandSubstring, substringOf, lookupVar, varName?, fromUTF8?_toByteArray, h, hname, hv, hbo, ho, hio, hlb, hilb, hb]
 
 /-- Case conversion applies to the resolved value, with no pattern. -/
 theorem expandIndirect_changeCase_none {env : Env} {n target v : String}

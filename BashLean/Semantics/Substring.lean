@@ -74,14 +74,20 @@ most `n` characters, by character list. -/
 def substringChars (start n : Nat) (s : String) : String :=
   String.ofList (s.toList.drop start |>.take n)
 
+/-- The character start of `${NAME:off}` in `v`: `off` from the front,
+or `v.length + off` for a negative offset. -/
+def substringStart (off : Int) (v : String) : Int :=
+  if off < 0 then (v.length : Int) + off else off
+
 /-- The substring of `v` for already-parsed bounds, or `none` on Bash's
-error. The start is `off` from the front, or `v.length + off` for a
-negative offset; a negative start is empty before any end check. With
-no length the end is the value length; a negative length ends at
-`v.length + len`; an end before the start is an error. -/
+error. A start before the value, or a start strictly past the end of
+the value, is empty before any length check: Bash reports neither a
+bad length nor an end before the start in either case. With no length
+the end is the value length; a negative length ends at `v.length +
+len`; an end before the start is an error. -/
 def substringOf (off : Int) (len : Option Int) (v : String) : Option (List UInt8) :=
-  let start := if off < 0 then (v.length : Int) + off else off
-  if start < 0 then some []
+  let start := substringStart off v
+  if start < 0 || (v.length : Int) < start then some []
   else match len with
     | none => some (substringChars start.toNat v.length v).toUTF8.toList
     | some l =>
@@ -112,21 +118,42 @@ theorem substringChars_self (s : String) : substringChars 0 s.length s = s := by
 
 /-- Offset `0` with no length is the whole string. -/
 theorem substringOf_zero_none (s : String) : substringOf 0 none s = some s.toUTF8.toList := by
-  have h0 : ¬ ((0 : Int) < 0) := by omega
-  simp only [substringOf, if_neg h0]
-  have e1 : (Int.toNat (0 : Int)) = 0 := rfl
-  rw [e1, substringChars_self]
+  unfold substringOf substringStart
+  have hlen : ¬ ((s.length : Int) < 0) := by omega
+  simp [hlen, substringChars_self]
 
 /-- An offset at or past the end, with no length, is empty. -/
 theorem substringOf_past_end (s : String) {off : Int} (h : (s.length : Int) ≤ off) :
     substringOf off none s = some [] := by
   have ho : ¬ (off < 0) := by omega
-  simp only [substringOf, if_neg ho]
-  have hd : s.toList.drop off.toNat = [] := by
-    have hle : s.toList.length ≤ off.toNat := by
-      rw [String.length_toList]; omega
-    exact drop_nil_of_length_le s.toList hle
-  simp [substringChars, hd]
+  have hstart : substringStart off s = off := by simp [substringStart, ho]
+  by_cases hlt : (s.length : Int) < off
+  · have hcond : (substringStart off s < 0 || (s.length : Int) < substringStart off s) = true := by
+      simp [hstart, hlt]
+    simp [substringOf, hcond]
+  · have heq : off = (s.length : Int) := by omega
+    have hcond : (substringStart off s < 0 || (s.length : Int) < substringStart off s) = false := by
+      rw [hstart, heq]
+      simp [substringStart, ho]
+    have hd : s.toList.drop off.toNat = [] := by
+      have hle : s.toList.length ≤ off.toNat := by
+        rw [String.length_toList]; omega
+      exact drop_nil_of_length_le s.toList hle
+    simp only [substringOf, hcond, hstart]
+    simp [substringChars, hd]
+
+/-- A start strictly past the end is empty even with a length, before
+the length is read: `${X:6:-1}` and `${X:6:08}` on `hello` both give
+the empty word in Bash, while `${X:5:-1}` and `${X:5:08}` error. The
+start must be strictly past the end; a start at the end still checks
+the length, as `${X:5:-1}` shows. -/
+theorem substringOf_past_end_some (s : String) {off : Int} {l : Int}
+    (h : (s.length : Int) < off) : substringOf off (some l) s = some [] := by
+  have ho : ¬ (off < 0) := by omega
+  have hstart : substringStart off s = off := by simp [substringStart, ho]
+  have hcond : (substringStart off s < 0 || (s.length : Int) < substringStart off s) = true := by
+    simp [hstart, h]
+  simp [substringOf, hcond]
 
 /-- An empty bound is `0`, matching Bash's blank offset. -/
 theorem intBound?_empty : intBound? [] = some 0 := by

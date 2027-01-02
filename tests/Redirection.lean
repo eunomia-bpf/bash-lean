@@ -568,9 +568,25 @@ def bound (s : String) : List WordPart := [.literal s.toUTF8]
 #guard staticWord? [("X", "hello")] (substrWord (bound " -1 ") (some (bound " -2 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound " -1 "))) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound " -1 "))) == none
-#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -1 "))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound " -1 "))) == some []
 #guard staticWord? [("X", "hello")] (substrWord (bound "2") (some (bound " -4 "))) == none
 #guard staticWord? [("X", "hello")] (substrWord (bound "1") (some (bound " -9223372036854775808 "))) == none
+-- A start strictly past the end is empty before the length is read:
+-- neither a bad length nor an end before the start is reported.
+-- A start at the end still checks the length.
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "-1"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "6") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "5") (some (bound "0"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "1+1"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "xyz"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -10 ") (some (bound "08"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound "-1"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -6 ") (some (bound "xyz"))) == some []
+#guard staticWord? [("X", "hello")] (substrWord (bound " -1 ") (some (bound "08"))) == none
+#guard staticWord? [("X", "hello")] (substrWord (bound "100") (some (bound "2"))) == some []
 -- Integer constants: hex, base#digits and leading-zero octal, as in
 -- arithmetic expansion.
 #guard staticWord? [("X", "hello")] (substrWord (bound "0x1") none)
