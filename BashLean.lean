@@ -16,6 +16,8 @@ import BashLean.Semantics.TransformQuoting
 import BashLean.Semantics.TransformQuotingProofs
 import BashLean.Semantics.Tilde
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.NameFields
+import BashLean.Semantics.NameFieldsProofs
 import BashLean.Semantics.SubstringProofs
 import BashLean.Semantics.EmptyPatternProofs
 import BashLean.Semantics.Brace

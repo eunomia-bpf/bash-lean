@@ -2,6 +2,7 @@ import BashLean.Semantics.Arithmetic
 import BashLean.Semantics.Conditional
 import BashLean.Semantics.EmptyPattern
 import BashLean.Semantics.StaticWord
+import BashLean.Semantics.NameFields
 
 /-! # Assignments and words of a simple command -/
 
@@ -70,20 +71,31 @@ def operandMayQuote (w : Word) : Bool :=
     | .parameter (.braced _ _ (.defaulting _ _ operand)) => !emptyCasePartsOk operand
     | _ => false
 
+/-- Expand one word to its argument fields, preserving the field
+boundaries of a quoted `${!prefix@}`: each matching name is its
+own field, so zero matches yield no fields and two matches yield
+two. A word with no such part expands to a single field through
+the ordinary single-word path, including the unquoted-empty rule
+and the operand-quote guard. -/
+def expandWordArgs (env : Env) (w : Word) : Option (List String) :=
+  if wordMultiField w then
+    staticFields? env w
+  else
+    match staticString? env w with
+    | none => none
+    | some s =>
+        if s.isEmpty && !wordHasQuotedPart w then
+          if operandMayQuote w then none else some []
+        else some [s]
+
 /-- Expand argument words, in order. An unquoted empty expansion yields no
 field; a quoted word always yields one field, possibly empty. If an empty
 expansion can be quoted in an operand, the number of fields is not known. -/
 def expandArgs (env : Env) : List Word → Option (List String)
   | [] => some []
   | w :: ws =>
-    match staticString? env w with
-    | none => none
-    | some s =>
-      match expandArgs env ws with
-      | none => none
-      | some rest =>
-          if s.isEmpty && !wordHasQuotedPart w then
-            if operandMayQuote w then none else some rest
-          else some (s :: rest)
+    match expandWordArgs env w, expandArgs env ws with
+    | some fields, some rest => some (fields ++ rest)
+    | _, _ => none
 
 end BashLean.Semantics
