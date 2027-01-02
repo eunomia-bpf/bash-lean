@@ -1,4 +1,5 @@
 import BashLean.Semantics.Conditional
+import BashLean.Semantics.ByteList
 import BashLean.Semantics.StaticWordProofs
 import BashLean.Semantics.ArithParseFacts
 import BashLean.Semantics.ControlFlowProofs
@@ -14,10 +15,24 @@ open BashLean.Syntax BashLean.Parser BashLean.OS BashLean.PosixFS
 theorem compileCondPattern_nil (env : Env) :
     compileCondPattern env ([] : List WordPart) = some [] := by
   rw [compileCondPattern]
+theorem toByteArray_toList (l : List UInt8) :
+    (List.toByteArray l).toList = l := by
+  rw [byteArray_toList_eq_data_toList]
+  have hdata : ∀ (l : List UInt8), l.toByteArray.data = { toList := l } := by
+    intro l
+    fun_induction List.toByteArray.loop l ByteArray.empty with
+    | case1 => simp [List.toByteArray.loop]
+    | case2 => simp_all
+  rw [hdata]
 
 theorem compileCondPattern_star (env : Env) :
     compileCondPattern env [.star] = some [.all] := by
   rw [compileCondPattern, compileCondPattern]
+theorem compilePatParts_star (env : Env) :
+    compilePatParts env [.star] = some [.toks [.all]] := by
+  show compilePatPartsFuel env true 128 [.star] = _
+  rw [compilePatPartsFuel.eq_def]
+  simp [compilePatSeg, compilePatSegFuel, compilePatPartsFuel]
 
 /-- A literal prefix followed by `*` compiles to its literal
 tokens then `all`. -/
@@ -25,6 +40,10 @@ theorem compileCondPattern_lit_star (env : Env) (b : ByteArray) :
     compileCondPattern env [.literal b, .star] =
       some (b.toList.map GlobTok.lit ++ [.all]) := by
   rw [compileCondPattern, compileCondPattern_star]
+/-- The inner parts of a POSIX class as the parser emits them,
+built from byte lists directly. -/
+private def posixParts (name : List UInt8) : List WordPart :=
+  [.literal (List.toByteArray ([91, 58] ++ name ++ [58]))]
 
 /-- A double-quoted `*` stays a literal byte: quoting disables
 glob meaning. -/
@@ -38,6 +57,10 @@ theorem compileCondPattern_doubleQuoted_star (env : Env) :
   simp only [expandParts, expandPart]
   rw [h, compileCondPattern_nil]
   rfl
+/-- The part list of a closed POSIX class plus its closing
+literal, as the parser emits them. -/
+private def posixClassPart (name : List UInt8) : List WordPart :=
+  [.bracket (posixParts name), .literal (List.toByteArray [93])]
 
 /-- An unquoted parameter re-reads its bytes as glob syntax, so a
 value of `h*` compiles to a literal `h` then `all`. -/
@@ -64,6 +87,35 @@ theorem compileCondPattern_param_star {env : Env} {n : String}
 theorem compilePatParts_star (env : Env) :
     compilePatParts env [.star] = some [.toks [.all]] := by
   simp [compilePatParts, compilePatPartsFuel, compilePatSeg]
+
+/-- The two-token separated pattern matches `a7` but not `a`
+or `7`: the first token must consume one character and the
+second must consume another. -/
+theorem patMatches_separatePosix :
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+        .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] [97, 55] = true ∧
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+        .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] [97] = false ∧
+    patMatches [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+        .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] [55] = false := by
+  have hAlpha97 : bracketMatch false [.posix [97, 108, 112, 104, 97, 58]] 97 = true := by
+    simp [bracketMatch, bracketContains, bracketItemMatches, posixClassContains]
+  have hAlpha55 : bracketMatch false [.posix [97, 108, 112, 104, 97, 58]] 55 = false := by
+    simp [bracketMatch, bracketContains, bracketItemMatches, posixClassContains]
+  have hDigit55 : bracketMatch false [.posix [100, 105, 103, 105, 116, 58]] 55 = true := by
+    simp [bracketMatch, bracketContains, bracketItemMatches, posixClassContains]
+  have hDigit97 : bracketMatch false [.posix [100, 105, 103, 105, 116, 58]] 97 = false := by
+    simp [bracketMatch, bracketContains, bracketItemMatches, posixClassContains]
+  unfold patMatches
+  rw [show patPartsSize [.toks [.bracket false [.posix [97, 108, 112, 104, 97, 58]],
+      .bracket false [.posix [100, 105, 103, 105, 116, 58]]]] = 3 from rfl]
+  refine ⟨?_, ?_, ?_⟩
+  · rw [matchPartsFuel.eq_def]
+    simp [splitToks, tokMatches, hAlpha97, hDigit55, matchPartsFuel]
+  · rw [matchPartsFuel.eq_def]
+    simp [splitToks, tokMatches, hAlpha97, hDigit97, matchPartsFuel]
+  · rw [matchPartsFuel.eq_def]
+    simp [splitToks, tokMatches, hAlpha55, matchPartsFuel]
 
 theorem splitToks_all_mem_nil (bs : List UInt8) :
     ([] : List UInt8) ∈ splitToks [.all] bs := by

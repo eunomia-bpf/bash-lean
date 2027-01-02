@@ -170,50 +170,142 @@ inductive PatPart where
   | toks (toks : List GlobTok)
   | ext (op : GlobOp) (arms : OneOrMore (List PatPart))
 
+/-- Whether the literal `b` closes the bracket class it
+follows: its last byte is `]`. -/
+def bracketClosedBy (b : ByteArray) : Bool := b.toList.getLast? == some 93
+
+/-- Compile one bracket class starting at `parts`, consuming
+any continuation of the class the parser split off into
+following parts: a literal that closes the class, a nested
+`.bracket` still inside the class, or a run of nested
+brackets sharing one closing `]`. Returns the class's single
+token and the exact remaining parts, so a class the parser
+already closed (`[[:alpha:]][[:digit:]]`, `[a-c][b]`) stops
+before the next class instead of folding it into one token
+that matches a single character, while a union inside one
+bracket (`[[:alpha:][:digit:]]`) still gathers into one
+token. A continuation with no closing `]` is unterminated
+and rejects. The cases mirror `compilePattern` in
+`StaticWord`, which carries the same boundary for the
+single-character case-conversion patterns. -/
+def compileBracketTok (parts : List WordPart) (ps : List WordPart) :
+    Option (GlobTok × List WordPart) :=
+  match ps with
+  | .literal b :: .bracket inner :: .literal close :: rest =>
+    if bracketStillOpen parts && !bracketClosedBy b then
+      if bracketClosedBy close then
+        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner]
+          ++ bracketTailParts close)).map fun tok => (tok, rest)
+      else
+        (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map fun tok =>
+          (tok, .literal close :: rest)
+    else if bracketClosedBy b then
+      -- The literal closes this class (`[[:alpha:]][[:digit:]]`);
+      -- the next `.bracket` is a separate class.
+      (bracketTok (parts ++ bracketTailParts b)).map fun tok =>
+        (tok, .bracket inner :: .literal close :: rest)
+    else
+      (bracketTok parts).map fun tok =>
+        (tok, .literal b :: .bracket inner :: .literal close :: rest)
+  | .literal b :: .bracket inner :: rest =>
+    if bracketStillOpen parts && !bracketClosedBy b then
+      (bracketTok (parts ++ bracketMidParts b ++ [.bracket inner])).map fun tok => (tok, rest)
+    else if bracketClosedBy b then
+      -- The literal closes this class; the next `.bracket` is a
+      -- separate class.
+      (bracketTok (parts ++ bracketTailParts b)).map fun tok =>
+        (tok, .bracket inner :: rest)
+    else
+      (bracketTok parts).map fun tok => (tok, .literal b :: .bracket inner :: rest)
+  | .literal b :: rest =>
+    if parts.any (fun p => match p with
+        | .literal c => c.toList.getLast? == some 91 | _ => false) then
+      none
+    else if bracketClosedBy b then
+      (bracketTok (parts ++ bracketTailParts b)).map fun tok => (tok, rest)
+    else
+      (bracketTok parts).map fun tok => (tok, .literal b :: rest)
+  | .bracket inner :: .literal close :: rest =>
+    if bracketStillOpen parts then
+      if bracketClosedBy close then
+        (bracketTok (parts ++ [.bracket inner] ++ bracketTailParts close)).map fun tok =>
+          (tok, rest)
+      else
+        (bracketTok (parts ++ [.bracket inner])).map fun tok => (tok, .literal close :: rest)
+    else
+      (bracketTok parts).map fun tok => (tok, .bracket inner :: .literal close :: rest)
+  | .bracket inner :: .bracket inner2 :: rest =>
+    if bracketStillOpen parts then
+      match bracketRun (.bracket inner :: .bracket inner2 :: rest) with
+      | (run, .literal close :: rest') =>
+        if bracketClosedBy close then
+          (bracketTok (parts ++ run ++ bracketTailParts close)).map fun tok => (tok, rest')
+        else none
+      | _ => none
+    else
+      (bracketTok parts).map fun tok => (tok, .bracket inner :: .bracket inner2 :: rest)
+  | .bracket inner :: rest =>
+    if bracketStillOpen parts then
+      (bracketTok (parts ++ [.bracket inner])).map fun tok => (tok, rest)
+    else
+      (bracketTok parts).map fun tok => (tok, .bracket inner :: rest)
+  | ps =>
+    if parts.any (fun p => match p with
+        | .literal b => b.toList.head? == some 91 &&
+            (b.toList.getLast? == some 58 || b.toList.getLast? == some 46)
+        | _ => false) then
+      none
+    else
+      (bracketTok parts).map fun tok => (tok, ps)
+
 /-- Compile one `*`/`?`/bracket segment into glob tokens,
-stopping before the first extglob or unclosed-extglob part.
-The segment is one of the `compileCondPattern` arms: quoted
-parts stay literal, unquoted parameters and arithmetic
-expansions are expanded first and re-read as glob syntax. -/
-def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List GlobTok × List WordPart)
-  | [] => some ([], [])
-  | .extglob op arms :: rest => some ([], .extglob op arms :: rest)
-  | .unclosedExtglob op arms :: rest => some ([], .unclosedExtglob op arms :: rest)
-  | .literal b :: ps =>
-    match compilePatSeg env expand ps with
+stopping before the first extglob or unclosed-extglob part,
+with fuel. The segment is one of the `compilePatParts`
+arms: quoted parts stay literal, unquoted parameters and
+arithmetic expansions are expanded first and re-read as glob
+syntax. A bracket compiles through `compileBracketTok`, so
+consecutive classes stay separate tokens. -/
+def compilePatSegFuel (env : Env) (expand : Bool) : Nat → List WordPart →
+    Option (List GlobTok × List WordPart)
+  | 0, _ => none
+  | fuel + 1, [] => some ([], [])
+  | fuel + 1, .extglob op arms :: rest => some ([], .extglob op arms :: rest)
+  | fuel + 1, .unclosedExtglob op arms :: rest => some ([], .unclosedExtglob op arms :: rest)
+  | fuel + 1, .literal b :: ps =>
+    match compilePatSegFuel env expand fuel ps with
     | none => none
     | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
-  | .escaped b :: ps =>
-    match compilePatSeg env expand ps with
+  | fuel + 1, .escaped b :: ps =>
+    match compilePatSegFuel env expand fuel ps with
     | none => none
     | some (toks, rest) => some (.lit b :: toks, rest)
-  | .continuation :: ps => compilePatSeg env expand ps
-  | .singleQuoted b :: ps =>
-    match compilePatSeg env expand ps with
+  | fuel + 1, .continuation :: ps => compilePatSegFuel env expand fuel ps
+  | fuel + 1, .singleQuoted b :: ps =>
+    match compilePatSegFuel env expand fuel ps with
     | none => none
     | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
-  | .ansiCQuoted spelling :: ps =>
+  | fuel + 1, .ansiCQuoted spelling :: ps =>
     match decodeAnsiC .utf8 spelling with
     | .error _ => none
     | .ok b =>
-      match compilePatSeg env expand ps with
+      match compilePatSegFuel env expand fuel ps with
       | none => none
       | some (toks, rest) => some (b.toList.map GlobTok.lit ++ toks, rest)
-  | .doubleQuoted parts :: ps =>
+  | fuel + 1, .doubleQuoted parts :: ps =>
     match expandParts env parts with
     | none => none
     | some bs =>
-      match compilePatSeg env expand ps with
+      match compilePatSegFuel env expand fuel ps with
       | none => none
       | some (toks, rest) => some (bs.map GlobTok.lit ++ toks, rest)
-  | .localized parts :: ps =>
+  | fuel + 1, .localized parts :: ps =>
     match expandParts env parts with
     | none => none
     | some bs =>
-      match compilePatSeg env expand ps with
+      match compilePatSegFuel env expand fuel ps with
       | none => none
       | some (toks, rest) => some (bs.map GlobTok.lit ++ toks, rest)
-  | .parameter (.bare p) :: ps =>
+  | fuel + 1, .parameter (.bare p) :: ps =>
     if !expand then none else
     match expandParam env p with
     | none => none
@@ -221,10 +313,10 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
       match compileBytes bs with
       | none => none
       | some toks' =>
-        match compilePatSeg env expand ps with
+        match compilePatSegFuel env expand fuel ps with
         | none => none
         | some (toks, rest) => some (toks' ++ toks, rest)
-  | .parameter (.braced false p op) :: ps =>
+  | fuel + 1, .parameter (.braced false p op) :: ps =>
     if !expand then none else
     match expandBraced env false p op with
     | none => none
@@ -232,10 +324,10 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
       match compileBytes bs with
       | none => none
       | some toks' =>
-        match compilePatSeg env expand ps with
+        match compilePatSegFuel env expand fuel ps with
         | none => none
         | some (toks, rest) => some (toks' ++ toks, rest)
-  | .arithmetic _ parts :: ps =>
+  | fuel + 1, .arithmetic _ parts :: ps =>
     if !expand then none else
     match expandArith env parts with
     | none => none
@@ -243,26 +335,31 @@ def compilePatSeg (env : Env) (expand : Bool) : List WordPart → Option (List G
       match compileBytes bs with
       | none => none
       | some toks' =>
-        match compilePatSeg env expand ps with
+        match compilePatSegFuel env expand fuel ps with
         | none => none
         | some (toks, rest) => some (toks' ++ toks, rest)
-  | .star :: ps =>
-    match compilePatSeg env expand ps with
+  | fuel + 1, .star :: ps =>
+    match compilePatSegFuel env expand fuel ps with
     | none => none
     | some (toks, rest) => some (.all :: toks, rest)
-  | .question :: ps =>
-    match compilePatSeg env expand ps with
+  | fuel + 1, .question :: ps =>
+    match compilePatSegFuel env expand fuel ps with
     | none => none
     | some (toks, rest) => some (.any :: toks, rest)
-  | .bracket parts :: ps =>
-    match bracketTok parts with
+  | fuel + 1, .bracket parts :: ps =>
+    match compileBracketTok parts ps with
     | none => none
-    | some tok =>
-      match compilePatSeg env expand ps with
+    | some (tok, rest) =>
+      match compilePatSegFuel env expand fuel rest with
       | none => none
-      | some (toks, rest) => some (tok :: toks, rest)
-  | _ :: _ => none
-termination_by ps => sizeOf ps
+      | some (toks, tail) => some (tok :: toks, tail)
+  | fuel + 1, _ :: _ => none
+
+/-- Compile one `*`/`?`/bracket segment into glob tokens,
+stopping before the first extglob or unclosed-extglob part. -/
+def compilePatSeg (env : Env) (expand : Bool) (ps : List WordPart) :
+    Option (List GlobTok × List WordPart) :=
+  compilePatSegFuel env expand (ps.length + 1) ps
 
 
 mutual
