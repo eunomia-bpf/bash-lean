@@ -84,8 +84,10 @@ def twoOps : List String :=
   ["**", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
    "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="]
 
+/-- `[` is not here: it starts a subscript only directly after a name
+(`scanName`). Bash rejects it in each other place, such as `x [0]`. -/
 def oneOps : List String :=
-  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ",", "[", "]"]
+  ["+", "-", "*", "/", "%", "<", ">", "=", "&", "^", "|", "!", "~", "?", ":", "(", ")", ",", "]"]
 
 /-- Skip spaces; `true` when the first non-space character is a digit. -/
 def startsWithDigit : List Char → Bool

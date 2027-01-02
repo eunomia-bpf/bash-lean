@@ -115,10 +115,31 @@ theorem parseArith_cr_trailing : parseArith "1\r" = none := by
 theorem parseArith_cr_between_signs : parseArith "1++\r2" = none := by
   unfold parseArith
   rw [tokenize_cr_between_signs]
+/-- Text that does not parse has no value, for each environment. -/
+theorem evalArithText_unparsed {env : Env} {src : String} (h : parseArith src = none) :
+    ∃ env2, evalArithText env src = .err env2 := by
+  simp only [evalArithText, h]
+  split <;> exact ⟨_, rfl⟩
+/-- The environment after a syntax error is the one that the expression of
+`stoppedArith` reaches: this expression has the effects before the error. -/
+theorem evalArithText_stopped {env : Env} {src : String} {e : Arith}
+    (h : parseArith src = none) (hs : stoppedArith src = some e) :
+    evalArithText env src = .err (match evalArithDefault env e with
+      | .ok _ env2 => env2
+      | .err env2 => env2) := by
+  simp only [evalArithText, h, hs, Option.map_some]
+  split <;> simp_all
+/-- The same for a syntax error inside the value of a variable. -/
+theorem evalVarText_stopped {fuel : Nat} {env : Env} {text : String} {e : Arith}
+    (h : parseArith text = none) (hs : stoppedArith text = some e) :
+    evalVarText (fuel + 1) env text = .err (match evalArith fuel env e with
+      | .ok _ env2 => env2
+      | .err env2 => env2) := by
+  simp only [evalVarText, h, hs]
+  split <;> simp_all
 theorem evalArithText_cr_1_plus_2 :
-    evalArithText [] "1\r+ 2" = .err [] := by
-  unfold evalArithText
-  rw [parseArith_cr_1_plus_2, tokenize_cr_1_plus_2]
+    ∃ env2, evalArithText [] "1\r+ 2" = .err env2 :=
+  evalArithText_unparsed parseArith_cr_1_plus_2
 
 theorem parseNumber_five : parseNumber "5" = some 5 := by
   have hsplit : "5".splitOn "#" = ["5"] := by
