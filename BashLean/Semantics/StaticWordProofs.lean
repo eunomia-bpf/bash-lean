@@ -657,6 +657,21 @@ theorem expandTransform_assignment {env : Env} {n v : String}
       some (n.toUTF8.toList ++ [61] ++ quoteBytes v.toUTF8.toList) := by
   simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
 
+/-- `@K` and `@k` quote a scalar exactly as `@Q` does: the pair and
+split forms only differ once the quoted result is word-split or
+indexed, neither of which a pure single-string expansion performs. -/
+theorem expandTransform_quotedPairs {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .quotedPairs =
+      some (quoteBytes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
+theorem expandTransform_splitPairs {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .splitPairs =
+      some (quoteBytes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
 /-- `@E` decodes ANSI-C escapes in the value's bytes. -/
 theorem expandTransform_escaped {env : Env} {n v : String}
     (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
