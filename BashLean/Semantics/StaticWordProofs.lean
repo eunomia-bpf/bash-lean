@@ -627,5 +627,83 @@ theorem expandIndirect_unset_referrer {env : Env} {n : String}
     {op : ParamOp (List WordPart)} (h : Env.lookup env n = none) :
     expandIndirect env (.variable n.toUTF8 none) op = none := by
   cases op <;> simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h]
+/-- The transform operator applies to the resolved variable through the
+direct expander, with no second copy of the transform logic. -/
+theorem expandIndirect_transform_delegates {env : Env} {n target : String}
+    {t : Transform} (h : Env.lookup env n = some target)
+    (hname : isVarName target = true) :
+    expandIndirect env (.variable n.toUTF8 none) (.transform t) =
+      expandTransform env (.variable target.toUTF8 none) t := by
+  simp [expandIndirect, resolveIndirect, h, hname, fromUTF8?_toByteArray]
+
+/-- An unset referrer rejects an indirect transform. -/
+theorem expandIndirect_transform_unset_referrer {env : Env} {n : String}
+    {t : Transform} (h : Env.lookup env n = none) :
+    expandIndirect env (.variable n.toUTF8 none) (.transform t) = none := by
+  simp [expandIndirect, resolveIndirect, fromUTF8?_toByteArray, h]
+
+/-- An unset variable expands to empty under `@E` and `@A`, as under
+every other transform. -/
+theorem expandTransform_unset {env : Env} {n : String} {t : Transform}
+    (h : Env.lookup env n = none) :
+    expandTransform env (.variable n.toUTF8 none) t = some [] := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, h]
+
+/-- `@A` is the variable name, an equals sign, and the `@Q` quoting of
+the value's bytes. -/
+theorem expandTransform_assignment {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .assignment =
+      some (n.toUTF8.toList ++ [61] ++ quoteBytes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
+/-- `@E` decodes ANSI-C escapes in the value's bytes. -/
+theorem expandTransform_escaped {env : Env} {n v : String}
+    (hv : Env.lookup env n = some v) (hascii : asciiBytes v.toByteArray.toList = true) :
+    expandTransform env (.variable n.toUTF8 none) .escaped =
+      some (decodeEscapes v.toUTF8.toList) := by
+  simp [expandTransform, varName?, fromUTF8?_toByteArray, hv, hascii]
+
+/-- Named escapes decode byte-wise, including the control escapes. -/
+theorem decodeEscapes_named :
+    decodeEscapes [97, 92, 116, 98, 92, 110, 99, 92, 101, 92, 118, 92, 102,
+      92, 114, 92, 97, 92, 98, 92, 92] =
+      [97, 9, 98, 10, 99, 27, 11, 12, 13, 7, 8, 92] := by
+  simp [decodeEscapes, escapeByteE]
+
+/-- Hexadecimal and octal escapes decode to their bytes, most
+significant digit first, capped at two and three digits. -/
+theorem decodeEscapes_numeric :
+    decodeEscapes [92, 120, 52, 49, 92, 120, 52, 92, 49, 48, 49, 92, 49, 48, 49, 49] =
+      [65, 4, 65, 65, 49] := by
+  have h1 : digitValueOf.go 16 2 [52, 49, 92, 120, 52, 92, 49, 48, 49, 92, 49, 48, 49, 49] 0 = 65 := by decide
+  have h2 : digitValueOf.go 16 2 [52, 92, 49, 48, 49, 92, 49, 48, 49, 49] 0 = 4 := by decide
+  have h3 : digitValueOf.go 8 3 [49, 48, 49, 92, 49, 48, 49, 49] 0 = 65 := by decide
+  have h4 : digitValueOf.go 8 3 [49, 48, 49, 49] 0 = 65 := by decide
+  simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1, h2, h3, h4]
+
+/-- Unicode escapes encode as UTF-8; surrogates take the three-byte
+form. -/
+theorem decodeEscapes_unicode :
+    decodeEscapes [92, 117, 48, 48, 52, 49, 92, 117, 48, 48, 101, 57,
+      92, 85, 48, 48, 48, 49, 70, 54, 48, 48, 92, 117, 68, 56, 48, 48] =
+      [65, 195, 169, 240, 159, 152, 128, 237, 160, 128] := by
+  have h1 : digitValueOf.go 16 4 [48, 48, 52, 49, 92, 117, 48, 48, 101, 57, 92, 85, 48, 48, 48, 49, 70, 54, 48, 48, 92, 117, 68, 56, 48, 48] 0 = 65 := by decide
+  have h2 : digitValueOf.go 16 4 [48, 48, 101, 57, 92, 85, 48, 48, 48, 49, 70, 54, 48, 48, 92, 117, 68, 56, 48, 48] 0 = 233 := by decide
+  have h3 : digitValueOf.go 16 8 [48, 48, 48, 49, 70, 54, 48, 48, 92, 117, 68, 56, 48, 48] 0 = 128512 := by decide
+  have h4 : digitValueOf.go 16 4 [68, 56, 48, 48] 0 = 55296 := by decide
+  simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, utf8OfCode, h1, h2, h3, h4]
+
+/-- Unknown escapes and digit-less numeric escapes stay literal, and a
+NUL byte truncates the value. -/
+theorem decodeEscapes_literal_and_nul :
+    decodeEscapes [92, 113, 92, 120, 90, 90, 92, 117, 92, 120, 52, 49] =
+      [92, 113, 92, 120, 90, 90, 92, 117, 65] ∧
+    decodeEscapes [97, 92, 48, 98] = [97] := by
+  constructor
+  · have h1 : digitValueOf.go 16 2 [52, 49] 0 = 65 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
+  · have h1 : digitValueOf.go 8 3 [48, 98] 0 = 0 := by decide
+    simp [decodeEscapes, escapeByteE, digitCount, digitValueOf, hexValue, h1]
 
 end BashLean.Semantics
