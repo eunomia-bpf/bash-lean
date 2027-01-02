@@ -4,7 +4,7 @@ import BashLean.Parser.Parser
 # Transform quoting
 
 The bytewise quoting and ANSI-C escape decoding behind the
-`${NAME@Q}`, `${NAME@A}` and `${NAME@E}` transforms in
+`${NAME@Q}` and `${NAME@E}` transforms in
 `BashLean.Semantics.StaticWord`: re-quoting an ASCII value as GNU
 Bash 5.2 prints it, and decoding the escapes of a value as
 `decodeAnsiC` does. These helpers depend on nothing but `UInt8`

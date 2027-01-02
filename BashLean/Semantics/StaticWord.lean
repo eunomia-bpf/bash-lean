@@ -536,12 +536,17 @@ as empty. `@U`, `@L` and `@u` reuse `applyCase` (every character, or
 only the first, no pattern); `@Q` re-quotes the value's bytes; `@A`
 prefixes `name=` to that quoting; `@E` decodes ANSI-C escapes in the
 value (see `decodeEscapes`); `@a` reports the attribute flags of a
-plain named variable, and a plain named variable carries none, so it
-expands to empty. The other transforms depend on the shell's prompt,
+plain named variable. The other transforms depend on the shell's prompt,
 quoting and word-splitting state, so they return `none`, as do
 non-ASCII values. An unset variable expands to empty for every
 transform, matching Bash, where only a set-but-empty value quotes as
-`''` under `@Q`. -/
+`''` under `@Q`.
+
+`@a` and `@A` depend on whether the variable is exported, and `Env`
+records no export attribute, so both reject for a set variable:
+`@a` answers `x` and `@A` prefixes `declare -x ` for an exported one.
+An unset variable carries no attribute and quotes as empty under
+every transform, so it still expands to empty. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
   match varName? p with
@@ -557,9 +562,9 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .lower => some (applyCase false true none bs)
         | .upperFirst => some (applyCase true false none bs)
         | .quoted => some (quoteBytes bs)
-        | .assignment => some (n.toUTF8.toList ++ [61] ++ quoteBytes bs)
+        | .assignment => none
         | .escaped => some (decodeEscapes bs)
-        | .attributes => some []
+        | .attributes => none
         | _ => none
 
 /-- Expand a statically determined braced parameter: the plain value form
