@@ -9,39 +9,20 @@ import BashLean.Semantics.ArithExpand
 /-!
 # Static word expansion
 
-The statically determined fragment of word expansion: literals, backslash
-escapes, single quotes, ANSI-C quoting, continuations, bare `$NAME` /
-`${NAME}` / `${#NAME}` lookups, the non-assigning, non-aborting default
-operators `${NAME-word}`, `${NAME:-word}`, `${NAME+word}` and
-`${NAME:+word}` with recursively expanded operands, and the literal
-pattern removal and replacement operators `${NAME#pat}`, `${NAME##pat}`,
-`${NAME%pat}`, `${NAME%%pat}`, `${NAME/pat/repl}`, `${NAME//pat/repl}`,
-`${NAME/#pat/repl}` and `${NAME/%pat/repl}` whose pattern and replacement
-expand statically to byte strings without glob metacharacters, quoting
-characters, backslashes or substitution syntax, and the case-conversion
-operators `${NAME^pat}`, `${NAME^^pat}`, `${NAME,pat}`, `${NAME,,pat}`,
-`${NAME~pat}` and `${NAME~~pat}` (see `BashLean.Semantics.CaseConversion`
-for the bytewise maps and single-character glob matcher), and the
-substring operators `${NAME:offset[:length]}` (see
-`BashLean.Semantics.Substring` for the bound parsing and character
-slicing), and indirect expansions `${!NAME}` whose value names the
-variable to expand (see `resolveIndirect`), the prefix name lists
-`${!prefix*}` and `${!prefix@}` (see `expandNames`), the scalar indices
-`${!name[@]}` and `${!name[*]}` (see `expandIndices`), and the transforms
-`${NAME@U}`, `${NAME@L}`, `${NAME@u}`, `${NAME@Q}`, `${NAME@E}`,
-`${NAME@K}`, `${NAME@k}` and `${NAME@P}` (state-free fragment) on
-plain named variables (ASCII values only; see `expandTransform`), and
-pure arithmetic expansions `$(( ... ))` and `$[...]` (see
-`expandArith`). Every other construct — command or process
-substitution, mutating arithmetic, globs, tilde, brace expansion, the
-assigning defaults `${NAME=word}` / `${NAME:=word}` and the aborting
-`${NAME?word}` / `${NAME:?word}` (both change state or exit, so no pure
-expansion exists), the other transforms (`@A`, `@a`), positional and
-special parameters,
-subscripts — is rejected with `none`
-rather than approximated. This is the boundary at which the redirection
-and pipeline layer below takes over: a redirect operand is only acted on
-when its expansion is statically determined.
+The statically determined fragment of word expansion: literals, escapes,
+quotes, `$NAME` / `${NAME}` / `${#NAME}` lookups, the non-assigning,
+non-aborting defaults `${NAME-word}`, `${NAME:-word}`, `${NAME+word}`,
+`${NAME:+word}`, the glob removal/replacement operators (see
+`BashLean.Semantics.GlobPattern`), case conversion (see
+`BashLean.Semantics.CaseConversion`), substrings (see
+`BashLean.Semantics.Substring`), indirect expansions (see
+`resolveIndirect`), prefix name lists and scalar indices, the
+state-free transforms `@U`, `@L`, `@u`, `@Q`, `@E`, `@K`, `@k`, `@P`
+(ASCII only; see `expandTransform`), and pure arithmetic expansions
+(see `expandArith`). Everything else — command or process substitution,
+mutating arithmetic, tilde, brace expansion, assigning or aborting
+defaults, the other transforms, positional and special parameters,
+subscripts — is rejected with `none` rather than approximated.
 -/
 
 namespace BashLean.Semantics
@@ -90,11 +71,11 @@ def joinsExpansion : List WordPart → Bool
   | [] => false
 
 mutual
-/-- Is a part inside double quotes or a heredoc body expanded by the same rules
-as outside? In `"${NAME-word}"`, Bash keeps single quotes in the operand, and
-keeps a backslash unless it precedes `$`, `` ` ``, `"`, `\\` or `}`. The parts
-do not record which quotes to keep, so such operands are rejected, even when the
-operand is not selected. Tildes are not expanded there. -/
+/-- Whether a part is expanded by the same rules inside double quotes
+or a heredoc body. Single quotes, ANSI-C quotes, localized parts and
+tildes are not; a backslash only before `$`, `` ` ``, `"`, `\\` or `}`;
+a defaulting operand recurses, and a `$` joined to following text
+rejects. -/
 def quotedPartOk : WordPart → Bool
   | .escaped b => "$`\"\\}".toUTF8.toList.contains b
   | .singleQuoted _ | .ansiCQuoted _ | .localized _ | .tilde _ => false
@@ -113,51 +94,11 @@ def whenQuotedOk (parts : List WordPart) (bytes : Option (List UInt8)) :
     Option (List UInt8) :=
   if quotedPartsOk parts then bytes else none
 
-/-- Match a literal pattern at the head of the value. -/
-def hasPrefix (pat value : List UInt8) : Bool :=
-  match pat, value with
-  | [], _ => true
-  | _ :: _, [] => false
-  | b :: ps, c :: cs => b == c && hasPrefix ps cs
 
-/-- Remove a literal pattern as a prefix of `value`, once. -/
-def removePrefix (pat value : List UInt8) : List UInt8 :=
-  if hasPrefix pat value then value.drop pat.length else value
 
-/-- Remove a literal pattern as a suffix of `value`, once. -/
-def removeSuffix (pat value : List UInt8) : List UInt8 :=
-  if hasPrefix pat.reverse value.reverse then value.take (value.length - pat.length) else value
 
-/-- Replace the first occurrence of a literal pattern in `value`. -/
-def replaceFirst (pat repl : List UInt8) : List UInt8 → List UInt8
-  | [] => []
-  | b :: bs => if hasPrefix pat (b :: bs) then repl ++ bs.drop (pat.length - 1)
-               else b :: replaceFirst pat repl bs
 
-/-- Replace every non-overlapping occurrence of a literal pattern. -/
-def replaceAll : List UInt8 → List UInt8 → List UInt8 → List UInt8
-  | [], _, value => value
-  | _ :: _, _, [] => []
-  | pat@(_ :: _), repl, b :: bs =>
-    if hasPrefix pat (b :: bs) then repl ++ replaceAll pat repl (bs.drop (pat.length - 1))
-    else b :: replaceAll pat repl bs
-termination_by _ _ value => value.length
-decreasing_by
-  · rw [List.length_drop]
-    simp only [List.length_cons]
-    omega
-  · simp only [List.length_cons]
-    omega
 
-/-- Replace a literal pattern according to the mode. -/
-def replaceMode : ReplaceMode → List UInt8 → List UInt8 → List UInt8 → List UInt8
-  | .first, pat, repl, value => replaceFirst pat repl value
-  | .all, pat, repl, value => replaceAll pat repl value
-  | .anchored .start, pat, repl, value =>
-    if hasPrefix pat value then repl ++ value.drop pat.length else value
-  | .anchored .finish, pat, repl, value =>
-    if pat.length ≤ value.length && hasPrefix pat (value.drop (value.length - pat.length))
-    then value.take (value.length - pat.length) ++ repl else value
 
 /-- Is `s` a plain variable name? -/
 def isVarName (s : String) : Bool :=
@@ -211,11 +152,9 @@ def expandNames (env : Env) (stem : ByteArray) (mode : AllElements) :
 
 
 mutual
-/-- Expand `${!name[@]}` and `${!name[*]}`: the indices of a variable.
-Under the scalar reading of `Env` a set variable has the single index
-`0`, including a set-but-empty value, and an unset variable has no
-indices. A name that is not a plain variable name or not valid UTF-8
-is a bad substitution and rejects with `none`, as in Bash. -/
+/-- Expand `${!name[@]}` and `${!name[*]}`: a set variable has the
+single index `0` (including set-but-empty); an unset variable has
+none. A non-plain or non-UTF-8 name rejects with `none`. -/
 def expandIndices (env : Env) (name : ByteArray) (_mode : AllElements) : Option (List UInt8) :=
   match String.fromUTF8? name with
   | some n =>
@@ -258,13 +197,10 @@ def expandParts (env : Env) : List WordPart → Option (List UInt8)
       | some rest => some (v ++ rest)
 termination_by ps  => (sizeOf ps, 0)
 
-/-- Expand a pure arithmetic part `$(( ... ))` or `$[...]`. The body
-parts expand recursively to the arithmetic source text, which is
-parsed and evaluated by `expandArithWord`; a mutating expression, an
-evaluation error, or a variable whose text mutates `Env` when
-evaluated rejects with `none`. Bash expands the body as if it were in
-double quotes, so single quotes and most backslashes stay in the source
-and make it invalid. -/
+/-- Expand a pure arithmetic part `$(( ... ))` or `$[...]`: the body
+expands to arithmetic source text, parsed and evaluated by
+`expandArithWord`. Mutation, an evaluation error, or an `Env` change
+rejects with `none`. The body expands as if in double quotes. -/
 def expandArith (env : Env) : List WordPart → Option (List UInt8)
   | parts =>
     match whenQuotedOk parts (expandParts env parts) with
@@ -278,14 +214,11 @@ def expandArith (env : Env) : List WordPart → Option (List UInt8)
         | none => none
 termination_by parts => (sizeOf parts, 1)
 
-/-- Expand a defaulting parameter `${NAME…word}`. Without a colon, only an
-unset variable triggers the default or suppresses the alternate; with a
-colon, an empty value triggers or suppresses as well. The operand is
-expanded recursively and only when it is selected, so an unselected
-operand containing dynamic parts does not reject the word. The assigning
-operators `=` / `:=` mutate the environment and the error operators `?` /
-`:?` abort the shell, so neither has a pure expansion and both return
-`none`. -/
+/-- Expand a defaulting parameter `${NAME…word}`. Without a colon only
+an unset variable triggers the default or suppresses the alternate; with
+a colon, an empty value triggers or suppresses as well. The operand is
+expanded only when selected. Assigning (`=` / `:=`) and error (`?` /
+`:?`) operators have no pure expansion and return `none`. -/
 def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool →
     List WordPart → Option (List UInt8)
   | env, p, op, testNull, operand =>
@@ -306,54 +239,153 @@ def expandDefaulting : Env → Parameter (List WordPart) → DefaultOp → Bool 
       | .assignDefault | .errorIfUnset => none
 termination_by _ _ _ _ operand  => (sizeOf operand + 1, 0)
 
-/-- Whether a pattern or replacement byte string is a plain literal: no
-glob metacharacters, quoting characters, backslashes or substitution
-syntax. Any other byte stays legal in the pattern language but would need
-matching against a glob or against quoting rules this fragment does not
-model, so it is rejected. -/
-def literalBytesOk : List UInt8 → Bool
-  | [] => true
-  | b :: bs => !([42, 63, 91, 93, 92, 39, 34, 36, 96].contains b) && literalBytesOk bs
-
-/-- Whether a replacement is a plain literal. Bash 5.2 replaces an unquoted `&`
-with the matched text, so `&` is rejected too. -/
-def replacementBytesOk (bs : List UInt8) : Bool :=
-  literalBytesOk bs && !bs.contains 38
-
-/-- Whether a pattern or replacement operand is built only from unquoted
-literals and continuations: a quoted or escaped piece expands to the same
-bytes as the plain literal, but Bash keeps the quote or backslash in the
-pattern and matches that byte, so such operands are rejected rather than
-matched literally. -/
-def literalPartsOk : List WordPart → Bool
-  | [] => true
-  | .literal _ :: ps => literalPartsOk ps
-  | .continuation :: ps => literalPartsOk ps
-  | _ :: _ => false
-
 /-- Expand pattern removal `${NAME#pat}` / `${NAME##pat}` / `${NAME%pat}` /
-`${NAME%%pat}` for a named variable. -/
+`${NAME%%pat}` for a named variable, through `compilePattern` and
+`globRemove`: `#` / `%` remove the shortest matching prefix / suffix,
+`##` / `%%` the longest; an empty compiled pattern removes nothing. -/
 def expandRemove : Env → Parameter (List WordPart) → Side → Bool → List WordPart →
     Option (List UInt8)
-  | env, p, side, _, pattern =>
+  | env, p, side, longest, pattern =>
     match lookupVar p env with
     | none => none
     | some val =>
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
-        | some bs => if !bs.isEmpty && literalBytesOk bs && literalPartsOk pattern
-                     then some (match side with
-                      | .start => removePrefix bs v.toUTF8.toList
-                      | .finish => removeSuffix bs v.toUTF8.toList)
-                     else none
+        match compilePattern env pattern with
+        | some toks => some (globRemove side longest toks v.toUTF8.toList)
         | none => none
 termination_by _ _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
+/-- Split a byte string at unquoted `&` markers: each `&` becomes a
+`matched` piece and the runs between them become literal pieces. -/
+def splitMatched : List UInt8 → List ReplPiece
+  | [] => []
+  | 38 :: bs => .matched :: splitMatched bs
+  | b :: bs =>
+    match splitMatched bs with
+    | .lit rest :: more => .lit (b :: rest) :: more
+    | rest => .lit [b] :: rest
+
+/-- Compile a replacement operand into pieces Bash splices in for
+each match. Unquoted literals, `*`, `?` and expansions contribute
+their bytes verbatim, with an unquoted `&` standing for the matched
+text; quoted and escaped pieces are literal. -/
+def compileReplacement (env : Env) : List WordPart → Option (List ReplPiece)
+  | [] => some []
+  | .literal b :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (splitMatched b.toList ++ rest)
+  | .escaped b :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (.lit [b] :: rest)
+  | .continuation :: ps => compileReplacement env ps
+  | .singleQuoted b :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (.lit b.toList :: rest)
+  | .ansiCQuoted spelling :: ps =>
+    match decodeAnsiC spelling with
+    | .error _ => none
+    | .ok b =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (.lit b.toList :: rest)
+  | .doubleQuoted parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (.lit bs :: rest)
+  | .localized parts :: ps =>
+    match expandParts env parts with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (.lit bs :: rest)
+  | .parameter (.bare p) :: ps =>
+    match expandParam env p with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (splitMatched bs ++ rest)
+  | .parameter (.braced false p op) :: ps =>
+    match expandBraced env false p op with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (splitMatched bs ++ rest)
+  | .arithmetic _ parts :: ps =>
+    match expandArith env parts with
+    | none => none
+    | some bs =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (splitMatched bs ++ rest)
+  | .star :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (.lit [42] :: rest)
+  | .question :: ps =>
+    match compileReplacement env ps with
+    | none => none
+    | some rest => some (.lit [63] :: rest)
+  | .bracket parts :: ps =>
+    -- A bracket class in the replacement is literal text, not a
+    -- class: its members re-read as ordinary unquoted bytes.
+    match compileReplacementParts env parts with
+    | none => none
+    | some head =>
+      match compileReplacement env ps with
+      | none => none
+      | some rest => some (head ++ rest)
+  | _ :: _ => none
+termination_by ps => (sizeOf ps, 0)
+
+/-- Compile a bracket class's member parts as replacement bytes:
+the members are ordinary text, so a class's `*` / `?` are literal
+bytes and any `&` stands for the matched text. -/
+def compileReplacementParts (env : Env) : List WordPart → Option (List ReplPiece)
+  | [] => some []
+  | .literal b :: ps =>
+    match compileReplacementParts env ps with
+    | none => none
+    | some rest => some (splitMatched b.toList ++ rest)
+  | .escaped b :: ps =>
+    match compileReplacementParts env ps with
+    | none => none
+    | some rest => some (.lit [b] :: rest)
+  | .continuation :: ps => compileReplacementParts env ps
+  | .star :: ps =>
+    match compileReplacementParts env ps with
+    | none => none
+    | some rest => some (.lit [42] :: rest)
+  | .question :: ps =>
+    match compileReplacementParts env ps with
+    | none => none
+    | some rest => some (.lit [63] :: rest)
+  | .bracket inner :: ps =>
+    match compileReplacementParts env inner with
+    | none => none
+    | some head =>
+      match compileReplacementParts env ps with
+      | none => none
+      | some rest => some (head ++ rest)
+  | _ :: _ => none
+termination_by ps => (sizeOf ps, 0)
+
 /-- Expand replacement `${NAME/pat/repl}`, `${NAME//pat/repl}`,
 `${NAME/#pat/repl}` and `${NAME/%pat/repl}` for a named variable. An
-absent replacement deletes the matched bytes. -/
+absent replacement deletes the matched bytes. The pattern compiles
+through `compilePattern` as in `expandRemove`; the replacement
+compiles through `compileReplacement`, where an unquoted `&` (or one
+from an unquoted expansion) stands for the matched text. -/
 def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, mode, pattern, replacement =>
@@ -363,18 +395,15 @@ def expandReplace : Env → Parameter (List WordPart) → ReplaceMode → List W
       match val with
       | none => some []
       | some v =>
-        match expandParts env pattern with
-        | some pat => if !pat.isEmpty && literalBytesOk pat && literalPartsOk pattern
-                      then match replacement with
-                      | none => some (replaceMode mode pat [] v.toUTF8.toList)
-                      | some replParts =>
-                        match expandParts env replParts with
-                        | some repl => if replacementBytesOk repl && literalPartsOk replParts
-                                       then some (replaceMode mode pat repl v.toUTF8.toList)
-                                       else none
-                        | none => none
-                      else none
+        match compilePattern env pattern with
         | none => none
+        | some toks =>
+          match replacement with
+          | none => some (globReplace mode toks [] v.toUTF8.toList)
+          | some replParts =>
+            match compileReplacement env replParts with
+            | none => none
+            | some repl => some (globReplace mode toks repl v.toUTF8.toList)
 termination_by _ _ _ pattern replacement  => (sizeOf pattern + sizeOf replacement + 1, 0)
 
 /-- Parts for `bracketTok` from a literal trailing or between `.bracket`
@@ -529,10 +558,8 @@ def compilePattern (env : Env) : List WordPart → Option (List GlobTok)
 termination_by ps  => (sizeOf ps, 0)
 
 /-- Compile a bracket run gathered by `bracketRun`: the run plus a
-trailing literal ending in `]` (the shared closing bracket) form
-one bracket token; the parts after it compile recursively. The
-recursive call is on a strict suffix of the input, since the run
-consumes at least two `.bracket` parts. -/
+trailing literal ending in `]` form one bracket token, then the
+parts after it compile recursively (a strict suffix). -/
 def bracketRunCase (env : Env) (parts : List WordPart) (inner : List WordPart) :
     List WordPart → Option (List GlobTok)
   | rest =>
@@ -599,24 +626,16 @@ termination_by _ _ _ pattern  => (sizeOf pattern + 1, 0)
 
 
 /-- Expand a transform `${NAME@…}`. Only plain named variables are
-statically determined, with an unset variable treated as empty.
-`@U`, `@L` and `@u` reuse `applyCase` (every character, or only the
-first, no pattern) and accept values whose characters `transformCaseOk`
-admits: ASCII and Latin-1 pairs, plus the multibyte characters the
-bytewise maps leave unchanged. `@Q`, `@K` and `@k` re-quote the
-value's bytes (for a scalar, Bash 5.2 prints `@K` and `@k` exactly
-as `@Q`) with `quoteBytesUtf8`, which prints well-formed multibyte
-characters unchanged; `@E` decodes ANSI-C escapes in the value (see
-`decodeEscapes`), which is bytewise; `@P` decodes the state-free
-fragment of the prompt-string escapes (see `decodePrompt`),
-rejecting escapes that read shell state or run a substitution.
-The remaining transforms (`@A`, `@a`) read variable attributes, as
-do values outside the accepted fragments. An unset variable expands
-to empty for every transform, matching Bash, where only a set-but-empty
-value quotes as `''` under `@Q`, `@K` and `@k`. `@A` and `@a` report
-whether a variable is exported, and `Env` records no attributes, so a
-set variable rejects: an environment variable is exported in Bash and
-would report `declare -x` / `x`, which this model cannot show. -/
+statically determined; an unset variable expands to empty for every
+transform. `@U`, `@L`, `@u` reuse `applyCase` for values
+`transformCaseOk` admits (ASCII and Latin-1 pairs, plus multibyte
+characters the bytewise maps leave unchanged). `@Q`, `@K`, `@k`
+re-quote the value's bytes with `quoteBytesUtf8` (for a scalar Bash
+5.2 prints `@K` and `@k` exactly as `@Q`); `@E` decodes ANSI-C
+escapes (see `decodeEscapes`); `@P` decodes the state-free
+prompt-string fragment (see `decodePrompt`). `@A` and `@a` read
+variable attributes, which `Env` does not record, so a set variable
+rejects. -/
 def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) :
     Option (List UInt8) :=
   match varName? p with
@@ -636,12 +655,10 @@ def expandTransform (env : Env) (p : Parameter (List WordPart)) (t : Transform) 
         | .promptString => if asciiBytes bs then decodePrompt bs else none
         | _ => none
 
-/-- Expand a statically determined braced parameter: the plain value form
-`${NAME}`, the length form `${#NAME}`, the non-assigning, non-aborting
-default forms handled by `expandDefaulting`, the literal pattern
-removal and replacement forms handled by `expandRemove` and
-`expandReplace`, and the case-conversion forms handled by
-`expandChangeCase` and `expandToggleCase`. -/
+/-- Expand a statically determined braced parameter: the value and
+length forms, defaults (`expandDefaulting`), pattern removal and
+replacement (`expandRemove`, `expandReplace`), case conversion
+(`expandChangeCase`, `expandToggleCase`), substrings, and transforms. -/
 def expandBraced : Env → Bool → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | env, true, p, op => expandIndirect env p op
@@ -679,10 +696,8 @@ def resolveIndirect : Env → Parameter (List WordPart) → Option (Parameter (L
   | _, _ => none
 
 /-- Expand an indirect braced parameter `${!NAME…}`: resolve `NAME`
-once and apply the operator to the resolved variable through the same
-expanders as the direct form, so the semantics is the generic one and
-not a second copy. Every operator the direct form expands is handled
-here, including substring, case conversion and toggle. -/
+once and apply the operator through the same expanders as the direct
+form, every operator the direct form expands. -/
 def expandIndirect : Env → Parameter (List WordPart) → ParamOp (List WordPart) →
     Option (List UInt8)
   | env, p, .value =>
@@ -728,11 +743,11 @@ termination_by _ _ op  => (sizeOf op + 1, 0)
 
 /-- Expand `${NAME:offset[:length]}` for a named variable. The bounds
 expand recursively and must read as statically determined integers
-(`boundsOk`, `intBound?`); the value is then taken character-wise, a negative offset
-counts from the end, and a negative length drops that many characters
-from the end of the value. A start before the value, or an end before
-the start, rejects the word, matching Bash's error; an absent length
-runs to the end. An unset variable expands to empty. -/
+(`boundsOk`, `intBound?`); the value is then taken character-wise, a
+negative offset counts from the end, and a negative length drops that
+many characters from the end. A start before the value, or an end
+before the start, rejects the word. An unset variable expands to
+empty. -/
 def expandSubstring : Env → Parameter (List WordPart) → List WordPart →
     Option (List WordPart) → Option (List UInt8)
   | env, p, offset, length =>
@@ -762,8 +777,7 @@ end
 
 /-- Expand a statically determined word to bytes, or `none` when any part
 is dynamic. Quote removal is exact: quotes are consumed by the case
-analysis, backslash escapes keep the escaped byte, and `literal` payloads
-are already post-parse. -/
+analysis, backslash escapes keep the escaped byte. -/
 def staticWord? (env : Env) (w : Word) : Option (List UInt8) :=
   expandParts env w.parts
 
