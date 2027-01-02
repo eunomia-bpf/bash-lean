@@ -12,12 +12,12 @@ namespace ArithmeticTests
 
 /-- The value of an expression evaluated in an empty environment. -/
 def value (src : String) : Option Int :=
-  (evalArithText [] src).map Prod.fst
+  (evalArithTextOk [] src).map Prod.fst
 
 /-- The `(value, environment)` pair of an expression in an
 environment, or `none` when Bash would error. -/
 def inEnv (env : Env) (src : String) : Option (Int × Env) :=
-  evalArithText env src
+  evalArithTextOk env src
 
 -- Precedence and associativity.
 #guard value "1 + 2 * 3" = some 7
@@ -206,14 +206,14 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 
 -- Bases above 36: uppercase letters are digits 36-61, lowercase
 -- stay 10-35, and `@`/`_` are 62/63.
-#guard evalArithText [] "62#A" = some (36, [])
-#guard evalArithText [] "62#Z" = some (61, [])
-#guard evalArithText [] "37#Z" = none
-#guard evalArithText [] "37#A" = some (36, [])
-#guard evalArithText [] "63#@" = some (62, [])
-#guard evalArithText [] "64#_" = some (63, [])
-#guard evalArithText [] "62#@" = none
-#guard evalArithText [] "62#AA" = some (2268, [])
+#guard evalArithTextOk [] "62#A" = some (36, [])
+#guard evalArithTextOk [] "62#Z" = some (61, [])
+#guard evalArithTextOk [] "37#Z" = none
+#guard evalArithTextOk [] "37#A" = some (36, [])
+#guard evalArithTextOk [] "63#@" = some (62, [])
+#guard evalArithTextOk [] "64#_" = some (63, [])
+#guard evalArithTextOk [] "62#@" = none
+#guard evalArithTextOk [] "62#AA" = some (2268, [])
 #guard parseNumber "64#@" = some 62
 #guard parseNumber "64#_" = some 63
 #guard parseNumber "62#A" = some 36
@@ -245,9 +245,9 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("x", "5")] "x++++x" = none
 
 -- Exponentiation wraps and survives huge exponents.
-#guard evalArithText [] "2 ** 63" = some (-9223372036854775808, [])
-#guard evalArithText [] "3 ** 41" = some (-420491770248316829, [])
-#guard evalArithText [] "2 ** 9223372036854775807" = some (0, [])
+#guard evalArithTextOk [] "2 ** 63" = some (-9223372036854775808, [])
+#guard evalArithTextOk [] "3 ** 41" = some (-420491770248316829, [])
+#guard evalArithTextOk [] "2 ** 9223372036854775807" = some (0, [])
 
 -- A `++`/`--` pair directly after a number: a name start after the
 -- pair is a syntax error; anything else makes only the first sign
@@ -318,7 +318,7 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard inEnv [("X", "-1")] "0 && 2 ** X" = some (0, [("X", "-1")])
 #guard inEnv [("X", "-1")] "0 && 2 ** -X" = some (0, [("X", "-1")])
 #guard inEnv [("Y", "3")] "0 && 2 ** -Y" = some (0, [("Y", "3")])
-#guard parseArith "0 && 2 ** -1" = none
+#guard parseArith "0 && 2 ** -1" = some (.land (.lit 0) (.pow (.lit 2) (.neg (.lit 1))))
 #guard parseArith "2 ** -1" = none
 #guard parseArith "2 ** -X" = some (.pow (.lit 2) (.neg (.var "X")))
 
@@ -435,3 +435,31 @@ def inEnv (env : Env) (src : String) : Option (Int × Env) :=
 #guard parseArith "x[0]+=2" = some (.addAssignSub "x" (.lit 0) (.lit 2))
 
 end ArithmeticTests
+
+-- Arithmetic errors keep the environment reached at the failure:
+-- completed assignments survive, the failing write never commits,
+-- and a later comma operand never runs. `evalArithText` carries
+-- that environment in `.err`; `evalArithTextOk` collapses it.
+#guard evalArithText [("B", "9")] "B=2, 1 / 0" = .err [("B", "2")]
+#guard evalArithText [("B", "9")] "B=2, 2 ** -1" = .err [("B", "2")]
+#guard evalArithText [("B", "9"), ("C", "9")] "B=2, C /= (D=0)" = .err [("B", "2"), ("C", "9"), ("D", "0")]
+#guard evalArithText [("B", "9")] "B=2, 1 / 0, C=3" = .err [("B", "2")]
+#guard evalArithText [("B", "9")] "(B=2, 1 / 0)" = .err [("B", "2")]
+#guard evalArithText [("B", "9")] "B=2, 0 && 2 ** -1" = .err [("B", "2")]
+#guard evalArithText [("B", "9")] "0 && (B=2, 2 ** -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "1 || (B=2, 2 ** -1)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 ? (B=2) : 2 ** -1" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "1 ? 2 ** -1 : (B=2)" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (B[2 ** -1])" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "9")] "2 ** (B[2 ** -1])" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "B[2 ** -1]" = .err [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && B[2 ** -1]" = .ok 0 [("B", "9")]
+#guard evalArithText [("B", "9")] "1 || B[2 ** -1]" = .ok 1 [("B", "9")]
+#guard evalArithText [("B", "9")] "0 ? B[2 ** -1] : 7" = .ok 7 [("B", "9")]
+#guard evalArithText [("B", "9")] "1 ? 7 : B[2 ** -1]" = .ok 7 [("B", "9")]
+#guard evalArithText [("B", "9"), ("j", "0")] "0 && B[j++]" = .ok 0 [("B", "9"), ("j", "0")]
+#guard evalArithText [("B", "9"), ("j", "0")] "B[j++]" = .ok 9 [("B", "9"), ("j", "1")]
+#guard evalArithText [("B", "9")] "2 ** (B[0-1])" = .ok 1 [("B", "9")]
+#guard evalArithText [("B", "9")] "0 && 2 ** (B[0-1])" = .ok 0 [("B", "9")]
+#guard evalArithTextOk [("B", "9")] "B=2, 1 / 0" = none
+#guard evalArithTextOk [("B", "9")] "0 && B[2 ** -1]" = some (0, [("B", "9")])

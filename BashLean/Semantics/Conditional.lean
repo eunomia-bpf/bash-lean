@@ -428,8 +428,8 @@ def arithOperand (env : Env) (w : Word) : Option (Int × Env) :=
   | none => none
   | some src =>
     match evalArithText env src with
-    | none => some (0, env)
-    | some v => some v
+    | .err env2 => some (0, env2)
+    | .ok v env2 => some (v, env2)
 
 /-- The numeric comparison of two `[[ … ]]` operands, evaluated as
 arithmetic. Operand evaluation threads its environment into the

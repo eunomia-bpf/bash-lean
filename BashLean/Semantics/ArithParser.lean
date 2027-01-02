@@ -475,14 +475,22 @@ is not constant (`2 ** -X`) or its evaluation would error. -/
 def staticallyNeg? (e : Arith) : Option Bool :=
   (constVal? e).map fun n => n < 0
 
-/-- `true` when the expression contains a `**` whose exponent is
-constant and negative (`2 ** -1`, `2 ** -+1`, `2 ** (1 - 2)`, even
-inside a branch `&&`, `||` or `?:` never evaluates). Bash reports
-these at parse time, before any short-circuiting. A named exponent
-is not flagged: its value is only known when evaluated. -/
+/-- Top-level statically-negative exponent: a `2 ** <constant>` whose
+exponent folds negative, not nested in a branch, comma or
+assignment. Such a form errors before evaluation, so `parseArith`
+rejects it; forms nested deeper are gated during evaluation,
+which preserves the environment reached before the error. -/
+def topNegExp : Arith → Bool
+  | .pow _ r => staticallyNeg? r = some true
+  | .neg e | .pos e | .not e | .bitNot e => topNegExp e
+  | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
+  | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
+  | .bitAnd l r | .bitXor l r | .bitOr l r => topNegExp l || topNegExp r
+  | _ => false
+
 def staticallyNegExp : Arith → Bool
-  | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
   | .pow l r => staticallyNegExp l || staticallyNegExp r || (staticallyNeg? r = some true)
+  | .neg e | .pos e | .not e | .bitNot e => staticallyNegExp e
   | .add l r | .sub l r | .mul l r | .div l r | .mod l r | .shl l r | .shr l r
   | .lt l r | .le l r | .gt l r | .ge l r | .eq l r | .ne l r
   | .bitAnd l r | .bitXor l r | .bitOr l r | .land l r | .lor l r
@@ -495,9 +503,9 @@ def staticallyNegExp : Arith → Bool
   | .mulAssignSub _ idx e | .divAssignSub _ idx e | .modAssignSub _ idx e
   | .shlAssignSub _ idx e | .shrAssignSub _ idx e | .bitAndAssignSub _ idx e
   | .bitXorAssignSub _ idx e | .bitOrAssignSub _ idx e =>
-    staticallyNegExp idx || staticallyNegExp e
-  | .subscript _ idx | .preIncSub _ idx | .preDecSub _ idx
-  | .postIncSub _ idx | .postDecSub _ idx => staticallyNegExp idx
+    staticallyNegExp e
+  | .subscript _ _ | .preIncSub _ _ | .preDecSub _ _
+  | .postIncSub _ _ | .postDecSub _ _ => false
   | _ => false
 
 end BashLean.Semantics

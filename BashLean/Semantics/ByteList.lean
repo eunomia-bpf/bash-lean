@@ -107,3 +107,4 @@ theorem expandNames_star_multibyte_sep :
   rw [expandNames, fromUTF8?_toUTF8]; simp [isVarName, hmn]
   rw [show starSeparator [("IFS", "Ā"), ("ZZ_A", "1"), ("ZZ_B", "2")] = [196, 128] from
     starSeparator_multibyte _ rfl]; rfl
+end BashLean.Semantics

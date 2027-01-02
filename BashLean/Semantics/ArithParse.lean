@@ -497,7 +497,7 @@ def parseArith (src : String) : Option Arith :=
   | some [] => some (.lit 0)
   | some toks =>
     match parseComma (32 * toks.length + 32) { toks := toks, pos := 0 } with
-    | some (e, st) => if st.pos = toks.length && !staticallyNegExp e then some e else none
+    | some (e, st) => if st.pos = toks.length && !topNegExp e then some e else none
     | none => none
 
 end BashLean.Semantics

@@ -184,6 +184,31 @@ def parsedButUnsupported (src : String) : Bool :=
 #guard statusOf "for i in a b; do false; done" == some 1
 #guard statusOf "for i in; do true; done" == some 0
 #guard statusOf "for (( i = 0; i < 3; i++ )); do true; done" == some 0
+
+-- `(( ... ))` errors keep the environment reached at the failure
+-- and report status 1; the next command sees both. A bare `exit`
+-- observes the previous status.
+#guard (runSrc "B=9; (( B=2, 1 / 0 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
+#guard (runSrc "B=9; (( B=2, 2 ** -1 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
+#guard (runSrc "B=9; C=9; (( B=2, C /= (D=0) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C", Env.lookup p.2.2 "D")) == some (1, some "2", some "9", some "0")
+#guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "9")
+#guard (runSrc "B=9; (( B=2, 1 / 0, C=3 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B", Env.lookup p.2.2 "C")) == some (1, some "2", none)
+#guard statusOf "B=9; (( B=2, 1 / 0 )); exit" == some 1
+#guard statusOf "B=9; (( B=2, 1 / 0 )); (( B=5 ))" == some 0
+#guard (runSrc "B=9; (( B=2, 1 / 0 )); (( B=5 ))").map (fun p => Env.lookup p.2.2 "B") == some (some "5")
+#guard statusOf "B=0; (( 0 && 2 ** (B[2 ** -1]) ))" == some 1
+#guard statusOf "B=0; (( 2 ** (B[2 ** -1]) ))" == some 1
+#guard statusOf "B=0; (( 0 && B[2 ** -1] ))" == some 1
+#guard statusOf "B=0; (( 2 ** (B[0-1]) ))" == some 0
+-- Subscript indices are checked only when reached: a skipped index
+-- succeeds, a reached bad index errors with status 1.
+#guard (runSrc "B=0; (( 0 && 2 ** (B[2 ** -1]) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "0")
+#guard (runSrc "B=0; (( 0 && B[2 ** -1] ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "0")
+#guard (runSrc "B=0; (( 2 ** (B[2 ** -1]) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "0")
+#guard (runSrc "B=9; (( 0 && (B=2, 2 ** -1) ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "9")
+#guard (runSrc "B=9; (( (B=2, 0) && 2 ** -1 ))").map (fun p => (flowStatus p.1, Env.lookup p.2.2 "B")) == some (1, some "2")
+
+
 #guard statusOf "for (( i = 0; i < 3; i++ )); do false; done" == some 1
 #guard statusOf "for (( i = 0; i < 0; i++ )); do false; done" == some 0
 #guard statusOf "while false; do false; done" == some 0

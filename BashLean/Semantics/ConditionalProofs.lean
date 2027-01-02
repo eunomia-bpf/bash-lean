@@ -168,7 +168,7 @@ theorem matchArith_nonNumeric_eq {env : Env}
         fromUTF8?_toByteArray_toList]
     rw [arithOperand, h1]
     have hp : parseArith "hello" = some (.var "hello") := parseArith_hello
-    have he : evalArithDefault env (.var "hello") = some (0, env) := by
+    have he : evalArithDefault env (.var "hello") = .ok 0 env := by
       unfold evalArithDefault defaultFuel
       simp [evalArith, lookupArith, henv]
     simp [evalArithText, hp, he]
