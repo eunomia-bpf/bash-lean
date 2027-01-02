@@ -1,6 +1,7 @@
 import BashLean.Semantics.Redirection
 import BashLean.Semantics.StageWire
 import BashLean.Semantics.PipelineWire
+import BashLean.Semantics.ForkStage
 
 /-! Differential and unit checks for generic word expansion and
 redirection setup. Parsing tests drive `parseScript`; expansion and
@@ -1545,6 +1546,152 @@ example {w a b : World} {r u v f : Fd} {c₁ n₁ c₂ n₂ : Bool} {e₁ e₂ :
   refine ⟨after, wired.run, ?_, ?_⟩
   · rw [wired.stdout, ite_eq_right (Nat.ne_of_gt high)]
   · simp [wired.higher f high]
+
+-- Only the child moves the first read end away from 1. Exiting must
+-- leave both the parent and an older suspended sibling intact.
+#guard passes do
+  modify fun w => { w with
+    environ := [("PATH", "/bin:/stage"), ("MODE", "parent")]
+    argv := ["shell", "arg"]
+    image := some ⟨17, [1, 0, 2]⟩
+    defaultPath := "/fallback" }
+  call (.open "/saved" rw) (.okFd 0)
+  call (.dup2 0 9) (.okFd 9)
+  let w ← get
+  let some p := w.fs.procs.get w.pid | failure
+  let other : ProcessImage := { environ := [("MODE", "sibling")], argv := ["other"] }
+  set { w with fs := w.fs.setProc 8 p, inactive := w.inactive.set 8 other }
+  expect (.pipe true false) (.ok (1, 2))
+  expect (.pipe false true) (.ok (3, 4))
+  call (.write 2 [65, 0, 255]) (.okNat 3)
+  let parent ← get
+  let (.ok 9, forked) := forkStage parent | failure
+  expect .fork (.ok 9)
+  guard ((← get) == forked)
+  expect (.switchTo 9) (.ok ())
+  let child ← get
+  guard (child.toProcessImage == parent.toProcessImage && child.pid == 9)
+  guard (child.inactive.get 1 == some parent.toProcessImage && child.inactive.get 9 == none)
+  let (.ok (), wired) := runSteps child (planStageWire 1 4) | failure
+  guard (wired.pid == 9 && wired.toProcessImage == parent.toProcessImage)
+  guard (wired.fs.procs.erase 9 == parent.fs.procs && wired.inactive == child.inactive)
+  guard (wired.fdEntry 0 == (parent.fdEntry 1).map fun e => { e with cloexec := false })
+  guard (wired.fdEntry 1 == parent.fdEntry 4 && wired.fdEntry 4 == none)
+  guard (wired.fdEntry 9 == parent.fdEntry 9 && wired.pipes == parent.pipes)
+  set wired
+  expect (.exitTo 1 37) (.ok ())
+  let back ← get
+  guard (back.pid == 1 && back.toProcessImage == parent.toProcessImage)
+  guard (back.defaultPath == parent.defaultPath && back.inactive == parent.inactive)
+  guard (back.fs.procs == parent.fs.procs && back.fs.openFiles == parent.fs.openFiles)
+  guard (back.fs.inodes == parent.fs.inodes && back.pipes == parent.pipes)
+  expect (.switchTo 9) (.error .EINVAL)
+  call (.fgetfd 1) (.okBool true)
+  call (.read 1 4) (.okBytes [65, 0, 255])
+  call (.write 4 [66]) (.okNat 1)
+  call (.read 3 2) (.okBytes [66])
+  expect (.switchTo 8) (.ok ())
+  guard ((← get).toProcessImage == other)
+  guard ((← get).fdEntry 1 == none)
+
+-- The allocator inspects process keys only. Exiting does not restore
+-- a stale image at the new PID or the active parent's PID.
+#guard passes do
+  let stale : ProcessImage := { argv := ["stale"] }
+  modify fun w => { w with inactive := [(1, stale), (2, stale), (7, stale)] }
+  expect (.pipe true true) (.ok (0, 1))
+  let original ← get
+  expect .fork (.ok 2)
+  expect (.switchTo 2) (.ok ())
+  let child ← get
+  guard (child.toProcessImage == original.toProcessImage)
+  guard (runSteps child (planStageWire 0 1) == (.ok (), child))
+  expect (.exitTo 1 255) (.ok ())
+  guard ((← get).inactive == [(7, stale)])
+  guard ((← get).toProcessImage == original.toProcessImage)
+
+-- A failed copy stops the plan after the earlier close. The child's
+-- closed descriptor must still be present when the parent resumes.
+#guard passes do
+  expect (.pipe false false) (.ok (0, 1))
+  let original ← get
+  expect .fork (.ok 2)
+  expect (.switchTo 2) (.ok ())
+  let (.error .EBADF, stopped) := runSteps (← get) [.close 0, .dup2 0 1, .close 1] | failure
+  guard (stopped.fdEntry 0 == none && stopped.fdEntry 1 == original.fdEntry 1)
+  set stopped
+  expect (.exitTo 1 1) (.ok ())
+  guard ((← get).fs.procs == original.fs.procs)
+  call (.write 1 [99]) (.okNat 1)
+  call (.read 0 1) (.okBytes [99])
+
+-- Four gaps with holes in the parent's descriptor table. Stage 2
+-- reads from gap 1 and writes to gap 2.
+#guard passes do
+  call (.open "/kept" rw) (.okFd 0)
+  call (.dup2 0 3) (.okFd 3)
+  call (.dup2 0 8) (.okFd 8)
+  let (.ok gaps, parent) := wirePipes 4 (← get) | failure
+  guard (gaps == [⟨1, 2⟩, ⟨4, 5⟩, ⟨6, 7⟩, ⟨9, 10⟩])
+  set parent
+  expect .fork (.ok 2)
+  expect (.switchTo 2) (.ok ())
+  let (.ok (), wired) := wireStage gaps 2 (← get) | failure
+  guard (wired.fdEntry 0 == parent.fdEntry 4 && wired.fdEntry 1 == parent.fdEntry 7)
+  guard (wired.fdEntry 4 == none && wired.fdEntry 7 == none)
+  guard (wired.fdEntry 3 == parent.fdEntry 3 && wired.fdEntry 8 == parent.fdEntry 8)
+  set wired
+  expect (.exitTo 1 19) (.ok ())
+  guard ((← get).fs.procs == parent.fs.procs && (← get).pipes == parent.pipes)
+
+-- Allocating a nonempty chain requires a live caller.
+#guard
+  let w : World := { pid := 17 }
+  wirePipes 0 w == (.ok [], w) && wirePipes 3 w == (.error .EBADF, w)
+
+-- A final stage can take its input from 1. Moving that end to 0
+-- closes 1 in the child. The same parent can also start a first stage.
+#guard passes do
+  call (.open "/input" rw) (.okFd 0)
+  let (.ok gaps, parent) := wirePipes 1 (← get) | failure
+  guard (gaps == [⟨1, 2⟩])
+  set parent
+  expect .fork (.ok 2)
+  expect (.switchTo 2) (.ok ())
+  let child ← get
+  guard (wireStage [] 0 child == (.ok (), child))
+  let (.ok (), first) := wireStage gaps 0 child | failure
+  guard (first.fdEntry 1 == parent.fdEntry 2 && first.fdEntry 2 == none)
+  let (.ok (), last) := wireStage gaps 1 child | failure
+  guard (last.fdEntry 0 == parent.fdEntry 1 && last.fdEntry 1 == none)
+  set last
+  expect (.exitTo 1 0) (.ok ())
+  guard ((← get).fs.procs == parent.fs.procs)
+
+-- Two alternative wirings of a fresh child. Each gap connects the
+-- left stage's stdout and the right stage's stdin to the same pipe.
+example {w : World} {p : ProcState} (hp : w.fs.procs.get w.pid = some p) (count : Nat) :
+    ∃ gaps parent c, wirePipes count w = (.ok gaps, parent) ∧ StageFork parent c ∧
+      ∀ i, i < count → ∃ left right pipe,
+        wireStage gaps i c = (.ok (), left) ∧ wireStage gaps (i + 1) c = (.ok (), right) ∧
+        left.pipes.get (w.fs.nextIno + i) = some pipe ∧
+        right.pipes.get (w.fs.nextIno + i) = some pipe ∧
+        left.fdEntry 1 = some ⟨pipe.writer, false⟩ ∧
+        right.fdEntry 0 = some ⟨pipe.reader, false⟩ := by
+  obtain ⟨gaps, parent, c, pipes, start, stage⟩ := wirePipes_fork_stage hp count
+  refine ⟨gaps, parent, c, pipes, start, ?_⟩
+  intro i hi
+  obtain ⟨left, l, _, outL, _⟩ := stage i (Nat.le_of_lt hi)
+  obtain ⟨right, r, inR, _, _⟩ := stage (i + 1) hi
+  have queue := (wirePipes_queues pipes).2 i hi
+  have same {v : World} {j : Nat} (run : wireStage gaps j c = (.ok (), v)) :
+      v.pipes = parent.pipes := by
+    have frame := wireStage_frame gaps j c
+    rw [run] at frame
+    exact frame.pipes.trans start.pipes
+  rw [← same l] at queue
+  exact ⟨left, right, _, l, r, queue, by rw [same r, ← same l]; exact queue,
+    outL hi, by simpa using inR (by omega)⟩
 
 -- Closing an already-closed descriptor succeeds and leaves the world
 -- unchanged, and closing an open descriptor leaves every other
